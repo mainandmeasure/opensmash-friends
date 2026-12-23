@@ -297,6 +297,7 @@ namespace OpenSmash.Launcher
         {
             if (_host.View.Friends.FirstOrDefault(f => f.Name == name) is not { } f) return;
             var v = _host.View;
+            if (op == "invite" && v.Running != "private") Leaving("Opening your lobby for " + name);   // (the game starts anew for it)
             _host.Do(new FriendsCommand { Op = op, Name = name, Code = op is "join" or "invite" ? f.Code.Length > 0 ? f.Code : FriendsCommand.NoCode : f.Code, Id = op is "hang" or "answercall" ? v.CallId : "", SteamId = op == "steamadd" ? f.SteamId : 0 });
         }
 

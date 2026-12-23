@@ -266,7 +266,7 @@ namespace OpenSmash.FriendsCore
                     foreach (string told in _arenaTold.Keys.ToList())   // (who was told that this player is there hears that they left)
                         if (IPEndPoint.TryParse(told, out var to)) _ = still.TellAsync(to, "arena", "-", () => _arena.Length == 0 && Talk_(to), 3);
                 _arenaKey = mark.Length == 0 ? "" : Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-                _arenaTold.Clear(); _arenaQuiet.Clear();
+                _arenaTold.Clear();
             }
             if (_arena.Length == 0 || _presence is not { } line) return;
             foreach (var f in Data.List)

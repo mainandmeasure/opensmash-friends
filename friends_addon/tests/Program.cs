@@ -11,7 +11,7 @@ using OpenSmash.FriendsCore;
 Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STEAM", "off");
 if (!args.Contains("ota")) Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_UPDATE", "off");   // (nor is the real Steam list read)
 if (args.Contains("group")) return LobbyTests.Run();
-if (args.Contains("news")) { bool plays = GameStart.Running(); if (plays && !args.Contains("sound")) Console.WriteLine("a game is running: only the sound and the proofs are tested"); return NewsTests.Run(plays || args.Contains("sound")); }
+if (args.Contains("news")) { bool plays = !args.Contains("whole") && GameStart.Running(); if (plays && !args.Contains("sound")) Console.WriteLine("a game is running: only the sound and the proofs are tested"); return NewsTests.Run(plays || args.Contains("sound")); }
 if (args.Contains("talk")) return await TalkTests.Run();
 Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_ROUTER", "off");   // (the real router is not asked for anything)
 string real = args[0], app = args[1], fake = args[2];

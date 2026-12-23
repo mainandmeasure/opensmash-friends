@@ -167,7 +167,7 @@ static class NewsTests
         Tell(4, "add", "Later\n0"); FriendRow Asks4() => View().Recent.FirstOrDefault(r => r.Code == Code(4) && r.Ask.Length > 0);
         Check(Until(() => Asks4() != null) && View().Friends.Single(f => f.Name == "Later").Code == "", "somebody with the name of a friend without an address does not take that place: it is asked");
         Do(new() { Op = "befriend", Name = "Later", Code = Code(4), Id = Asks4()?.Ask ?? "" }); Check(View().Friends.Count(f => f.Name == "Later") == 1 && View().Friends.Single(f => f.Name == "Later").Code == Code(4), "one YES, and the address is there: nobody types it");
-        Tell(6, "add", "Rude\n0"); Tell(7, "add", "Nora\n0"); Thread.Sleep(300); Check(View().Friends.Count == 3 && View().Friends.Single(f => f.Name == "Nora").Code == Code(3), "a blocked name is not added, and nobody takes a friend's place by saying their name");
+        Tell(6, "add", "Rude\n0"); Tell(7, "add", "Nora\n0"); Thread.Sleep(300); Check(View().Friends.Count == 3 && View().Friends.Single(f => f.Name == "Nora").Code == Code(3), "a blocked name is not added, and nobody takes a friend's place by saying their name: " + string.Join(", ", View().Friends.Select(f => f.Name + " " + f.Code)));
         Do(new() { Op = "remove", Name = "Nora", Code = Code(3) }); Tell(3, "add", "Nora\n0"); Thread.Sleep(300);
         Check(View().Friends.All(f => f.Name != "Nora"), "removed: they do not come back by themselves");
 

@@ -203,6 +203,7 @@ namespace OpenSmash.FriendsCore
         {
             if (words.Length != 4 || !Regex.IsMatch(words[2], "^[0-9A-F]{16}\\z")) return;
             if (words[1] == "got") { if (_sent.TryGetValue(words[2], out var said) && said.Ip.Equals(from.Address)) said.Answer.TrySetResult(words[3]); return; }
+            if (_sent.ContainsKey(words[2])) return;   // (this PC's own words, sent back by the router to its own address: a friend behind the same one)
             bool meet = words[1] is "add" or "in" or "plays" or "move" || friend && (words[1] is "key" or "who" or "know" or "meet");
             bool picture = friend && (words[1] is "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "own" or "ses");
             if (!meet && !picture && !(friend && words[1] is "msg" or "call" or "yes" or "no" or "bye")) return;

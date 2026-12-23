@@ -345,6 +345,55 @@ static class Starts
                 await End(); File.Delete(P("window")); publicStart = null;
             }
 
+            if (Part("voice"))
+            {
+                Fresh(""); await Meet();
+                Do("host");
+                if (!await Until(() => tab.View.VoiceRoom.Length > 0, 15))
+                    throw new InvalidOperationException("The stand-in host did not offer voice: " + tab.View.Message);
+                string roomId = tab.View.VoiceRoom;
+                Do("groupjoin", id: roomId);
+                Check(await Until(() => tab.View.GroupOn), "host explicitly joins lobby voice");
+                Do("groupmute", id: roomId);
+                Check(await Until(() => tab.View.GroupMuted), "lobby microphone muted");
+                Do("groupmute", id: roomId);
+                // The pipe processes commands in order. A later command gives us an observable barrier.
+                Do("call", "Alex");
+                bool busy = await Until(() => tab.View.Message.Contains("Leave lobby voice"));
+                Check(busy && tab.View.GroupMuted, "a second MUTE from the same view keeps the microphone muted");
+
+                Do("groupunmute", id: roomId);
+                Check(await Until(() => !tab.View.GroupMuted), "explicit UNMUTE reopens the microphone");
+                Do("groupleave", id: roomId);
+                Check(await Until(() => !tab.View.GroupOn), "leaving voice closes the group");
+                Do("groupjoin", id: roomId);
+                Do("groupmute", id: "expired");
+                bool processed = await Until(() => tab.View.Message.Contains("lobby changed"));
+                Check(processed && !tab.View.GroupOn, "a queued JOIN from before LEAVE cannot reopen the microphone");
+                roomId = tab.View.VoiceRoom;
+                Do("groupjoin", id: roomId);
+                Check(await Until(() => tab.View.GroupOn), "a fresh JOIN works after LEAVE");
+
+                tab.Dispose();
+                var companion = procs.Last();
+                companion.Kill();
+                companion.WaitForExit();
+                Companion(); tab = Tab();
+                Check(await Until(() => tab.Connected && tab.View.Running == "private"), "Friends recovers its running private host");
+                string recovered = tab.View.VoiceRoom;
+                Check(recovered.Length > 0 && recovered != roomId && !tab.View.GroupOn,
+                    "recovered host offers a fresh opt-in without reopening the microphone");
+                Do("groupjoin", id: roomId);
+                Check(await Until(() => tab.View.Message.Contains("lobby changed")) && !tab.View.GroupOn, "old JOIN cannot reopen voice");
+                if (recovered.Length > 0)
+                {
+                    Do("groupjoin", id: recovered);
+                    Check(await Until(() => tab.View.GroupOn), "new JOIN opens voice on the recovered host");
+                }
+                await End();
+                Check(!tab.View.GroupOn && tab.View.VoiceRoom.Length == 0, "game exit clears lobby voice");
+            }
+
             if (Part("proof"))
             {
                 // ---- what proves rollback

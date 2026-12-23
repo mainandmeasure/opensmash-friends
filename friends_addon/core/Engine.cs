@@ -398,7 +398,13 @@ namespace OpenSmash.FriendsCore
             // settings menu has a few seconds)
             if (!playing || _starting || _ours != null || !Data.KeyUsed) _goneAt = null;
             else if (DateTime.UtcNow - (_goneAt ??= DateTime.UtcNow) > TimeSpan.FromSeconds(5) && Gone(Data.KeyGame)) ForgetKey();
-            if (playing && !_starting && _running.Length == 0 && Hosts(out _)) _running = "private";   // (this companion was started during the lobby)
+            if (playing && !_starting && _running.Length == 0 && Hosts(out _))
+            {   // This companion was started during a verified host game. Offer voice again with a fresh opt-in.
+                _running = "private";
+                _private = true;
+                SetVoiceRoom(Data.Key);
+                Changed();
+            }
             if (Data.LastEnded) { Data.ForgetLast(); Save(); Save(); }   // (twice: nor does .bak keep a lobby whose invite has ended)
             _shell.Listen(Data.SmartInvites);
             var friends = Data.List.Where(f => f.Code.Length > 0 && !Data.BlockedAddress(f.Code)).ToList();
@@ -723,8 +729,7 @@ namespace OpenSmash.FriendsCore
                 }
                 _ours = id;
                 LeaveVoice();
-                _voiceRoom = Friends.IsSecret(room) ? room : "";
-                _voiceId = _voiceRoom.Length == 0 ? "" : Guid.NewGuid().ToString("N");
+                SetVoiceRoom(room);
                 _private = true;
                 _running = host ? "private" : "";
                 if (host) Data.KeyGame = id;
@@ -1000,7 +1005,7 @@ namespace OpenSmash.FriendsCore
             if (!await IsThem(whom, c.Op is "say" or "call" or "answercall" && Playing(), front)) { Changed(); return; }
             switch (c.Op)
             {
-                case "groupjoin": case "groupleave": case "groupmute": VoiceCommand(c); break;
+                case "groupjoin": case "groupleave": case "groupmute": case "groupunmute": VoiceCommand(c); break;
                 case "tune": case "tunebest": case "tunescan": await DoTune(c); break;
                 case "enter": ReadTune(); if (_steam == null || c.Yes) ReadSteam(); if (!Playing()) ReadLogs(); _ = AskHosting(); break;
                 case "save": SaveFriend(c); break;

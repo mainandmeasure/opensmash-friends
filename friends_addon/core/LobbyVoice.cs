@@ -151,6 +151,13 @@ namespace OpenSmash.FriendsCore
         public LobbyVoice? Group { get; private set; }
         string _voiceRoom = "", _voiceId = "", _voiceNames = "";
         long _pulse;
+
+        void SetVoiceRoom(string room)
+        {
+            _voiceRoom = Friends.IsSecret(room) ? room : "";
+            _voiceId = _voiceRoom.Length == 0 ? "" : Guid.NewGuid().ToString("N");
+        }
+
         public void VoicePulse(bool immediate = false)
         {
             if (Group is not { } group) return;
@@ -175,6 +182,7 @@ namespace OpenSmash.FriendsCore
             if (_presence != null) _presence.Group = null;
             Group.Dispose(); Group = null; Talk.GroupActive = false;
             _voiceNames = "";
+            _voiceId = Guid.NewGuid().ToString("N"); // Commands drawn before LEAVE belong to the previous opt-in.
             _shell.CloseSound();
         }
 
@@ -182,11 +190,11 @@ namespace OpenSmash.FriendsCore
         {
             if (_voiceId == "" || c.Id != _voiceId) { Message = "The lobby changed. Check it again."; return; }
             if (c.Op == "groupleave") { LeaveVoice(); Message = "Left lobby voice."; return; }
-            if (c.Op == "groupmute")
+            if (c.Op is "groupmute" or "groupunmute")
             {
-                if (Group is { } group)
+                bool muted = c.Op == "groupmute";
+                if (Group is { } group && group.Muted != muted)
                 {
-                    bool muted = !group.Muted;
                     if (muted) group.Muted = true;
                     _shell.SetLobbyMicrophoneMuted(muted);
                     if (!muted) group.Muted = false;

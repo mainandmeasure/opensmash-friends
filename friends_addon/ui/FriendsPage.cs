@@ -465,7 +465,7 @@ namespace OpenSmash.Launcher
                 if (v.VoiceRoom.Length > 0 && groupButton[1] == v.VoiceRoom
                     && groupButton[2] == (v.GroupMuted ? "muted" : "live")
                     && (op == "groupjoin" ? !v.GroupOn : v.GroupOn))
-                    _link.Send(new FriendsCommand { Op = op, Id = groupButton[1] });
+                    _link.Send(new FriendsCommand { Op = op == "groupmute" && v.GroupMuted ? "groupunmute" : op, Id = groupButton[1] });
                 else _note = "Group voice changed just now: look again.";
                 _h.Redraw();
                 return true;

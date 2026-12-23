@@ -210,7 +210,7 @@ static class P
         link.Sent.Clear(); Down("fr:groupmute"); link.View.GroupMuted = true; Paint(); Up(press);
         Check(link.Sent.Count == 0, "changed mute state under a press does nothing");
         Down("fr:groupmute"); Up(At("fr:groupmute")); Down("fr:groupleave"); Up(At("fr:groupleave"));
-        Check(link.Sent.Select(c => c.Op).SequenceEqual(new[] { "groupmute", "groupleave" }) && link.Sent.All(c => c.Id == "room-b"), "UNMUTE and LEAVE keep the drawn room identity");
+        Check(link.Sent.Select(c => c.Op).SequenceEqual(new[] { "groupunmute", "groupleave" }) && link.Sent.All(c => c.Id == "room-b"), "UNMUTE and LEAVE keep the drawn room identity");
         link.View.VoiceRoom = ""; Paint(); Check(!On("fr:groupjoin") && !On("fr:groupleave"), "no private voice room: no group controls");
         link.View.Recent = new() { new() { Name = "New friend", Code = "N-1", Ask = "request-1", Detail = "wants to be your friend" } };
         page.GetType().GetMethod("Click")!.Invoke(page, new object[] { "fr:tab:1" }); Paint(); link.Sent.Clear();

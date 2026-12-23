@@ -19,6 +19,14 @@ Before adding stereo group audio, the main suite passed 113 checks. The clipboar
 
 The follow-up addressed two findings. Lobby mute now updates microphone capture synchronously and retains the send gate until capture has handled the mute transition. The game log reader clears old slot and stock data on disconnect and room join. The regression verifies a same-process rejoin with a different slot.
 
+## Release worktree follow-up
+
+Starting at `ce51c515cb29e7584355b11afa4d688d3686de1b`, the stand-in private host reproduced three failures. Receiving MUTE twice unmuted the microphone. A delayed JOIN after LEAVE reopened voice. Restarting Friends recovered the running host but lost its JOIN control. The page now sends distinct MUTE and UNMUTE commands. LEAVE retires the old control ID, and a verified host recovered after restart offers a fresh JOIN with its microphone off.
+
+A two-fighter OSN2 fixture also reproduced a direct-call dropout when the local slot was unknown. The distance fallback treated fighter two as the remote speaker and silenced the call when that fighter was knocked out. It now keeps the call audible when either fighter is knocked out and still fades two positioned, living fighters by distance.
+
+Release builds of the companion, tests, cards and stand-in game succeeded. The repaired worktree passed 12 `starts voice` checks on a separate test desktop, 15 `group` checks, 91 `talk` checks and 33 cards checks. Disconnect and room join each cleared old fighter and stock metadata. A separate synthetic tone probe exercised the command, companion and capture object without a UI timer. At command return both mute flags and the input buffer discard were set. The capture emitted silence and resumed on explicit UNMUTE. Physical audio and separate-PC play remain for the smoke test.
+
 ## Before publication
 
 Use SMOKE_TEST.md with consenting players on separate PCs for private direct calls, teams and free-for-all. Verify player-to-fighter assignment, group reachability over real networks, panning, stock exhaustion while other fighters keep playing, next-match recovery, push-to-talk and manual mute. Unknown or stale game data can limit these features. Review the exact signed package before installing or publishing.

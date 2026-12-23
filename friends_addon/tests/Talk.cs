@@ -88,7 +88,10 @@ static class TalkTests
             Check(fight.Local == 1 && fight.Players == 3 && fight.Stocks, "fight log identifies local zero-based slot and stock rules");
             File.AppendAllText(fightLog, "[rb] mastery: a match's first fight: stage 1, timed match, ready\n"); fight.Read(fightLog, 91, true);
             Check(!fight.Stocks, "a timed match clears the previous stock rule");
-            File.AppendAllText(fightLog, "[rb] mastery: a match's first fight: stage 1, 3 stocks each, ready\n[net] ldn: disconnected\n[net] joined room new (2 players)\n");
+            File.AppendAllText(fightLog, "[rb] mastery: a match's first fight: stage 1, 3 stocks each, ready\n[net] ldn: disconnected\n");
+            fight.Read(fightLog, 91, true);
+            Check(fight.Local == -1 && fight.Players == 0 && !fight.Stocks && !fight.Two, "disconnect discards fighter and lobby metadata before a rejoin");
+            File.AppendAllText(fightLog, "[rb] net mode: 3 players, this game player 2; rollback enabled\n[rb] mastery: a match's first fight: stage 1, 3 stocks each, ready\n[net] joined room new (2 players)\n");
             fight.Read(fightLog, 91, true);
             Check(fight.Local == -1 && fight.Players == 0 && !fight.Stocks, "same-process room rejoin discards stale slot and stock metadata");
             File.AppendAllText(fightLog, "[rb] net mode: 2 players, this game player 1; rollback enabled\n[rb] mastery: a match's first fight: stage 1, 3 stocks each, ready\n");
@@ -112,6 +115,11 @@ static class TalkTests
             Check(captured.Present == 7 && captured.Positioned == 7 && captured.Silent == 6 && captured.XY.Length == 16 && captured.XY[4] == -150 && captured.Mix(2).Gain == 0,
                 "80-byte OSN2 layout reads masks at 12-15 and all sixteen coordinates at 16-79; stock-outs are silent");
             Check(near2.Capture(fakeProcess, 0, 3, false, true).Silent == 2, "stock-out bit is ignored in time rules, while KO bit stays silent");
+            metadata.Write(12, (byte)3); metadata.Write(13, (byte)3); metadata.Write(14, (byte)2);
+            Check(near2.Loudness(fakeProcess) == 1, "distance-only fallback never guesses that the silent second fighter is the remote speaker");
+            metadata.Write(14, (byte)0); metadata.Write(24, 160f);
+            Check(Math.Abs(near2.Loudness(fakeProcess) - VoiceTune.Loudness(160)) < .0001,
+                "two positioned living fighters still get distance fading without assigned slots");
             Frame(unchecked((uint)Environment.TickCount64 - 5000)); Check(near2.Capture(fakeProcess, 0, 3, true, true) == Near.Scene.None, "stale OSN2 metadata is discarded");
             Frame((uint)Environment.TickCount64, 3); Check(near2.Capture(fakeProcess, 0, 3, true, true) == Near.Scene.None, "an unfinished OSN2 write is discarded");
         }

@@ -66,7 +66,8 @@ namespace OpenSmash.FriendsCore
             if (Look(process) is not (uint mark, uint at, long what)) return 1;
             if (mark != OSN2) return Of(mark, at, what, (uint)Environment.TickCount64);
             var scene = Capture(process, 0, 2, false, true);
-            return scene.Present == 3 ? scene.Mix(1).Gain : 1;
+            // Without a local slot, either fighter could be the listener watching after a KO.
+            return scene.Present == 3 && scene.Silent == 0 ? scene.Mix(1).Gain : 1;
         }
 
         /// <summary>a fight of two is on; also when the game does not tell</summary>

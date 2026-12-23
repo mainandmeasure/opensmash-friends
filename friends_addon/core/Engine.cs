@@ -203,7 +203,7 @@ namespace OpenSmash.FriendsCore
                 Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, OnlineNotes = Data.OnlineNotes, GameChat = Data.GameChat, Router = _ports.State.ToString(),
                 VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
                 CallWith = Talk.With, CallId = Talk.Number, Call = Talk.State == CallState.None ? "" : Talk.State.ToString(), Clip = Data.SmartInvites, ClipAsked = Data.SmartInvitesAsked,
-                Playing = playing, Running = playing || _starting ? _running : "", CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost,
+                Playing = playing, Running = playing || _starting ? _running : "", Starting = _starting, CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost,
                 InviteId = invite?.Id ?? "", InviteFrom = invite?.Name ?? "", LastMatch = _lastMatch, MyCode = MyCode(), MyName = MyName(), MyPicture = MyPicture(),
                 RollbackOff = RollbackOff(), Message = Message.Length > 0 ? Message : Standing, Started = _startCount,
                 State = NoTab.Length > 0 ? FriendsState.Standalone : Net.Result == "ok" ? FriendsState.Integrated : FriendsState.Tab, StateWhy = NoTab,
@@ -803,10 +803,14 @@ namespace OpenSmash.FriendsCore
         }
 
         // INVITE on a friend's row: host a private lobby if no game runs, copy the invite, then tell their companion.
+        readonly Dictionary<string, long> _invitePressed = new();
+
         async Task InviteFriend(string name, IFriendsFront front)
         {
             var friend = Data.Find(name);
             if (friend == null) return;
+            if (_invitePressed.TryGetValue(friend.Name, out long pressed) && Environment.TickCount64 - pressed < 2000) return;   // (a button pressed again and again is one invite)
+            _invitePressed[friend.Name] = Environment.TickCount64;
             string code = friend.Code;
             bool Still() => Data.List.Contains(friend) && friend.Code == code && !Data.IsBlocked(friend.Name) && !Data.BlockedAddress(code);
             const string Gone = "That friend was removed, blocked or has another address now: nothing was sent.";

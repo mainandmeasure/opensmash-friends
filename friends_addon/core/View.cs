@@ -119,6 +119,7 @@ namespace OpenSmash.FriendsCore
         public string NetWhy { get; set; } = "";
         public string Root { get; set; } = "";        // the OpenSmash folder this companion works for
         public bool Free { get; set; }                // nothing runs or starts there
+        public bool Starting { get; set; }   // a game is being started there
         public int Started { get; set; }      // goes up with each game started: the launcher gets out of the way
         public int Show { get; set; }         // goes up when the launcher's window is wanted
         public int ShowFriends { get; set; }  // ... at its FRIENDS tab

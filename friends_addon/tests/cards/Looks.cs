@@ -51,7 +51,7 @@ static class Looks
         v.Tune = new() { new() { Key = "rollback", Label = "ROLLBACK", Now = "a", Best = "a", Shown = "ON", Next = "b", Why = "1v1 matches answer your presses at once. Both players need it." }, new() { Key = "scale", Label = "SHARPNESS", Now = "a", Best = "b", BestShown = "AS THE SCREEN", Shown = "NORMAL (1080P)", Next = "b", Why = "The last game was on time.", Graphics = true } };
         (v.AutoVoice, v.GroupOn, v.GroupNames, v.Message) = (true, true, "Alex, Bo", "Alex's PC received it.");
         using var menu = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.GameMenu", true)!, All, null, new object[] { host }, null)!;
-        foreach (var (name, row) in new[] { ("friends", "Bo"), ("lobby", ""), ("voice", "out"), ("more", "logs"), ("friend:Alex", ""), ("quick:Alex", ""), ("recent", ""), ("player:Turbo", ""), ("steam", ""), ("setup", ""), ("help", "") })
+        foreach (var (name, row) in new[] { ("friends", "Bo"), ("lobby", ""), ("voice", "out"), ("more", "logs"), ("friend:Alex", ""), ("quick:Alex", ""), ("type:Alex", ""), ("recent", ""), ("player:Turbo", ""), ("steam", ""), ("setup", ""), ("help", "") })
             Call(menu, "Snap", Path.Combine(folder, "panel-" + name.Replace(':', '-') + ".png"), name, row, null);
         Call(menu, "Snap", Path.Combine(folder, "panel-ask.png"), "friends", "", new FriendsAsk { Text = "Close your game and join Alex's lobby?" });
         (v.InviteId, v.InviteFrom) = ("i", "Alex"); Call(menu, "Snap", Path.Combine(folder, "panel-invited.png"), "friends", "", null);

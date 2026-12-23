@@ -169,6 +169,7 @@ namespace OpenSmash.Launcher
         void Poll()
         {
             nint game = GameKeys.Smash();
+            if (OnTheWay(game)) return;
             if (game == 0) { if (_open) Shut(); return; }
             if (!_keys.Look()) { Shut(); return; }
             _pad.Attach(GameKeys.Process(game));
@@ -194,10 +195,21 @@ namespace OpenSmash.Launcher
         void Button(uint b)
         {
             bool Is(int bit) => (b & (1u << bit)) != 0;
+            if (Typing)
+            {
+                if (Is(13)) Step(-1, 0); else if (Is(15)) Step(1, 0);
+                else if (Is(12)) Step(0, -1); else if (Is(14)) Step(0, 1);
+                else if (Is(0)) Put(Board[_kr][_kc]);
+                else if (Is(1)) { if (_typed.Length > 0) Put("DELETE"); else Back(); }
+                else if (Is(2)) Put("SPACE"); else if (Is(3)) Put("SHIFT");
+                else if (Is(10)) Send(); else if (Is(11)) Shut();
+                return;
+            }
             if (Is(13)) Move(-1); else if (Is(15)) Move(1);
             else if (Is(12)) Turn(-1); else if (Is(14)) Turn(1);
             else if (Is(0)) Choose();
             else if (Is(1)) Back();
+            else if (Is(8) && Pointed.Length > 0) Shortcut("join"); else if (Is(9) && Pointed.Length > 0) Shortcut("call");
             else if (Is(6) || Is(8)) Tab(-1); else if (Is(7) || Is(9)) Tab(1);
             else if (Is(3)) Shortcut("quick"); else if (Is(2)) Shortcut("invite");
             else if (Is(10) || Is(11)) Shut();
@@ -206,6 +218,12 @@ namespace OpenSmash.Launcher
         void Press(int key, int scan, bool ctrl, bool alt)
         {
             if (!_open) return;
+            if (Typing)
+            {
+                if (key == 0x26) Step(-1, 0); else if (key == 0x28) Step(1, 0); else if (key == 0x25) Step(0, -1); else if (key == 0x27) Step(0, 1);
+                else if (key is 0x0D or 0x20) Put(Board[_kr][_kc]); else if (key == 0x08) Put("DELETE"); else if (key == 0x1B) Back(); else if (key == 0x79) Shut();
+                return;
+            }
             switch (key)
             {
                 case 0x26: Move(-1); break;
@@ -219,6 +237,8 @@ namespace OpenSmash.Launcher
                 case 'E': Tab(1); break;
                 case 'M': Shortcut("chat"); break;
                 case 'I': Shortcut("invite"); break;
+                case 'J': Shortcut("join"); break;
+                case 'C': Shortcut("call"); break;
                 case 0x79: Shut(); break;   // F10
             }
         }
@@ -257,12 +277,17 @@ namespace OpenSmash.Launcher
             Up();
         }
 
+        /// <summary>the friend that the shortcuts are for</summary>
+        string Pointed => Chosen?.Friend is { } f && _path.Count == 1 ? f.Name : Page.StartsWith("friend:") ? Page[7..] : "";
+
         void Shortcut(string what)
         {
-            string name = Chosen?.Friend is { } f && _path.Count == 1 ? f.Name : Page.StartsWith("friend:") ? Page[7..] : "";
+            string name = Pointed;
             if (name.Length == 0 || _ask != null || !_host.View.Friends.Any(x => x.Name == name)) return;
             if (what == "quick") { Go("quick:" + name); Up(); }
             else if (what == "chat") Write(name);
+            else if (what == "join") MoveTo("join", name, "Going to " + name + "'s lobby");
+            else if (what == "call") { var v = _host.View; Friend(v.CallWith != name || v.Call.Length == 0 ? "call" : v.Call == "Ringing" ? "answercall" : "hang", name); }
             else Friend("invite", name);
         }
 
@@ -274,6 +299,108 @@ namespace OpenSmash.Launcher
             var v = _host.View;
             _host.Do(new FriendsCommand { Op = op, Name = name, Code = op is "join" or "invite" ? f.Code.Length > 0 ? f.Code : FriendsCommand.NoCode : f.Code, Id = op is "hang" or "answercall" ? v.CallId : "", SteamId = op == "steamadd" ? f.SteamId : 0 });
         }
+
+        // ---- typing with the controller
+
+        static readonly string[][] Board =
+        {
+            Chars("1234567890"), Chars("qwertyuiop"), Chars("asdfghjkl'"), Chars("zxcvbnm,.?"), Chars("!:;()-@#&/"),
+            new[] { "SHIFT", "SPACE", "DELETE", "SEND" },
+        };
+        static string[] Chars(string s) => s.Select(c => c.ToString()).ToArray();
+        internal const int TypedMost = 200;
+        string _typed = "";
+        int _kr = 1, _kc;
+        bool _shift;
+        bool Typing => _open && _ask == null && Page.StartsWith("type:");
+
+        void Type(string name) { _typed = ""; _kr = 1; _kc = 0; _shift = false; Go("type:" + name); }
+
+        /// <summary>the arrows on the board; a row of another length keeps about the same place</summary>
+        void Step(int down, int right)
+        {
+            if (down != 0)
+            {
+                int row = (_kr + down + Board.Length) % Board.Length;
+                _kc = _kc * Board[row].Length / Board[_kr].Length;
+                _kr = row;
+            }
+            _kc = (_kc + right + Board[_kr].Length) % Board[_kr].Length;
+            Up();
+        }
+
+        void Put(string key)
+        {
+            _said = "";
+            if (key == "SHIFT") _shift = !_shift;
+            else if (key == "DELETE") { if (_typed.Length > 0) _typed = _typed[..^1]; }
+            else if (key == "SEND") { Send(); return; }
+            else if (_typed.Length < TypedMost) _typed += key == "SPACE" ? " " : _shift ? key.ToUpperInvariant() : key;
+            Up();
+        }
+
+        void Send()
+        {
+            if (_typed.Trim().Length == 0) return;
+            _host.Do(new FriendsCommand { Op = "say", Name = Page[5..], Note = _typed.Trim() });
+            _typed = "";
+            Back();
+        }
+
+        // ---- the game starting anew: a card stays on the screen until it is there again
+
+        string _moving = "";
+        long _movingSince;
+        int _movingFrom;
+        bool _gone;
+
+        void Leaving(string what)
+        {
+            nint game = GameKeys.Smash();
+            _moving = what; _movingSince = Environment.TickCount64; _movingFrom = game == 0 ? 0 : GameKeys.Process(game); _gone = false;
+        }
+
+        void MoveTo(string op, string name, string what) { Leaving(what); Friend(op, name); }
+
+        /// <summary>true while the card is up</summary>
+        bool OnTheWay(nint game)
+        {
+            if (_moving.Length == 0) return false;
+            long age = Environment.TickCount64 - _movingSince;
+            bool other = game != 0 && GameKeys.Process(game) != _movingFrom;
+            if (game == 0) _gone = true;
+            if (age > 90000 || other && _gone || !_gone && age > 8000 && !_host.View.Starting) { _moving = ""; if (!_open) Hide(); return false; }
+            if (!_gone) return false;
+            if (_open) Shut();
+            Card();
+            return true;
+        }
+
+        void Card()
+        {
+            var area = _where;
+            if (area.Width == 0) return;
+            float s = area.Height / 1080f;
+            var size = new Size((int)(760 * s), (int)(170 * s));
+            Bounds = new Rectangle(area.Left + (area.Width - size.Width) / 2, area.Top + (area.Height - size.Height) / 2, size.Width, size.Height);
+            if (!Visible) Show();
+            Draw(size, (_, bits) =>
+            {
+                using var picture = new Bitmap(size.Width, size.Height, size.Width * 4, PixelFormat.Format32bppPArgb, bits);
+                using var g = Graphics.FromImage(picture);
+                g.TextRenderingHint = TextRenderingHint.AntiAlias;
+                g.Clear(Color.FromArgb(238, 14, 14, 18));
+                using var big = Theme.Body(28 * s, true);
+                using var small = Theme.Body(17 * s);
+                using var white = new SolidBrush(Color.White);
+                using var dim = new SolidBrush(Theme.Muted);
+                using var mid = new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
+                g.DrawString(_moving, big, white, new RectangleF(20 * s, 40 * s, size.Width - 40 * s, 46 * s), mid);
+                string note = _host.View.Message;
+                g.DrawString(note.Length > 0 ? note : "The game starts again by itself", small, dim, new RectangleF(20 * s, 100 * s, size.Width - 40 * s, 40 * s), mid);
+            });
+        }
+        Rectangle _where;
 
         // ---- what is on each page
 
@@ -304,7 +431,7 @@ namespace OpenSmash.Launcher
             switch (page.Split(':')[0])
             {
                 case "friends":
-                    if (v.InviteId.Length > 0) Add("invite", v.InviteFrom + " invites you to their lobby", "Joins it now", "JOIN", () => _host.Do(new FriendsCommand { Op = "accept", Id = v.InviteId }), hot: true);
+                    if (v.InviteId.Length > 0) Add("invite", v.InviteFrom + " invites you to their lobby", "Joins it now", "JOIN", () => { Leaving("Joining " + v.InviteFrom); _host.Do(new FriendsCommand { Op = "accept", Id = v.InviteId }); }, hot: true);
                     if (v.Call == "Ringing") Add("call", v.CallWith + " is calling you", "", "ANSWER", () => Friend("answercall", v.CallWith), hot: true);
                     foreach (var r in v.Recent.Where(r => r.Ask.Length > 0)) Add("ask" + r.Name, r.Name, r.Detail, "ANSWER", () => Go("player:" + r.Name), hot: true);
                     foreach (var f in v.Friends)
@@ -323,10 +450,11 @@ namespace OpenSmash.Launcher
                 case "friend":
                     if (v.Friends.FirstOrDefault(f => f.Name == who) is not { } it) { Head("They are not in your friends any more."); break; }
                     foreach (var (from, text) in _host.Lines(who)) Head((from.Length > 0 ? from : "You") + ":  " + text);
-                    Add("join", "JOIN THEIR LOBBY", "Your game changes over to it", "", () => Friend("join", who), hot: it.State.StartsWith("HOST"));
+                    Add("join", "JOIN THEIR LOBBY", "Your game changes over to it", "", () => MoveTo("join", who, "Going to " + who + "'s lobby"), hot: it.State.StartsWith("HOST"));
                     Add("invite", "INVITE TO MY LOBBY", v.Running == "private" ? "They are told at once" : "Opens a private lobby first", "", () => Friend("invite", who));
                     Add("chat", "MESSAGE", "With the keyboard", it.Unread > 0 ? it.Unread + " NEW" : "", () => Write(who));
-                    Add("quick", "QUICK MESSAGE", "With the controller", "", () => Go("quick:" + who));
+                    Add("quick", "QUICK MESSAGE", "Ready-made ones", "", () => Go("quick:" + who));
+                    Add("type", "TYPE A MESSAGE", "With the controller", "", () => Type(who));
                     if (v.CallWith != who || v.Call.Length == 0) Add("call", "CALL", "", "", () => Friend("call", who));
                     else if (v.Call == "Ringing") Add("call", "ANSWER THEIR CALL", "", "", () => Friend("answercall", who), hot: true);
                     else Add("call", "HANG UP", "", v.Call.ToUpperInvariant(), () => Friend("hang", who));
@@ -338,6 +466,7 @@ namespace OpenSmash.Launcher
 
                 case "quick":
                     foreach (string text in Quick) Add(text, text, go: () => { _host.Do(new FriendsCommand { Op = "say", Name = who, Note = text }); Back(); });
+                    Add("type", "TYPE IT WITH THE CONTROLLER", go: () => Type(who));
                     Add("write", "WRITE IT YOURSELF", "With the keyboard", go: () => Write(who));
                     break;
 
@@ -373,12 +502,12 @@ namespace OpenSmash.Launcher
 
                 case "lobby":
                     Head(v.Running switch { "private" => "Your private lobby is open." + (v.GroupNames.Length > 0 ? "  Voice: " + v.GroupNames : ""), "public" => "Your public lobby is open.", _ => "No lobby of yours is open." });
-                    if (v.Running.Length > 0) Add("rehost", "CLOSE IT AND OPEN A NEW ONE", "Everyone in it is disconnected", "", () => Say("rehost"));
-                    else Add("host", "OPEN A PRIVATE LOBBY", "With rollback, for you and your friends", "", () => Say("host"), hot: true);
-                    if (v.CanAgain && v.Running.Length == 0) Add("again", v.LastHost ? "HOST AGAIN" : "BACK TO THE LAST LOBBY", "", "", () => Say("again"));
+                    if (v.Running.Length > 0) Add("rehost", "CLOSE IT AND OPEN A NEW ONE", "Everyone in it is disconnected", "", () => { Leaving("Opening a new lobby"); Say("rehost"); });
+                    else Add("host", "OPEN A PRIVATE LOBBY", "With rollback, for you and your friends", "", () => { Leaving("Opening your lobby"); Say("host"); }, hot: true);
+                    if (v.CanAgain && v.Running.Length == 0) Add("again", v.LastHost ? "HOST AGAIN" : "BACK TO THE LAST LOBBY", "", "", () => { Leaving("Back to the lobby"); Say("again"); });
                     Switch("openlobby", "FRIENDS COME IN WITHOUT AN INVITE", "JOIN on their list is enough", v.OpenLobby);
                     Add("copyinvite", "COPY AN INVITE", "To paste in Discord or anywhere else", "", () => Say("copyinvite"));
-                    Add("paste", "JOIN A COPIED INVITE", "", "", () => Say("paste"));
+                    Add("paste", "JOIN A COPIED INVITE", "", "", () => { Leaving("Joining the invite"); Say("paste"); });
                     Add("visibility", "NEXT LOBBY", v.Public ? "A public one opens from the launcher only" : "", v.Public ? "PUBLIC" : "PRIVATE", () => Say("visibility"), _ => Say("visibility"));
                     Switch("mods", "MOD FIGHTERS", "HewDraw Remix, in the next private lobby", v.Mods);
                     Add("test", "TEST MY PORTS", "Whether friends can reach this PC", "", () => Say("test"));
@@ -482,7 +611,7 @@ namespace OpenSmash.Launcher
         {
             nint game = GameKeys.Smash();
             if (!_open || game == 0) return;
-            var area = Screen.FromHandle(game).Bounds;
+            var area = _where = Screen.FromHandle(game).Bounds;
             Render(area.Height / 1080f * Math.Min(1, area.Width / (area.Height / 1080f * W + 40)), area);
         }
 
@@ -578,6 +707,7 @@ namespace OpenSmash.Launcher
                 Fill(g, Plate((30 + i * w) * s, 92 * s, (w - 4) * s, 44 * s, 14 * s), on ? gold : plate);
                 Text(TabNames[i], F(1, 18), on ? dark : Theme.Text, 30 + i * w, 92, 44, w - 4, 2);
             }
+            if (Page.StartsWith("type:")) { Keyboard(); return; }
             List(152);
             string note = _said.Length > 0 ? _said : v.Message;
             if (note.Length > 0)
@@ -588,7 +718,28 @@ namespace OpenSmash.Launcher
                 g.DrawString(note, f, ink, new RectangleF(34 * s, 690 * s, (W - 68) * s, 46 * s), how);
             }
             bool friend = Chosen?.Friend != null && _path.Count == 1;
-            Hints("A  Choose      B  Back      L / R  Page" + (friend ? "      X  Invite      Y  Quick message" : ""), "ENTER  Choose      ESC  Back      TAB  Page" + (friend ? "      I  Invite      M  Message" : ""));
+            Hints("A  Choose      B  Back      L / R  Page" + (friend ? "      X  Invite      Y  Message      ZL  Join      ZR  Call" : ""), "ENTER  Choose      ESC  Back      TAB  Page" + (friend ? "      I  Invite      M  Message      J  Join      C  Call" : ""));
+
+            void Keyboard()
+            {
+                Fill(g, Plate(30 * s, 156 * s, (W - 60) * s, 90 * s, 12 * s), plate);
+                using (var f = Theme.Body(24 * s))
+                using (var ink = new SolidBrush(Color.White))
+                using (var how = new StringFormat { Trimming = StringTrimming.EllipsisWord })
+                    g.DrawString(_typed + "_", f, ink, new RectangleF(52 * s, 168 * s, (W - 104) * s, 72 * s), how);
+                for (int r = 0; r < Board.Length; r++)
+                {
+                    var line = Board[r];
+                    float w = (W - 60) / line.Length, y = 266 + r * 74;
+                    for (int c = 0; c < line.Length; c++)
+                    {
+                        bool on = r == _kr && c == _kc, held = line[c] == "SHIFT" && _shift;
+                        Fill(g, Plate((30 + c * w) * s, y * s, (w - 8) * s, 64 * s, 10 * s), on ? gold : held ? Color.FromArgb(245, 92, 24, 22) : plate);
+                        Text(line[c].Length == 1 && _shift ? line[c].ToUpperInvariant() : line[c], F(1, 24), on ? dark : Theme.Text, 30 + c * w, y, 64, w - 8, 2);
+                    }
+                }
+                Hints("A  Type      B  Delete      X  Space      Y  Shift      +  Send", "ENTER  Type      BACKSPACE  Delete      ESC  Back");
+            }
 
             void Hints(string pad, string keys)
             {

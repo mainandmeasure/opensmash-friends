@@ -15,6 +15,7 @@ namespace OpenSmash.FriendsCore
         public string Note { get; set; } = "";
         public string Room { get; set; } = "";
         public string State { get; set; } = "";
+        public bool Pending { get; set; }
         public bool Up { get; set; }   // online or hosting: the green dot
         public bool Away { get; set; }   // online, but nobody is at the PC: Zzz
         public int Place { get; set; } = 3;   // 0 in a game, 1 online, 2 away, 3 offline: the list's parts
@@ -98,9 +99,15 @@ namespace OpenSmash.FriendsCore
         public bool AutoUpdate { get; set; }
         public bool Mods { get; set; }
         public string CallId { get; set; } = "";
+        public long GameRevision { get; set; }
         public string VoiceRoom { get; set; } = "";
         public bool GroupOn { get; set; }
         public bool GroupMuted { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool? GroupMuteState => GroupOn ? GroupMuted : null;
+        public static string HangoutState(bool automatic, bool? muted) =>
+            "hangout/" + (automatic ? "on/" : "off/") +
+            (muted is true ? "muted" : muted is false ? "live" : "idle");
         public string GroupNames { get; set; } = "";
         public bool AutoVoice { get; set; }
         public bool OpenLobby { get; set; }
@@ -115,6 +122,8 @@ namespace OpenSmash.FriendsCore
         public string Running { get; set; } = "";   // "private" or "public": the lobby started from here
         public bool CanAgain { get; set; }
         public bool LastHost { get; set; }
+        public bool LastClassic { get; set; }
+        public long LastRevision { get; set; }
         public string InviteId { get; set; } = "";
         public string InviteFrom { get; set; } = "";
         public string LastMatch { get; set; } = "";

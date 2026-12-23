@@ -243,11 +243,13 @@ namespace OpenSmash.FriendsCore
                     && DateTime.UtcNow - t < since) yield return what + ", " + at + " UTC";
         }
 
-        async Task CopyReport()
+        async Task CopyReport(string description)
         {
+            string note = description.Length is > 0 and <= 170 ? Reports.Clean(description, Names()).Trim() : "";
             string text = await MakeReport();
+            if (note.Length > 0) text = "What happened: " + note + "\n" + text;
             int n = Reports.Problems(text);
-            Message = Copy("OpenSmash Friends report, " + DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm") + " UTC\n" + text) ? "Your report is copied (" + (n == 0 ? "no problems" : n == 1 ? "1 problem" : n + " problems") + "): paste it with Ctrl+V. No names, addresses or codes are in it."
+            Message = Copy("OpenSmash Friends report, " + DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm") + " UTC\n" + text) ? "Your report is copied (" + (n == 0 ? "no problems" : n == 1 ? "1 problem" : n + " problems") + "): review before sharing. Nothing was sent."
                 : "The clipboard is busy: try again.";
         }
 

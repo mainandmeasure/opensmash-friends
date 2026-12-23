@@ -97,6 +97,23 @@ static class TalkTests
             File.AppendAllText(fightLog, "[rb] net mode: 2 players, this game player 1; rollback enabled\n[rb] mastery: a match's first fight: stage 1, 3 stocks each, ready\n");
             fight.Read(fightLog, 91, true);
             Check(fight.Local == 0 && fight.Players == 2 && fight.Stocks, "fresh rollback metadata identifies the new fighter and stock rules");
+            File.AppendAllText(fightLog, "[rb] net mode (player 1): done\n");
+            fight.Read(fightLog, 91, true);
+            Check(fight.Local == -1 && !fight.Stocks, "finished match clears slot and stocks before spectating");
+            File.AppendAllText(fightLog, "[rb] online: arena: this game is player 2;\n[rb] mastery: a match's first fight: stage, 3 stocks each, ready\n");
+            fight.Read(fightLog, 91, true, true);
+            File.AppendAllText(fightLog, "[rb] net mode: 2 players, this game player 2; ready\n");
+            fight.Read(fightLog, 91, true, true);
+            Check(fight.Local == 1 && fight.Stocks, "stock rule survives the later arena slot assignment");
+            File.AppendAllText(fightLog, "[rb] results: ended\n");
+            fight.Read(fightLog, 91, true);
+            Check(fight.Local == -1 && !fight.Stocks, "private arena results reset the spectator perspective");
+            File.AppendAllText(fightLog, "[rb] mastery: a match's first fight: stage, 3 stocks each, ready\n[rb] net mode: 2 players, this game player 1; ready\n");
+            fight.Read(fightLog, 91, true);
+            Check(fight.Local == 0 && fight.Stocks, "stock rule precedes slot in the same log read");
+            File.AppendAllText(fightLog, "[rb] net mode: 2 players, this game player 2; ready\n");
+            fight.Read(fightLog, 91, true);
+            Check(fight.Local == 1 && !fight.Stocks, "new assignment alone cannot inherit old stocks");
         }
         finally { File.Delete(fightLog); }
         if (OperatingSystem.IsWindows())

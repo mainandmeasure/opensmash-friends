@@ -14,13 +14,17 @@ public static class NativeChecks
         public readonly FriendsView View = new() { MyName = "P1", GameChat = true, AutoVoice = true };
         public readonly List<FriendsCommand> Commands = new();
         private bool _stays;
+        public bool? Mic;
+        public int Toggles;
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             switch (method?.Name)
             {
                 case "get_View": return View;
-                case "get_Muted": return null;
+                case "get_Root": return "";
+                case "get_Muted": return Mic;
+                case "Mute": ++Toggles; return Mic = !Mic;
                 case "get_Devices": return ("", "");
                 case "get_ChatStays": return _stays;
                 case "set_ChatStays": _stays = (bool)args![0]!; return null;
@@ -30,6 +34,7 @@ public static class NativeChecks
                     Commands.Add(command);
                     if (command.Op == "voiceauto") View.AutoVoice = command.Yes;
                     if (command.Op == "sound") View.Sound = !View.Sound;
+                    if (command.Op == "join") View.Message = "No current arena";
                     return null;
                 default: throw new InvalidOperationException();
             }
@@ -74,7 +79,7 @@ public static class NativeChecks
                     SynchronizationContext.SetSynchronizationContext(null);
                     pressed.Invoke(menu, [e]);
                 }
-                void Choose(string key) => Press("choose", key);
+                void Choose(string key) => Press("choose", key == "yes" ? Page()[1][1] : key == "no" ? Page()[2][1] : key);
                 void Back() => Press("back");
                 string[][] Page() => ((string)text.Invoke(menu, null)!)
                     .Split('\n').Select(line => line.Split('\x1f')).ToArray();
@@ -105,6 +110,70 @@ public static class NativeChecks
                     Record(host.Commands.Count == before + 1 &&
                         host.Commands[^1].Op == op && host.Commands[^1].Note == note &&
                         host.Commands[^1].Yes == yes, "Dispatch " + op);
+                }
+
+                string ActionFor(string label) =>
+                    Page().Single(r =>
+                        r[0] == "R" && r[2] == label)[1];
+
+                bool HasAction(string label) =>
+                    Page().Any(r =>
+                        r[0] == "R" && r[2] == label);
+
+                void Select(string label) =>
+                    Choose(ActionFor(label));
+
+                void NoCommand(Action action, string label)
+                {
+                    int before = host.Commands.Count;
+                    action();
+                    Record(host.Commands.Count == before, label);
+                }
+
+                void VoiceCommandCheck(
+                    string label, string op, bool confirm)
+                {
+                    int before = host.Commands.Count;
+                    string room = host.View.VoiceRoom;
+
+                    string state = FriendsView.HangoutState(
+                        host.View.AutoVoice, host.View.GroupMuteState);
+
+                    Select(label);
+
+                    if (confirm)
+                    {
+                        Record(host.Commands.Count == before,
+                            "Wait for confirmation of " + op);
+
+                        Choose("yes");
+                    }
+
+                    Record(host.Commands.Count == before + 1 &&
+                        host.Commands[^1].Op == op &&
+                        host.Commands[^1].Id == room &&
+                        host.Commands[^1].Note == state,
+                        "Dispatch current room command " + op);
+                }
+
+                void CheerCheck(string label, string payload)
+                {
+                    NoCommand(() => Select("P2"),
+                        "Selecting P2 sends nothing");
+
+                    Title("React or Award");
+
+                    int before = host.Commands.Count;
+                    Select(label);
+
+                    Record(host.Commands.Count == before + 1 &&
+                        host.Commands[^1].Op == "say" &&
+                        host.Commands[^1].Name == "P2" &&
+                        host.Commands[^1].Code == host.View.Friends.Single().Code &&
+                        host.Commands[^1].Note == payload,
+                        "Send exact selected message " + label);
+
+                    Title("Choose a Friend");
                 }
 
                 stage = "Start, confirm, and undo a tournament";
@@ -199,13 +268,33 @@ public static class NativeChecks
 
                     Choose("voice");
                     Title("Voice Chat");
-                    Record(Row("voiceauto")[3] == "On", "Voice starts on");
-                    Command("voiceauto", "voiceauto", yes: false);
-                    Record(Row("voiceauto")[3] == "Off", "Show updated voice state");
+                    Record(Row(ActionFor("Voice Chat"))[3] == "On", "Voice starts on");
+                    int voiceBefore = host.Commands.Count;
+
+                    Select("Voice Chat");
+                    Record(Header()[4].Contains("Turn off automatic",
+                        StringComparison.Ordinal) &&
+                        host.Commands.Count == voiceBefore,
+                        "Ask before changing automatic voice");
+
+                    Choose("no");
+                    Record(host.View.AutoVoice &&
+                        host.Commands.Count == voiceBefore,
+                        "Preserve automatic voice on decline");
+
+                    Select("Voice Chat");
+                    Command("yes", "voiceauto", FriendsView.HangoutState(true, null), yes: false);
+
+                    Record(Row(ActionFor("Voice Chat"))[3] == "Off",
+                        "Show confirmed voice state");
                     Back();
 
                     Choose("settings");
                     Title("Settings");
+                    Record(Row("bug")[7] == "What went wrong?", "Offer native bug description input");
+                    NoCommand(() => { Press("typed", "bug", "Audio cut out"); Choose("no"); }, "Cancel diagnostics");
+                    Press("typed", "bug", "Audio cut out");
+                    Command("yes", "reportcopy", "Audio cut out");
                     Command("sound", "sound");
                     Record(Row("sound")[3] == "On", "Show updated sound setting");
                     Choose("chat");
@@ -222,8 +311,411 @@ public static class NativeChecks
 
                     Choose("lobby");
                     Title("Lobby");
-                    Command("host", "host", "private");
-                    Command("classic", "classic");
+                    Command(ActionFor("Open a Lobby"), "host", "private");
+                    Command(ActionFor("Classic Lobby"), "classic");
+                    host.View.Running = "private";
+                    string classic = ActionFor("Classic Lobby"), rehost = ActionFor("New Lobby");
+                    host.View.GameRevision++;
+                    NoCommand(() => Choose(classic), "Ignore a stale classic replacement");
+                    _ = Page();
+                    NoCommand(() => Choose(rehost), "Ignore a stale arena replacement after refresh");
+                    Command(ActionFor("Classic Lobby"), "classic");
+                    host.View.Running = "";
+                    host.View.CanAgain = true;
+                    string again = ActionFor("Last Lobby");
+                    host.View.LastRevision++;
+                    NoCommand(() => Choose(again), "Stale rejoin cannot open the next lobby");
+                    host.View.LastHost = host.View.LastClassic = true;
+                    string repeat = ActionFor("Host Again");
+                    Record(Row(repeat)[3] == "Classic Lobby", "Label classic hosting on repeat");
+                    Command(repeat, "again", "private");
+                    host.View.CanAgain = false;
+                    Back();
+                    host.View.Call = "Ringing";
+                    host.View.CallWith = "P2";
+                    host.View.CallId = Guid.NewGuid().ToString("N");
+                    string answer = ActionFor("P2");
+                    host.View.CallId = Guid.NewGuid().ToString("N");
+                    NoCommand(() => Choose(answer), "Do not answer the next call from the same person");
+                    Command(ActionFor("P2"), "answercall");
+                    Record(host.Commands[^1].Id == host.View.CallId, "Answer the displayed call");
+                    host.View.Call = host.View.CallWith = "";
+                    host.View.CallId = Guid.NewGuid().ToString("N");
+                    host.Mic = false;
+                    Choose("voice");
+                    string mute = ActionFor("My Microphone");
+                    host.View.CallId = "";
+                    host.View.GroupOn = true;
+                    host.Mic = true;
+                    Choose(mute);
+                    Record(host.Toggles == 0 && host.Mic == true, "Stale call tile cannot unmute a group");
+                    host.Mic = null;
+                    host.View.GroupOn = false;
+                }
+
+                stage = "Recent player actions";
+                using (menu = NewMenu())
+                {
+                    var v = host.View;
+                    var row = new FriendRow { Name = "P2", Code = Guid.NewGuid().ToString("N") };
+                    v.Recent.Add(row);
+                    Open();
+                    Choose("add");
+                    Choose("recent");
+                    v.Blocked.Add(new FriendRow { Name = "P3", Code = row.Code });
+                    Record(Row(ActionFor("P2"))[3] != "Y: Add", "Do not offer Add for a blocked address");
+                    NoCommand(() => Press("key", "Y", ActionFor("P2")), "Blocked addresses cannot be quick-added");
+                    v.Blocked.Clear();
+                    row.SteamId = 1;
+                    string oldAccount = ActionFor("P2");
+                    row.SteamId++;
+                    NoCommand(() => Press("key", "Y", oldAccount), "Changed account invalidates the old add action");
+                    string recent = ActionFor("P2");
+                    Record(Row(recent)[3] == "Y: Add", "Recent player has one-press Add");
+                    row.Code = Guid.NewGuid().ToString("N");
+                    NoCommand(() => Press("key", "Y", recent), "Changed recent player cannot be added by a stale press");
+                    int count = host.Commands.Count;
+                    Press("key", "Y", ActionFor("P2"));
+                    Record(host.Commands.Count == count + 1 && host.Commands[^1].Op == "save" &&
+                        host.Commands[^1].Code == row.Code && host.Commands[^1].SteamId == row.SteamId, "Add the selected recent player only");
+                    var saved = new FriendRow { Name = "P2", Code = row.Code, Pending = true };
+                    v.Friends.Add(saved);
+                    Record(Row(ActionFor("P2"))[3] == "Request sent", "Show outgoing request");
+                    saved.Pending = false;
+                    Record(Row(ActionFor("P2"))[3] == "Friend", "Show friend after acceptance");
+                    v.Friends.Clear();
+                    v.Recent.Clear();
+                }
+
+                stage = "Exercise Hang Out voice controls";
+
+                using (menu = NewMenu())
+                {
+                    var v = host.View;
+
+                    v.Friends.Clear();
+                    v.Online = true;
+                    v.AutoVoice = false;
+                    v.GroupOn = false;
+                    v.GroupMuted = false;
+                    v.VoiceRoom = "";
+
+                    Open();
+                    Choose("hangout");
+                    Title("Hang Out");
+
+                    Choose("listen");
+                    Title("Listen Through");
+                    Choose("slot2");
+                    Record(Row("listen")[3] == "Player 3", "Spectator picks an audio perspective");
+                    Choose("listen");
+                    Choose("flat");
+                    Record(Row("listen")[3] == "Normal", "Return to ordinary spectator audio");
+                    Record(!HasAction("Join Voice Room"),
+                        "No voice join without a room");
+
+                    v.VoiceRoom = Guid.NewGuid().ToString("N");
+
+                    NoCommand(() => Select("Join Voice Room"),
+                        "Joining waits for confirmation");
+
+                    Record(Header()[4].Contains("automatic voice chat",
+                        StringComparison.Ordinal),
+                        "Explain automatic voice default change");
+
+                    NoCommand(() => Choose("no"),
+                        "Declining join sends nothing");
+
+                    Record(!v.AutoVoice,
+                        "Declining preserves explicit automatic voice off");
+
+                    string staleJoin = ActionFor("Join Voice Room");
+                    v.VoiceRoom = Guid.NewGuid().ToString("N");
+
+                    NoCommand(() => Choose(staleJoin),
+                        "Reject changed room before redraw");
+
+                    staleJoin = ActionFor("Join Voice Room");
+                    v.VoiceRoom = Guid.NewGuid().ToString("N");
+                    _ = Page();
+
+                    NoCommand(() => Choose(staleJoin),
+                        "Reject changed room after redraw");
+
+                    Select("Join Voice Room");
+                    v.VoiceRoom = Guid.NewGuid().ToString("N");
+
+                    NoCommand(() => Choose("yes"),
+                        "Reject changed room during confirmation");
+
+                    Select("Join Voice Room");
+                    string oldYes = Page()[1][1], oldNo = Page()[2][1];
+                    Choose("no");
+                    Select("Join Voice Room");
+                    Choose(oldNo);
+                    Record(Header()[4].Contains("automatic voice chat"), "Old No cannot dismiss another prompt");
+                    NoCommand(() => Choose(oldYes), "Old Yes cannot confirm a new question");
+                    v.AutoVoice = true;
+
+                    NoCommand(() => Choose("yes"),
+                        "Reject changed default during confirmation");
+
+                    v.AutoVoice = false;
+
+                    VoiceCommandCheck(
+                        "Join Voice Room", "groupjoin", true);
+
+                    // Simulate authoritative state arriving after dispatch.
+                    v.AutoVoice = true;
+                    v.GroupOn = true;
+                    v.GroupMuted = false;
+
+                    Record(!HasAction("Join Voice Room") &&
+                        HasAction("Mute Microphone") &&
+                        HasAction("Leave Voice Room"),
+                        "Joined room exposes active controls");
+
+                    string staleMute = ActionFor("Mute Microphone");
+                    v.GroupMuted = true;
+
+                    NoCommand(() => Choose(staleMute),
+                        "A stale mute cannot become an unmute");
+
+                    NoCommand(() =>
+                    {
+                        Select("Unmute Microphone");
+                        Choose("no");
+                    }, "Declining unmute preserves microphone off");
+
+                    Record(v.GroupMuted == true,
+                        "Microphone remains muted");
+
+                    Select("Unmute Microphone");
+                    v.GroupMuted = false;
+
+                    NoCommand(() => Choose("yes"),
+                        "Reject stale unmute confirmation");
+
+                    VoiceCommandCheck(
+                        "Mute Microphone", "groupmute", false);
+
+                    v.GroupMuted = true;
+
+                    VoiceCommandCheck(
+                        "Unmute Microphone", "groupunmute", true);
+
+                    v.GroupMuted = false;
+
+                    Select("Leave Voice Room");
+                    v.GroupOn = false;
+                    v.GroupMuted = false;
+
+                    NoCommand(() => Choose("yes"),
+                        "Reject leave after group disappears");
+
+                    v.GroupOn = true;
+                    v.GroupMuted = true;
+
+                    VoiceCommandCheck(
+                        "Leave Voice Room", "groupleave", true);
+
+                    v.GroupOn = false;
+                    v.GroupMuted = false;
+
+                    Choose("voice");
+                    Title("Voice Chat");
+
+                    Back();
+                    Title("Hang Out");
+
+                    Back();
+                    Title("Friends");
+
+                    NoCommand(() => Press(),
+                        "Ignore empty native event");
+
+                    NoCommand(() => Press("typed", "missing"),
+                        "Ignore incomplete text event");
+                }
+
+                stage = "Exercise explicit reactions and awards";
+
+                using (menu = NewMenu())
+                {
+                    var v = host.View;
+
+                    v.Friends.Clear();
+                    v.Online = true;
+                    v.GroupOn = false;
+                    v.VoiceRoom = "";
+                    v.GroupMuted = false;
+
+                    Open();
+                    Choose("hangout");
+
+                    NoCommand(() => Choose("cheers"),
+                        "Opening the recipient picker sends nothing");
+
+                    Title("Choose a Friend");
+
+                    Record(!HasAction("P2"),
+                        "Empty picker selects nobody");
+
+                    var p2 = new FriendRow
+                    {
+                        Name = "P2",
+                        Code = Guid.NewGuid().ToString("N"),
+                        Place = 1,
+                        Up = true
+                    };
+
+                    v.Friends.Add(p2);
+                    Back();
+                    p2.State = "HOST";
+                    p2.Place = 2;
+                    p2.Away = true;
+                    Record(HasAction("P2"), "Away hosts still offer a spectator join");
+                    Select("P2");
+                    Record(Header()[4] == "No current arena", "Show the engine's join rejection");
+                    string watch = ActionFor("P2");
+                    p2.State = "";
+                    NoCommand(() => Choose(watch), "When hosting ends a stale Watch is ignored");
+                    p2.Place = 1;
+                    p2.Away = false;
+                    Choose("cheers");
+
+                    Record(HasAction("P2") &&
+                        !HasAction("Wave"),
+                        "One online friend still requires selection");
+
+                    NoCommand(() =>
+                    {
+                        Select("P2");
+                        Back();
+                    }, "Cancelling message selection sends nothing");
+
+                    Title("Choose a Friend");
+
+                    CheerCheck("Wave", "\U0001F44B");
+                    CheerCheck("Applause", "\U0001F44F");
+                    CheerCheck("Thumbs Up", "\U0001F44D");
+
+                    CheerCheck("Great Play",
+                        "\u2B50 Great play!");
+
+                    CheerCheck("Great Teammate",
+                        "\U0001F3C6 Great teammate!");
+
+                    CheerCheck("Good Sport",
+                        "\U0001F3C6 Great sportsmanship!");
+
+                    Select("P2");
+
+                    string oldWave = ActionFor("Wave");
+                    p2.Up = false;
+                    p2.Place = 3;
+
+                    NoCommand(() => Choose(oldWave),
+                        "Reject recipient going offline");
+
+                    Back();
+
+                    Record(!HasAction("P2"),
+                        "Exclude offline friend");
+
+                    p2.Up = true;
+                    p2.Place = 2;
+                    p2.Away = true;
+
+                    Record(!HasAction("P2"),
+                        "Exclude away friend");
+
+                    p2.Place = 1;
+                    p2.Away = false;
+
+                    Select("P2");
+
+                    oldWave = ActionFor("Wave");
+                    p2.Code = Guid.NewGuid().ToString("N");
+
+                    NoCommand(() => Choose(oldWave),
+                        "Reject same-name replacement");
+
+                    Back();
+
+                    string oldRecipient = ActionFor("P2");
+                    p2.Code = Guid.NewGuid().ToString("N");
+                    _ = Page();
+
+                    NoCommand(() => Choose(oldRecipient),
+                        "Reject stale recipient after redraw");
+
+                    Title("Choose a Friend");
+
+                    p2.Name = "P1";
+                    Record(!HasAction("P1"),
+                        "Exclude self");
+
+                    p2.Name = "P2";
+
+                    v.Friends.Add(new FriendRow
+                    {
+                        Name = "p2",
+                        Code = Guid.NewGuid().ToString("N"),
+                        Up = true,
+                        Place = 1
+                    });
+
+                    Record(!HasAction("P2") && !HasAction("p2"),
+                        "Reject ambiguous friend names");
+
+                    v.Friends.RemoveAt(1);
+
+                    p2.Name = "P2\n";
+                    Record(!HasAction("Wave") && HasAction("Nobody online"),
+                        "Reject row separator in recipient name");
+
+                    p2.Name = "P2\u001F";
+                    Record(!HasAction("Wave") && HasAction("Nobody online"),
+                        "Reject field separator in recipient name");
+
+                    p2.Name = "P2\uD800";
+                    Record(!HasAction("Wave") && HasAction("Nobody online"),
+                        "Reject malformed Unicode recipient");
+
+                    p2.Name = "P2";
+
+                    v.Blocked.Add(new FriendRow { Name = "P2" });
+
+                    Record(!HasAction("P2"),
+                        "Exclude blocked friend");
+
+                    v.Blocked.Clear();
+
+                    Select("P2");
+
+                    oldWave = ActionFor("Wave");
+                    Back();
+
+                    NoCommand(() => Choose(oldWave),
+                        "Old message cannot send after Back");
+
+                    Select("P2");
+                    oldWave = ActionFor("Wave");
+
+                    v.Friends.Clear();
+
+                    NoCommand(() => Choose(oldWave),
+                        "Reject removed friend");
+
+                    Back();
+                    Title("Choose a Friend");
+
+                    Back();
+                    Title("Hang Out");
+
+                    Back();
+                    Title("Friends");
                 }
             }
             finally

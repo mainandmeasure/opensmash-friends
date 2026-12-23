@@ -84,7 +84,9 @@ internal static class LobbyTests
             return energy;
         }
 
+        a.ListenSlot = 1;
         var leftOnly = Play(0, 1, 6000);
+        a.ListenSlot = -1;
         for (int i = 0; i < 12; i++) Energy(0);
         var rightOnly = Play(0, 2, 3000);
         Check(leftOnly.Left > 10 * leftOnly.Right && rightOnly.Right > 10 * rightOnly.Left, "peer slots pan to their corresponding sides");
@@ -154,6 +156,29 @@ internal static class LobbyTests
         a.Scene = Scene(0, 1 << 1);
         for (int i = 0; i < 6; i++) { Send(1); Send(2); }
         Check(Energy(0) == default, "KO still silences duplicate slots after rejoining");
+        // A clean receiver avoids carrying over sounds from the earlier stock and respawn checks.
+        using var watcher = Join(0, room);
+        a.Dispose();
+        Drain();
+        peers[0] = watcher;
+        c.Scene = Scene(2);
+        for (int tick = 0; tick < 3; tick++)
+        {
+            for (int i = 0; i < peers.Length; i++) peers[i].Refresh(routes[i], true);
+            Drain();
+        }
+        watcher.Scene = Scene(-1);
+        var flat = Play(0, 1, 6000);
+        Check(flat.Left > 0 && flat.Left == flat.Right, "spectator starts with centered audio");
+        watcher.ListenSlot = 2;
+        var through = Play(0, 1, 6000);
+        Check(through.Left > 10 * through.Right && watcher.Scene.Local == -1, "spectator listens through a fighter without claiming that slot");
+        watcher.Scene = Scene(-1, 1 << 2);
+        var ko = Play(0, 1, 6000);
+        Check(ko.Left > 0 && Math.Abs(ko.Left - ko.Right) < ko.Left / 10, "KO of the chosen fighter returns to normal voice");
+        watcher.Scene = Scene(-1, 1 << 1);
+        watcher.ListenSlot = 2;
+        Check(Play(0, 1, 6000) == default, "following a fighter never unmutes a KO");
         return bad == 0 ? 0 : 1;
     }
 

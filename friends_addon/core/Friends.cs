@@ -86,6 +86,7 @@ namespace OpenSmash.FriendsCore
         public string ChatLook { get; set; } = "";   // where, how big, how see-through: companion\ChatLook.cs
         public bool OpenLobby { get; set; } = true;  // JOIN LOBBY on a friend's PC gets into this player's private lobby without an invite
         public bool AutoVoice { get; set; } = true;   // voice chat starts by itself in every lobby and arena with friends
+        public bool LobbyMuted { get; set; }   // only an explicit unmute restores the lobby microphone
         public bool VoiceSet { get; set; }   // the player used that switch. (before 3.4 it was off until somebody turned it on: those who never did have it on now)
         public string Microphone { get; set; } = "";   // for calls; "": Windows' default
         public string Speakers { get; set; } = "";
@@ -103,6 +104,7 @@ namespace OpenSmash.FriendsCore
         public GameId? KeyGame { get; set; }   // the very process that hosts it: a companion started anew knows it again by this only
         public DateTime? KeyUntil { get; set; }   // when its invites end: set by the first one, the same for every later one
         public bool LastHost { get; set; }
+        public bool LastClassic { get; set; }
         public string LastCode { get; set; } = "";
         public string LastRoom { get; set; } = "";   // "" = no lobby yet
         public DateTime? LastUntil { get; set; }   // when the invite to it ends: it is not joined again after that

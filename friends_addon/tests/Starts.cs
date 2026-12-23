@@ -345,6 +345,33 @@ static class Starts
                 await End(); File.Delete(P("window")); publicStart = null;
             }
 
+            if (part == "classic")
+            {
+                string route = Path.Combine(app, "route");
+                var list = new StringBuilder("stamp\n");
+                foreach (string partName in new[] { GameStart.RouteFile, "menu.lua", "osf_menu.dll", "osf_lobby.dll" })
+                {
+                    string path = Path.Combine(route, partName);
+                    Put(path, "test");
+                    list.Append(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))) + " route\\" + partName + "\n");
+                }
+                Put(Path.Combine(app, "built.txt"), list + "whole\n");
+                Check(GameStart.SupportsArena(route), "stand-in route can offer both hosting modes");
+                Fresh(""); await Meet();
+                Do("classic");
+                bool hosted = await Until(() => tab.View.Running == "private" && Env("SSBU_NET_HOST") == "1", 15);
+                string room = Env("SSBU_NET_ROOM");
+                Check(hosted && Friends.IsSecret(room) && !Friends.Arena(room) && Env("OSF_LOBBY") == ""
+                    && Env("SSBU_NET_RELAY") == "", "Classic uses the original private host even with the arena add-in present");
+                await End();
+                Check(await Until(() => tab.View.CanAgain && tab.View.LastClassic), "remember Classic after the game ends");
+                Do("again", note: "private", id: tab.View.LastRevision.ToString());
+                Check(await Until(() => tab.View.Running == "private" && Env("SSBU_NET_HOST") == "1"
+                    && Env("SSBU_NET_ROOM") != room && Friends.IsSecret(Env("SSBU_NET_ROOM")) && !Friends.Arena(Env("SSBU_NET_ROOM")), 15),
+                    "Host Again uses a fresh Classic lobby with the arena add-in present");
+                await End();
+            }
+
             if (Part("voice"))
             {
                 Fresh(""); await Meet();
@@ -373,6 +400,8 @@ static class Starts
                 roomId = tab.View.VoiceRoom;
                 Do("groupjoin", id: roomId);
                 Check(await Until(() => tab.View.GroupOn), "a fresh JOIN works after LEAVE");
+                Do("groupmute", id: roomId);
+                Check(await Until(() => tab.View.GroupMuted), "mute before recovery");
 
                 tab.Dispose();
                 var companion = procs.Last();
@@ -383,6 +412,7 @@ static class Starts
                 string recovered = tab.View.VoiceRoom;
                 Check(recovered.Length > 0 && recovered != roomId && await Until(() => tab.View.GroupOn),
                     "a recovered host has a fresh room, and the voice the player turned on comes back by itself");
+                Check(tab.View.GroupMuted, "restored voice stays muted across a companion restart");
                 if (recovered.Length > 0)
                 {
                     Do("groupleave", id: recovered);
@@ -390,7 +420,9 @@ static class Starts
                     Do("groupjoin", id: roomId);
                     Check(await Until(() => tab.View.Message.Contains("lobby changed")) && !tab.View.GroupOn, "old JOIN cannot reopen voice");
                     Do("groupjoin", id: tab.View.VoiceRoom);
-                    Check(await Until(() => tab.View.GroupOn), "new JOIN opens voice on the recovered host: " + tab.View.Message);
+                    Check(await Until(() => tab.View.GroupOn && tab.View.GroupMuted), "new JOIN preserves mute on the recovered host");
+                    Do("groupunmute", id: tab.View.VoiceRoom);
+                    Check(await Until(() => !tab.View.GroupMuted), "explicit unmute after rejoin");
                 }
                 await End();
                 Check(!tab.View.GroupOn && tab.View.VoiceRoom.Length == 0, "game exit clears lobby voice");

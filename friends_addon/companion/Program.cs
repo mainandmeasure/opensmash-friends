@@ -199,8 +199,7 @@ namespace OpenSmash.Launcher
 
         // ---- the panel in the game
 
-        public void Leaving(string what) { if (!Quiet) (_moving ??= new MovingCard(() => (View.Starting, View.Message))).Begin(what); }
-        public void Bug() { }
+        public void Leaving(string what) { if (!Quiet && _gameMenu is not { Open: true }) (_moving ??= new MovingCard(() => (View.Starting, View.Message))).Begin(what); }
         public void Do(FriendsCommand c) => Send(c);
         bool? IGameMenuHost.Mute() => Mute();
         public bool? Muted => _voice?.Muted;
@@ -529,8 +528,10 @@ namespace OpenSmash.Launcher
         bool? Mute()
         {
             if (_voice == null) return null;
-            _voice.Muted = !_voice.Muted;
-            if (_engine.Group is { } group) { group.Muted = _voice.Muted; Changed(); }
+            if (_engine.Group is { } group)
+                Send(new FriendsCommand { Op = group.Muted ? "groupunmute" : "groupmute", Id = View.VoiceRoom });
+            else _voice.Muted = !_voice.Muted;
+            if (_voice == null) return null;
             foreach (var w in _chats.Values) w.Muted(_voice.Muted);
             return _voice.Muted;
         }
@@ -668,7 +669,9 @@ namespace OpenSmash.Launcher
 
         public void CameOnline(string friend)
         {
-            if (Quiet || Tell("", friend + " is online", Sounds.Online)) return;
+            if (Quiet) return;
+            if (_gameMenu is { Open: true } menu) { menu.Online(friend); return; }
+            if (Tell("", friend + " is online", Sounds.Online)) return;
             if (View.Playing) return;
             Card("online " + friend, friend, "is online", View.Friends.FirstOrDefault(f => f.Name == friend)?.Game is { Length: > 0 } plays ? "Playing " + plays : "", "MESSAGE", "CLOSE", Green, Sounds.Online, 7,
                 word => { if (word == "yes") OpenChat(friend); else if (word == "open") ShowFriends(); }, Face(friend));
@@ -726,7 +729,11 @@ namespace OpenSmash.Launcher
         Near.Scene CurrentScene()
         {
             var scene = _engine.SoundScene(_near, Voice.Tuned.Near != 0);
-            if (_engine.Group is { } group) group.Scene = scene;
+            if (_engine.Group is { } group)
+            {
+                group.Scene = scene;
+                group.ListenSlot = _gameMenu?.ListenSlot ?? -1;
+            }
             Voice.Distance = _engine.Group == null && scene.Local < 0 && Voice.Tuned.Near != 0
                 ? (float)_near.Loudness(_engine.PlaysWith(_engine.Talk.With)) : 1;
             return scene;
@@ -741,8 +748,8 @@ namespace OpenSmash.Launcher
             _sendSound = send = p => { if (_hearMe) _voice?.Test(p); out_(p); };   // ("hear myself" in a call too)
             _nearby.Start();
             _micTold = false;
-            _voice = Voice.Open(send, Quiet, _engine.Data.Microphone, _engine.Data.Speakers, scene: CurrentScene(), group: _engine.Group);
-            if (_voice is { } v) { foreach (var w in _chats.Values) w.Muted(false); if (!Quiet && !v.HasMicrophone) _engine.Message = "No microphone was found: you hear them, they do not hear you. MICROPHONE + SPEAKERS chooses one."; return p => _voice?.Heard(p); }
+            _voice = Voice.Open(send, Quiet, _engine.Data.Microphone, _engine.Data.Speakers, muted: _engine.Group?.Muted == true, scene: CurrentScene(), group: _engine.Group);
+            if (_voice is { } v) { foreach (var w in _chats.Values) w.Muted(v.Muted); if (!Quiet && !v.HasMicrophone) _engine.Message = "No microphone was found: you hear them, they do not hear you. MICROPHONE + SPEAKERS chooses one."; return p => _voice?.Heard(p); }
             return null;
         }
 

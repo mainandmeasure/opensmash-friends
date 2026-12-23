@@ -45,11 +45,8 @@ static class P
         window.Close();
         var over = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.GameChat", true)!, (Func<List<string>>)(() => new List<string> { "Alex", "Bo" }), (Action<string, string>)((_, _) => { }))!;
         var lines = over.GetType().GetField("_lines", All)!.GetValue(over)!; lines.GetType().GetMethod("Add")!.Invoke(lines, new object[] { ("Alex", "you are so bad 😂💀", DateTime.MaxValue) }); lines.GetType().GetMethod("Add")!.Invoke(lines, new object[] { ("", "📞 Bo is calling: Ctrl+Alt+V answers", DateTime.MaxValue) });
-        over.GetType().GetField("_hook", All)!.SetValue(over, (nint)1); over.GetType().GetField("_to", All)!.SetValue(over, "Alex");   // (no hook is set: it only draws as if)
         var t2 = over.GetType().GetField("_typing", All)!.GetValue(over)!; add.Invoke(t2, new object[] { "catch this :boo" });
-        over.Size = new Size(520, 330); over.GetType().GetMethod("CreateHandle", All)!.Invoke(over, null);
-        over.GetType().GetField("Copy", All)!.SetValue(over, Path.Combine(folder, "over.png")); over.GetType().GetMethod("Draw", All)!.Invoke(over, new object[] { over.Size });
-        over.GetType().GetField("_hook", All)!.SetValue(over, (nint)0); over.Dispose();
+        over.GetType().GetMethod("Snap", All)!.Invoke(over, new object[] { Path.Combine(folder, "over.png"), "Alex" }); over.Dispose();
         check(File.Exists(Path.Combine(folder, "over.png")), "the messages over the game are drawn");
         var link = new Told { View = new FriendsView { ClipAsked = true, SteamAsked = true, State = FriendsState.Integrated, NetState = FriendsState.NetOk, Free = true, Online = true, Tray = true, Ports = true, Sound = true, GameChat = true, Version = "3.0.0", AutoUpdate = true, UpdateTo = "3.1.0", UpdateNotes = "Voice is clearer.", MyCode = "0FW00-28KKW", MyName = "Player", MyPicture = "mario", Friends = new()
         {
@@ -90,7 +87,7 @@ static class P
         void Press(Keys k) { var a = new object[] { new Message(), k }; sound.GetType().GetMethod("ProcessCmdKey", All)!.Invoke(sound, a); }
         void Ask() => typeof(Button).GetMethod("OnClick", All)!.Invoke(Its<Button>("key"), new object[] { EventArgs.Empty });
         Ask(); Press(Keys.LWin); Press(Keys.V); string held = Tuned(), says2 = Its<Button>("key").Text; Ask(); Press(Keys.Escape);
-        check(chosen.SequenceEqual(new[] { "/" }) && heard && held == "150,60,80,86,0" && says2.EndsWith("HOLD V") && Tuned() == "150,60,80,0,0", "volumes, sensitivity and a key to hold are taken at once; Escape takes the key away " + held + " " + Tuned());
+        check(chosen.SequenceEqual(new[] { "/" }) && heard && held == "150,60,80,86,0,1" && says2.EndsWith("HOLD V") && Tuned() == "150,60,80,0,0,1", "volumes, sensitivity and a key to hold are taken at once; Escape takes the key away " + held + " " + Tuned());
         typeof(Control).GetMethod("CreateControl", All, new[] { typeof(bool) })!.Invoke(sound, new object[] { true }); using (var bmp = new Bitmap(sound.Width, sound.Height)) { using (var g = Graphics.FromImage(bmp)) g.Clear(sound.BackColor); foreach (Control c in sound.Controls[0].Controls) c.DrawToBitmap(bmp, c.Bounds); bmp.Save(Path.Combine(folder, "voice.png"), ImageFormat.Png); }
         sound.Dispose();
         var form = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.PictureForm", true)!, All, null, new object[] { "mario", "Player", folder, 1f }, null)!;

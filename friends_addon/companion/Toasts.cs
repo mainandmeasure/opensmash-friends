@@ -72,11 +72,17 @@ namespace OpenSmash.Launcher
             catch (Exception e) when (e is COMException or IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException or InvalidCastException or NotSupportedException or ExternalException or ArgumentException) { _no = true; return false; }
         }
 
+        // Windows has no word on a program that never showed one (0x80070490, element not found): it shows them all the same.
+        static bool Allowed()
+        {
+            int setting, said = ((delegate* unmanaged[Stdcall]<nint, int*, int>)Slot(_notifier, 8))(_notifier, &setting);
+            return said == unchecked((int)0x80070490) || said >= 0 && setting == 0;
+        }
+
         /// <summary>they are not turned off in Windows</summary>
         public static bool Works(Icon icon)
         {
-            int setting;
-            return Ready(icon) && ((delegate* unmanaged[Stdcall]<nint, int*, int>)Slot(_notifier, 8))(_notifier, &setting) >= 0 && setting == 0;
+            return Ready(icon) && Allowed();
         }
 
         /// <summary>false: Windows does not show it. act gets the pressed button's word ("" or the first word for the notification
@@ -86,8 +92,7 @@ namespace OpenSmash.Launcher
             if (!Ready(icon)) return false;
             try
             {
-                int setting;
-                if (((delegate* unmanaged[Stdcall]<nint, int*, int>)Slot(_notifier, 8))(_notifier, &setting) < 0 || setting != 0) return false;   // (the player turned them off)
+                if (!Allowed()) return false;   // (the player turned them off)
                 Hide(id);
                 static string X(string s) => SecurityElement.Escape(string.Concat(s.Where(c => !char.IsControl(c))));
                 string xml = "<toast launch=\"" + X(word) + "\"" + (call ? " scenario=\"incomingCall\"" : "") + "><visual><binding template=\"ToastGeneric\"><text>" + X(title) + "</text><text>" + X(text) + "</text></binding></visual><actions>"

@@ -158,6 +158,9 @@ namespace OpenSmash.Launcher
             var near = new CheckBox { Name = "near", Text = "Proximity voice: distance + directional stereo in matches", Checked = tuned.Near != 0, ForeColor = Theme.Text, Font = Theme.Body(13 * scale), AutoSize = true, MaximumSize = new Size(width, 0), Margin = new Padding(0, gap, 0, 0) };
             near.CheckedChanged += (_, _) => { Voice.Tuned = Voice.Tuned with { Near = near.Checked ? 1 : 0 }; _save.Stop(); _save.Start(); };
             rows.Controls.Add(near);
+            var funny = new CheckBox { Name = "funny", Text = "Funny voices: high near the blast zones, and surprises", Checked = tuned.Funny != 0, ForeColor = Theme.Text, Font = Theme.Body(13 * scale), AutoSize = true, MaximumSize = new Size(width, 0), Margin = new Padding(0, gap / 2, 0, 0) };
+            funny.CheckedChanged += (_, _) => { Voice.Tuned = Voice.Tuned with { Funny = funny.Checked ? VoiceFx.Some : VoiceFx.Off }; _save.Stop(); _save.Start(); };
+            rows.Controls.Add(funny);
             rows.Controls.Add(new Label { Text = "While knocked out you can listen. Your mic returns on respawn unless you muted it.", ForeColor = Theme.Muted, Font = Theme.Body(12 * scale), AutoSize = true, MaximumSize = new Size(width, 0), Margin = new Padding(0, gap / 2, 0, 0) });
             Press("done", "DONE", Close).BackColor = Theme.Accent2;
             // (higher than the screen, as at a large scaling: it scrolls)

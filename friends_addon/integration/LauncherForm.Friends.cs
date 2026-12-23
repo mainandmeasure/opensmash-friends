@@ -84,6 +84,7 @@ namespace OpenSmash.Launcher
         {
             if (_friendsLink != null) return;
             _friendsBusy = FriendsBusyNow();
+            FriendsNear();
             _friendsLink = new FriendsClient(FriendsHello, () => { if (!IsDisposed && IsHandleCreated) try { BeginInvoke(new Action(FriendsChanged)); } catch (InvalidOperationException) { } });
             _friendsLink.Missing = FriendsWake;
             _friendsPage = new FriendsPage(this, _friendsLink);
@@ -103,9 +104,38 @@ namespace OpenSmash.Launcher
             string app = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_APP") ?? "", root = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_ROOT") ?? "", addon = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_ADDON") ?? "";
             if (!File.Exists(app)) return;
             var psi = new ProcessStartInfo(app) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(app)! };
+            psi.Environment.Remove("SSBU_MODS"); psi.Environment.Remove("OSF_ROUTE");   // (this launcher's own: FriendsNear)
             foreach (var a in new[] { "--root", root, "--addon", addon }) psi.ArgumentList.Add(a);
             try { Process.Start(psi)?.Dispose(); } catch (System.ComponentModel.Win32Exception) { }
         }
+
+        // PLAY's games tell Friends where the fighters are and which arena it is, as its own lobbies' games do (route\route.c, near):
+        // voice chat fades and fools with that. Nothing is pressed or changed in them. Not beside native mods of the player's own.
+        static void FriendsNear()
+        {
+            string app = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_APP") ?? "", route = app.Length == 0 ? "" : Path.Combine(Path.GetDirectoryName(app)!, "route");
+            if (Environment.GetEnvironmentVariable("OSF_ROUTE") is { Length: > 0 }) return;
+            if (!GameStart.Walks(route)) return;
+            Environment.SetEnvironmentVariable("SSBU_MODS", route);
+            Environment.SetEnvironmentVariable("OSF_ROUTE", "near");
+        }
+
+        /// <summary>a game of this folder runs already: it comes to the front</summary>
+        bool FriendsGameRuns()
+        {
+            bool runs = false;
+            foreach (var p in GameId.Running())
+                using (p)
+                {
+                    if (GameId.Of(p) is not { } id || !id.In(_repo)) continue;
+                    runs = true;
+                    foreach (var w in GameId.Windows(p.Id)) { FriendsToFront(w); break; }
+                }
+            if (runs) FriendsSayRuns();
+            return runs;
+        }
+        [DllImport("user32.dll", EntryPoint = "SetForegroundWindow")] static extern bool FriendsToFront(IntPtr window);
+        void FriendsSayRuns() { if (_friendsLink != null) _friendsLink.Send(new FriendsCommand { Op = "alreadyruns" }); }
 
         void FriendsChanged()
         {

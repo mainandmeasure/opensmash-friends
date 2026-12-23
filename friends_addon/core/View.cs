@@ -92,6 +92,11 @@ namespace OpenSmash.FriendsCore
         public bool GroupOn { get; set; }
         public bool GroupMuted { get; set; }
         public string GroupNames { get; set; } = "";
+        public bool AutoVoice { get; set; }
+        public bool OpenLobby { get; set; }
+        public bool Logs { get; set; }
+        public bool GuideSeen { get; set; }
+        public int Funny { get; set; }
         public string CallWith { get; set; } = "";
         public string Call { get; set; } = "";        // one of CallState, "" when there is none
         public bool Clip { get; set; }

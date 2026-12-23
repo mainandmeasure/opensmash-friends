@@ -72,6 +72,11 @@ try
     var wheel = Method("OnMouseWheel", "object", "MouseEventArgs");
     Before(wheel.File, Body(wheel.M).Statements[0], $"if (_view == \"friends\") {{ FriendsWheel({wheel.M.ParameterList.Parameters[1].Identifier.Text}.Delta); return; }}\n            ");
 
+    // 8. PLAY while a game runs (also one that Friends started): that one comes to the front, no second one starts. Nice to have
+    foreach (string start in new[] { "StartPlay", "StartPlayCore" })
+        if (members.Where(m => m.Member is MethodDeclarationSyntax { Body: not null } d && d.Identifier.Text == start && d.ReturnType.ToString() is "void" or "Task" && d.Modifiers.Any(x => x.Text == "async")).ToList() is [var one])
+            Before(one.File, Body((MethodDeclarationSyntax)one.Member).Statements[0], "if (FriendsGameRuns()) return;\n            ");
+
     // (the key hints under the page: nice to have)
     var hints = members.SelectMany(m => m.Member.DescendantNodes().OfType<SwitchExpressionArmSyntax>().Where(a => a.Pattern is ConstantPatternSyntax c && Str(c.Expression) == "news" && Str(a.Expression).Contains("ESC")).Select(a => (m.File, a))).ToList();
     if (hints.Count == 1) Before(hints[0].File, hints[0].a, "\"friends\" => \"\\u2191 \\u2193  CHOOSE     ENTER  JOIN     ESC  BACK\",\n                ");

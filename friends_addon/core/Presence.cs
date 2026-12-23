@@ -92,7 +92,7 @@ namespace OpenSmash.FriendsCore
 
         // ---- messages and calls (OSF3). Each has an id of its own and is answered with "got <id> <what>", like an invite.
 
-        /// <summary>kind: msg (a text), call (a new call's number), yes, no, bye (that call's number); add, key, in, move: Meet.cs; who, know, meet: Steam.cs; pic, bit: Pictures.cs; ask, rep: Reports.cs</summary>
+        /// <summary>kind: msg (a text), call (a new call's number), yes, no, bye (that call's number); add, key, in, plays, move: Meet.cs; knock: Join.cs; who, know, meet: Steam.cs; pic, bit: Pictures.cs; ask, rep: Reports.cs</summary>
         public sealed record Word(IPEndPoint From, string Kind, string Id, string Text);
         public event Action<Word>? Heard;
         public const int TextMax = 800;   // (bytes: with its frame it stays in one packet)
@@ -203,8 +203,8 @@ namespace OpenSmash.FriendsCore
         {
             if (words.Length != 4 || !Regex.IsMatch(words[2], "^[0-9A-F]{16}\\z")) return;
             if (words[1] == "got") { if (_sent.TryGetValue(words[2], out var said) && said.Ip.Equals(from.Address)) said.Answer.TrySetResult(words[3]); return; }
-            bool meet = words[1] is "add" or "in" or "move" || friend && (words[1] is "key" or "who" or "know" or "meet");
-            bool picture = friend && (words[1] is "pic" or "bit" or "ask" or "rep");
+            bool meet = words[1] is "add" or "in" or "plays" or "move" || friend && (words[1] is "key" or "who" or "know" or "meet");
+            bool picture = friend && (words[1] is "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "own" or "ses");
             if (!meet && !picture && !(friend && words[1] is "msg" or "call" or "yes" or "no" or "bye")) return;
             string text;
             try { text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(words[3])); } catch (Exception e) when (e is FormatException or ArgumentException) { return; }

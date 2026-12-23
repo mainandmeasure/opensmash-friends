@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Private lobby voice is opt-in. No addresses are relayed and no voice is forwarded.
+// Voice with the friends in the same private lobby or Battle Arena. It is off until the player turns it on, and on in each of
+// them from then on. No addresses are relayed and no voice is forwarded.
 #nullable enable
 using System;
 using System.Buffers.Binary;
@@ -21,12 +22,15 @@ namespace OpenSmash.FriendsCore
             public int Slot = -1;
             public VoiceQueue Audio = new();
             public VoiceTune.Balance Balance = new();
+            public VoiceFx Fx = new();
+            public string Secret = "";
+            public AesGcm Cipher = null!;
         }
 
         readonly object _gate = new();
         readonly Dictionary<IPEndPoint, Peer> _peers = new();
         readonly Action<IPEndPoint,byte[]> _send;
-        readonly AesGcm _cipher;
+        readonly AesGcm? _cipher;   // (null: each pair in an arena has its own)
         readonly ulong _session = BitConverter.ToUInt64(RandomNumberGenerator.GetBytes(8)) | 1;
         ulong _sequence;
         bool _done;
@@ -40,24 +44,38 @@ namespace OpenSmash.FriendsCore
             _cipher = new AesGcm(SHA256.HashData(Encoding.UTF8.GetBytes("OpenSmash Friends lobby voice 1|" + room)), 16);
         }
 
+        static AesGcm Lock(string secret) => new(SHA256.HashData(Encoding.UTF8.GetBytes("OpenSmash Friends arena voice 1|" + secret)), 16);
+        /// <summary>in a Battle Arena: Refresh says each pair's own secret</summary>
+        public LobbyVoice(Action<IPEndPoint,byte[]> send) => _send = send;
+
+        /// <summary>jokes with the voices heard here (VoiceFx)</summary>
+        public volatile int Funny = VoiceFx.Some;
+
         static bool Active(Peer p) => p.Heard != 0 && Environment.TickCount64 - p.Heard < Life;
         public string Names { get { lock (_gate) return string.Join(", ", _peers.Values.Where(Active).Select(p => p.Name).OrderBy(s => s)); } }
 
-        public void Refresh(Dictionary<IPEndPoint,string> friends, bool announce)
+        public void Refresh(Dictionary<IPEndPoint,string> friends, bool announce, Dictionary<IPEndPoint,string>? secrets = null)
         {
             lock (_gate)
             {
                 if (_done) return;
                 foreach (var to in _peers.Keys.ToArray())
-                    if (!friends.TryGetValue(to, out var name) || _peers[to].Name != name) _peers.Remove(to);
+                    if (!friends.TryGetValue(to, out var name) || _peers[to].Name != name || _cipher == null && secrets?.GetValueOrDefault(to) != _peers[to].Secret) Drop(to);
                 foreach (var f in friends)
                 {
-                    if (!_peers.TryGetValue(f.Key, out var p)) _peers[f.Key] = p = new Peer { Name = f.Value };
+                    if (!_peers.TryGetValue(f.Key, out var p))
+                    {
+                        string secret = secrets?.GetValueOrDefault(f.Key) ?? "";
+                        if (_cipher == null && secret.Length == 0) continue;
+                        _peers[f.Key] = p = new Peer { Name = f.Value, Secret = secret, Cipher = _cipher ?? Lock(secret) };
+                    }
                     if (p.Heard != 0 && !Active(p)) { p.Heard = 0; p.Audio = new(); p.Slot = -1; }
                     if (announce) Write(f.Key, p, Array.Empty<byte>());
                 }
             }
         }
+
+        void Drop(IPEndPoint to) { if (_peers.Remove(to, out var p) && p.Cipher != _cipher) p.Cipher.Dispose(); }
 
         // Heartbeats exchange fresh session IDs. Only a peer that echoed this join can receive sound.
         void Write(IPEndPoint to, Peer p, byte[] audio)
@@ -71,7 +89,7 @@ namespace OpenSmash.FriendsCore
             byte[] packet = new byte[Header + clear.Length];
             "OSFG"u8.CopyTo(packet);
             RandomNumberGenerator.Fill(packet.AsSpan(4,12));
-            _cipher.Encrypt(packet.AsSpan(4,12), clear, packet.AsSpan(Header), packet.AsSpan(16,16), "OSFG"u8);
+            p.Cipher.Encrypt(packet.AsSpan(4,12), clear, packet.AsSpan(Header), packet.AsSpan(16,16), "OSFG"u8);
             _send(to, packet);
         }
 
@@ -83,7 +101,7 @@ namespace OpenSmash.FriendsCore
             {
                 if (_done || !_peers.TryGetValue(from, out var p)) return;
                 Span<byte> clear = stackalloc byte[Meta + n];
-                try { _cipher.Decrypt(packet.AsSpan(4,12), packet.AsSpan(Header), packet.AsSpan(16,16), clear, "OSFG"u8); }
+                try { p.Cipher.Decrypt(packet.AsSpan(4,12), packet.AsSpan(Header), packet.AsSpan(16,16), clear, "OSFG"u8); }
                 catch (CryptographicException) { return; }
                 ulong session = BinaryPrimitives.ReadUInt64LittleEndian(clear);
                 ulong echo = BinaryPrimitives.ReadUInt64LittleEndian(clear[8..]);
@@ -121,13 +139,18 @@ namespace OpenSmash.FriendsCore
             lock (_gate)
             {
                 if (_done) return;
+                long now = Environment.TickCount64;
                 foreach (var p in _peers.Values)
                 {
-                    if (!Active(p) || p.Audio.Take() is not { } pcm) continue;
+                    if (!Active(p)) continue;
                     int slot = p.Slot;
+                    bool sure = slot >= 0 && slot != scene.Local && !_peers.Values.Any(q => q != p && Active(q) && q.Slot == slot);
+                    p.Fx.Look(scene, sure ? slot : -1, Funny, now);
+                    if (p.Audio.Take() is not { } pcm) continue;
                     // An ambiguous position can center a voice, but never restore speech from a silent slot.
                     if (scene.Muted(slot)) continue;
-                    if (slot == scene.Local || slot < 0 || _peers.Values.Any(q => q != p && Active(q) && q.Slot == slot)) slot = -1;
+                    if (!sure) slot = -1;
+                    p.Fx.Apply(pcm);
                     var (gain, pan) = scene.Mix(slot);
                     p.Balance.Add(pcm, mix, gain, pan);
                 }
@@ -141,7 +164,8 @@ namespace OpenSmash.FriendsCore
                 if (_done) return;
                 _done = true;
                 foreach (var pair in _peers) if (Active(pair.Value)) Write(pair.Key, pair.Value, new byte[1]);
-                _peers.Clear(); _cipher.Dispose();
+                foreach (var to in _peers.Keys.ToArray()) Drop(to);
+                _cipher?.Dispose();
             }
         }
     }
@@ -150,7 +174,16 @@ namespace OpenSmash.FriendsCore
     {
         public LobbyVoice? Group { get; private set; }
         string _voiceRoom = "", _voiceId = "", _voiceNames = "";
-        long _pulse;
+        long _pulse, _voiceAgain;
+        // The Battle Arena this PC's game is in: its mark (nobody learns the arena itself from it) and this PC's half of each
+        // pair's secret. Friends who play are told both, and say theirs.
+        string _arena = "", _arenaKey = "";
+        readonly Dictionary<string, (string Mark, string Key, DateTime At)> _arenas = new();   // by address
+        readonly Dictionary<string, DateTime> _arenaTold = new();
+        readonly Near _doorway = new();
+        /// <summary>(tests: which arena a game is in)</summary>
+        public Func<int, uint>? ArenaOf { get; set; }
+        bool _inArena;   // the running voice is an arena's
 
         void SetVoiceRoom(string room)
         {
@@ -160,27 +193,113 @@ namespace OpenSmash.FriendsCore
 
         public void VoicePulse(bool immediate = false)
         {
+            if (Group == null) TurnOnVoice();
             if (Group is not { } group) return;
-            if (_presence == null || !Data.Online || !_private || _ours == null || _game is not { HasExited: false })
+            if (_presence == null || !Data.Online || !(_inArena ? _arena.Length > 0 : _private && _ours != null) || _game is not { HasExited: false })
             { LeaveVoice(); Changed(); return; }
             bool pulse = Environment.TickCount64 >= _pulse;
             if (!pulse && !immediate) return;
             if (pulse) _pulse = Environment.TickCount64 + 1000;
+            if (_inArena) { LookAtArena(); if (Group != group) return; }
+            group.Funny = VoiceTune.Read(Data.VoiceTune).Funny;
             var peers = new Dictionary<IPEndPoint,string>();
+            var secrets = _inArena ? new Dictionary<IPEndPoint,string>() : null;
             foreach (var f in Data.List)
                 if (f.By.Length == 0 && f.Seen != null && !Data.IsBlocked(f.Name) && f.Code.Length > 0 &&
                     !Data.BlockedAddress(f.Code) && AddressOf(f.Code, _port) is { } to &&
-                    _presence.StateOf(to.Address) is "hosting" or "playing") peers.TryAdd(to, f.Name);
-            group.Refresh(peers, pulse);
+                    _presence.StateOf(to.Address) is "hosting" or "playing" && (secrets == null || Together(to, secrets))) peers.TryAdd(to, f.Name);
+            if (secrets != null && peers.Count == 0) { LeaveVoice(); Changed(); return; }   // (nobody of theirs is in the arena any more: the microphone closes)
+            group.Refresh(peers, pulse, secrets);
             string names = group.Names;
             if (_voiceNames != names) { _voiceNames = names; Changed(); }
+        }
+
+        // Once the player has turned voice on it comes on by itself, in every lobby and arena with friends.
+        void TurnOnVoice()
+        {
+            if (!Data.AutoVoice || _presence == null || !Data.Online || _starting || Talk.State != CallState.None || Talk.Closed || _game is not { HasExited: false }) return;
+            if (_private && _ours != null) { if (_voiceId.Length > 0 && Environment.TickCount64 >= _voiceAgain) StartVoice(false); return; }
+            LookAtArena();
+            if (_arena.Length == 0 || Environment.TickCount64 < _voiceAgain) return;
+            var secrets = new Dictionary<IPEndPoint,string>();
+            if (Data.List.Any(f => f.By.Length == 0 && f.Seen != null && f.Code.Length > 0 && !Data.IsBlocked(f.Name) && !Data.BlockedAddress(f.Code) && AddressOf(f.Code, _port) is { } to && Together(to, secrets))) StartVoice(true);
+        }
+
+        bool StartVoice(bool arena)
+        {
+            var voice = arena ? new LobbyVoice(_presence!.SendGroup) : new LobbyVoice(_voiceRoom, _presence!.SendGroup);
+            _presence.Group = Group = voice;
+            _inArena = arena;
+            Talk.GroupActive = true; _pulse = 0;
+            if (_shell.OpenSound(voice.Send) == null)
+            {
+                LeaveVoice();
+                _voiceAgain = Environment.TickCount64 + 60000;
+                Message = "Voice chat: no microphone or speakers were found. MICROPHONE + SPEAKERS chooses them.";
+                return false;
+            }
+            _shell.VoiceOn(arena);
+            return true;
+        }
+
+        void LookAtArena()
+        {
+            uint now = !Data.AutoVoice || _private || _game is not { HasExited: false } game ? 0 : ArenaOf?.Invoke(game.Id) ?? (OperatingSystem.IsWindows() ? _doorway.Arena(game.Id) : 0);
+            string mark = now == 0 ? "" : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("OpenSmash Friends arena 1|" + GameStart.Setting(_root, "online_server.txt") + "|" + now)))[..16];
+            if (mark != _arena)
+            {
+                if (_inArena) LeaveVoice();
+                _arena = mark;
+                _arenaKey = mark.Length == 0 ? "" : Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
+                _arenaTold.Clear();
+            }
+            if (_arena.Length == 0 || _presence is not { } line) return;
+            foreach (var f in Data.List)
+                if (f.By.Length == 0 && f.Seen != null && f.Code.Length > 0 && !Data.IsBlocked(f.Name) && !Data.BlockedAddress(f.Code) && AddressOf(f.Code, _port) is { } to
+                    && line.StateOf(to.Address) is "hosting" or "playing" && !(_arenaTold.TryGetValue(to.ToString(), out var at) && DateTime.UtcNow - at < TimeSpan.FromSeconds(40)))
+                {
+                    _arenaTold[to.ToString()] = DateTime.UtcNow;
+                    string mine = _arena;
+                    _ = line.TellAsync(to, "arena", _arena + "|" + _arenaKey, () => _arena == mine && Talk_(to), 3);
+                }
+        }
+        bool Talk_(IPEndPoint to) => Data.List.Any(f => f.By.Length == 0 && !Data.IsBlocked(f.Name) && !Data.BlockedAddress(f.Code) && to.Equals(AddressOf(f.Code, _port)));
+
+        // a friend's PC says which arena it is in
+        void Arena(Presence.Word w)
+        {
+            var parts = w.Text.Split('|');
+            if (parts.Length != 2 || parts[0].Length != 16 || parts[1].Length != 32 || !w.Text.All(c => c is '|' or >= '0' and <= '9' or >= 'A' and <= 'F')) return;
+            string ip = w.From.Address.ToString();
+            if (_arenas.Count > 200) _arenas.Clear();
+            bool news = !_arenas.TryGetValue(ip, out var was) || was.Mark != parts[0] || was.Key != parts[1];
+            _arenas[ip] = (parts[0], parts[1], DateTime.UtcNow);
+            _presence?.Answer(w, "ok");
+            if (news) VoicePulse(true);
+        }
+
+        bool Together(IPEndPoint to, Dictionary<IPEndPoint,string> secrets)
+        {
+            if (_arena.Length == 0 || !_arenas.TryGetValue(to.Address.ToString(), out var they) || they.Mark != _arena || DateTime.UtcNow - they.At > TimeSpan.FromSeconds(150)) return false;
+            bool first = string.CompareOrdinal(_arenaKey, they.Key) < 0;
+            secrets[to] = _arena + "|" + (first ? _arenaKey + they.Key : they.Key + _arenaKey);
+            return true;
+        }
+
+        void SwitchVoice(bool on)
+        {
+            Data.AutoVoice = on; Save();
+            _voiceAgain = 0;
+            if (!on) { LeaveVoice(); Message = "Voice chat is off: your microphone stays closed."; return; }
+            Message = "Voice chat is on: it starts by itself with friends in your lobby or arena.";
+            VoicePulse(true);
         }
 
         void LeaveVoice()
         {
             if (Group == null) return;
             if (_presence != null) _presence.Group = null;
-            Group.Dispose(); Group = null; Talk.GroupActive = false;
+            Group.Dispose(); Group = null; _inArena = false; Talk.GroupActive = false;
             _voiceNames = "";
             _voiceId = Guid.NewGuid().ToString("N"); // Commands drawn before LEAVE belong to the previous opt-in.
             _shell.CloseSound();
@@ -189,7 +308,7 @@ namespace OpenSmash.FriendsCore
         void VoiceCommand(FriendsCommand c)
         {
             if (_voiceId == "" || c.Id != _voiceId) { Message = "The lobby changed. Check it again."; return; }
-            if (c.Op == "groupleave") { LeaveVoice(); Message = "Left lobby voice."; return; }
+            if (c.Op == "groupleave") { SwitchVoice(false); return; }
             if (c.Op is "groupmute" or "groupunmute")
             {
                 bool muted = c.Op == "groupmute";
@@ -205,11 +324,9 @@ namespace OpenSmash.FriendsCore
             if (!Data.Online || _presence == null || !_private || _ours == null || _game is not { HasExited: false })
             { Message = "Join a private Friends lobby with ONLINE on first."; return; }
             if (Talk.State != CallState.None || Talk.Closed) { Message = "End the current call first."; return; }
-            var voice = new LobbyVoice(_voiceRoom, _presence.SendGroup);
-            _presence.Group = Group = voice;
-            Talk.GroupActive = true; _pulse = 0;
-            if (_shell.OpenSound(voice.Send) == null) { LeaveVoice(); Message = "No microphone or speakers found."; return; }
-            Message = "Lobby voice is on. Only friends who join this lobby voice can hear you.";
+            Data.AutoVoice = true; Save();
+            if (!StartVoice(false)) return;
+            Message = "Voice chat is on, and starts by itself from now on. Only confirmed friends in your lobby hear you.";
             VoicePulse(true);
         }
     }

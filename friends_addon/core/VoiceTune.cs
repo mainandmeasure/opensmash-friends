@@ -6,15 +6,15 @@ using System.Linq;
 
 namespace OpenSmash.FriendsCore
 {
-    /// <summary>Microphone, Speakers: 0 to 300 %. Sense: 0 (only loud speech is sent) to 100 (everything), 50 by itself. Key: a Windows key code, 0: no key has to be held. Near: 1, a friend's voice fades with the distance in a fight</summary>
-    public sealed record VoiceTune(int Microphone = 100, int Speakers = 100, int Sense = 50, int Key = 0, int Near = 1)
+    /// <summary>Microphone, Speakers: 0 to 300 %. Sense: 0 (only loud speech is sent) to 100 (everything), 50 by itself. Key: a Windows key code, 0: no key has to be held. Funny: VoiceFx. Near: 1, a friend's voice fades with the distance in a fight</summary>
+    public sealed record VoiceTune(int Microphone = 100, int Speakers = 100, int Sense = 50, int Key = 0, int Near = 1, int Funny = VoiceFx.Some)
     {
         public static VoiceTune Read(string? text)
         {
             var n = (text ?? "").Split(',').Select(t => int.TryParse(t, out int v) ? v : -1).ToArray();
-            return n.Length != 5 || n.Any(v => v < 0) ? new() : new(Math.Min(n[0], 300), Math.Min(n[1], 300), Math.Min(n[2], 100), CanHold(n[3]) ? n[3] : 0, Math.Min(n[4], 1));
+            return n.Length is not (5 or 6) || n.Any(v => v < 0) ? new() : new(Math.Min(n[0], 300), Math.Min(n[1], 300), Math.Min(n[2], 100), CanHold(n[3]) ? n[3] : 0, Math.Min(n[4], 1), n.Length == 6 ? Math.Min(n[5], VoiceFx.All) : VoiceFx.Some);
         }
-        public override string ToString() => $"{Microphone},{Speakers},{Sense},{Key},{Near}";
+        public override string ToString() => $"{Microphone},{Speakers},{Sense},{Key},{Near},{Funny}";
 
         /// <summary>not the mouse's two buttons, Escape or the Windows keys</summary>
         public static bool CanHold(int key) => key is > 3 and < 255 and not 27 and not 91 and not 92;

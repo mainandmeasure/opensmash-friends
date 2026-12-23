@@ -15,10 +15,22 @@ namespace OpenSmash.FriendsCore
 {
     public sealed class Near : IDisposable
     {
-        const uint OSN2 = 0x324e534f;
+        const uint OSN2 = 0x324e534f, OSN3 = 0x334e534f;   // (2: a game that an earlier Friends started)
 
-        public sealed record Scene(int Local, int Present, int Positioned, int Silent, float[] XY, bool Spatial = true)
+        public sealed record Scene(int Local, int Present, int Positioned, int Silent, float[] XY, bool Spatial = true, float[]? Zone = null, byte[]? Stocks = null)
         {
+            /// <summary>how close a fighter is to where a stock is lost: 0 anywhere on the stage, 1 at the border</summary>
+            public float Rise(int i)
+            {
+                if (!Has(i) || Muted(i) || (Positioned & (1 << i)) == 0 || XY.Length != 16 || Zone is not { Length: 4 } z) return 0;
+                float w = z[1] - z[0], h = z[2] - z[3], x = XY[2 * i], y = XY[2 * i + 1];
+                if (!(w > 100) || !(h > 100) || !float.IsFinite(w) || !float.IsFinite(h) || !float.IsFinite(x) || !float.IsFinite(y)) return 0;
+                float left = Math.Min(Math.Min(x - z[0], z[1] - x) / w, Math.Min(z[2] - y, y - z[3]) / h);
+                float t = Math.Clamp((.18f - left) / .18f, 0, 1);
+                return t * t * (3 - 2 * t);
+            }
+            /// <summary>-1: not known</summary>
+            public int StocksOf(int i) => Has(i) && Stocks is { Length: 8 } s && s[i] != 255 ? s[i] : -1;
             public static readonly Scene None = new(-1, 0, 0, 0, Array.Empty<float>(), false);
             public bool Has(int i) => i is >= 0 and < 8 && (Present & (1 << i)) != 0;
             public bool Muted(int i) => Has(i) && (Silent & (1 << i)) != 0;
@@ -29,14 +41,15 @@ namespace OpenSmash.FriendsCore
                     (Positioned & (1 << peer)) == 0 || Muted(Local) || XY.Length != 16) return (1, 0);
                 float x = XY[2 * peer] - XY[2 * Local], y = XY[2 * peer + 1] - XY[2 * Local + 1];
                 if (!float.IsFinite(x) || !float.IsFinite(y)) return (1, 0);
-                return ((float)VoiceTune.Loudness(Math.Sqrt(x * x + y * y)), Math.Clamp(x / 100f, -1, 1));
+                // (at the border the voice is high instead of gone: Rise)
+                return (Math.Max((float)VoiceTune.Loudness(Math.Sqrt(x * x + y * y)), .45f * Rise(peer)), Math.Clamp(x / 100f, -1, 1));
             }
         }
 
         [SupportedOSPlatform("windows")]
         public Scene Capture(int process, int local, int count, bool stocks, bool spatial)
         {
-            if (Look(process) is not (OSN2, _, _) || _view == null || _view.Capacity < 80) return Scene.None;
+            if (Look(process) is not (OSN2 or OSN3, _, _) seen || _view == null || _view.Capacity < 80) return Scene.None;
             for (int i = 0; i < 3; i++)
             {
                 int seq = _view.ReadInt32(4);
@@ -46,14 +59,21 @@ namespace OpenSmash.FriendsCore
                 int mask = _view.ReadByte(12), positions = _view.ReadByte(13), dead = _view.ReadByte(14), outMask = _view.ReadByte(15);
                 float[] xy = new float[16];
                 _view.ReadArray(16, xy, 0, 16);
+                bool more = seen.Item1 == OSN3 && _view.Capacity >= 108;
+                var zone = new float[4]; var left = new byte[8];
+                if (more) { _view.ReadArray(80, zone, 0, 4); _view.ReadArray(96, left, 0, 8); }
                 System.Threading.Thread.MemoryBarrier();
                 if (_view.ReadInt32(4) != seq) continue;
                 if (Old(0x314e534f, at, (uint)Environment.TickCount64) || mask == 0) return Scene.None;
                 if (count is < 2 or > 8 || local < 0 || local >= count || (mask & ~((1 << count) - 1)) != 0) local = -1;
-                return new Scene(local, mask, positions, dead | (stocks ? outMask : 0), xy, spatial);
+                return new Scene(local, mask, positions, dead | (stocks ? outMask : 0), xy, spatial, more ? zone : null, more && stocks ? left : null);
             }
             return Scene.None;
         }
+
+        /// <summary>the Battle Arena that game is in, 0: none, or it does not tell</summary>
+        [SupportedOSPlatform("windows")]
+        public uint Arena(int process) => Look(process) is (OSN3, _, _) && _view is { Capacity: >= 108 } v && !Old(0x314e534f, v.ReadUInt32(8), (uint)Environment.TickCount64) ? v.ReadUInt32(104) : 0;
 
         MemoryMappedFile? _file;
         MemoryMappedViewAccessor? _view;
@@ -64,7 +84,7 @@ namespace OpenSmash.FriendsCore
         public double Loudness(int process)
         {
             if (Look(process) is not (uint mark, uint at, long what)) return 1;
-            if (mark != OSN2) return Of(mark, at, what, (uint)Environment.TickCount64);
+            if (mark is not (OSN2 or OSN3)) return Of(mark, at, what, (uint)Environment.TickCount64);
             var scene = Capture(process, 0, 2, false, true);
             // Without a local slot, either fighter could be the listener watching after a KO.
             return scene.Present == 3 && scene.Silent == 0 ? scene.Mix(1).Gain : 1;
@@ -75,7 +95,7 @@ namespace OpenSmash.FriendsCore
         public bool Fights(int process)
         {
             if (Look(process) is not (uint mark, uint at, long what)) return true;
-            if (mark != OSN2) return Fights(mark, at, what, (uint)Environment.TickCount64);
+            if (mark is not (OSN2 or OSN3)) return Fights(mark, at, what, (uint)Environment.TickCount64);
             return (at & 1) != 0 || Old(0x314e534f, (uint)what, (uint)Environment.TickCount64) ||
                 (byte)(what >> 32) != 0 || _view!.ReadUInt32(4) != at;
         }
@@ -130,7 +150,7 @@ namespace OpenSmash.FriendsCore
         /// <summary>as far as the log says, there are two in it (who joined a lobby knows only how many were there then)</summary>
         public bool Two => _in == 2;
 
-        public bool Read(string file, int game, bool now = false)
+        public bool Read(string file, int game, bool now = false, bool arena = false)
         {
             if (game != _game) { ResetFight(); (_game, _in, _to, _next, Changes) = (game, 0, 0, 0, 0); }
             if (!now && Environment.TickCount64 < _next) return _read;
@@ -155,6 +175,8 @@ namespace OpenSmash.FriendsCore
                         Local = slot.Groups[2].Value[0] - '1';
                         if (Local >= Players) Local = -1;
                     }
+                    if (arena && line.StartsWith("[rb] results: ", StringComparison.Ordinal)) ResetFight();   // (the next one may be watched only)
+                    if (arena && Regex.Match(line, @"^\[rb\] online: .+: this game is player ([12]);") is { Success: true } me) (Players, Local, Stocks) = (2, me.Groups[1].Value[0] - '1', false);
                     if (line.StartsWith("[rb] mastery: a match's first fight:", StringComparison.Ordinal))
                         Stocks = Regex.IsMatch(line, @", [1-9][0-9]? stocks each,");
                     if (!line.StartsWith("[net] ", StringComparison.Ordinal)) continue;
@@ -181,6 +203,12 @@ namespace OpenSmash.FriendsCore
         [SupportedOSPlatform("windows")]
         public Near.Scene SoundScene(Near near, bool spatial)
         {
+            if (_inArena)
+            {
+                if (_game is not { HasExited: false } public_) return Near.Scene.None;
+                _lobbyLog.Read(Path.Combine(_root, "build", "play.log"), public_.Id, arena: true);
+                return near.Capture(public_.Id, _lobbyLog.Local, _lobbyLog.Players, _lobbyLog.Stocks, spatial);
+            }
             if (!_private || _ours is not { } game ||
                 !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game.Pid)) return Near.Scene.None;
             var scene = near.Capture(game.Pid, _lobbyLog.Local, _lobbyLog.Players, _lobbyLog.Stocks, spatial);

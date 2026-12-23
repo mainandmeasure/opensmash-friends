@@ -11,6 +11,7 @@ using OpenSmash.FriendsCore;
 Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STEAM", "off");
 if (!args.Contains("ota")) Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_UPDATE", "off");   // (nor is the real Steam list read)
 if (args.Contains("group")) return LobbyTests.Run();
+if (args.Contains("news")) { bool plays = GameStart.Running(); if (plays && !args.Contains("sound")) Console.WriteLine("a game is running: only the sound and the proofs are tested"); return NewsTests.Run(plays || args.Contains("sound")); }
 if (args.Contains("talk")) return await TalkTests.Run();
 Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_ROUTER", "off");   // (the real router is not asked for anything)
 string real = args[0], app = args[1], fake = args[2];
@@ -378,7 +379,7 @@ try
     Check(log.Contains("ARGS dump\\modules --status 30\n") && log.Contains("CWD " + root + "\n") && log.Contains("PRIORITY Normal"), "same command, folder and priority as Join SSBU Netplay.bat");
     Check(Env(log).SequenceEqual(new[] { "SSBU_NET_NAME=Marky", "SSBU_NET_RELAY=" + friendCode, "SSBU_NET_ROOM=" + room1 }), "joining: only the wanted variables reach the game (" + string.Join(" ", Env(log).Select(e => e.Split('=')[0])) + ")");
     tab.Send(new FriendsCommand { Op = "host" }); await Task.Delay(400);
-    Check(Process.GetProcessesByName("ssbu").Length == 1 && tab.View.Message.Contains("Close the game first"), "no second game while one runs");
+    Check(Process.GetProcessesByName("ssbu").Length == 1 && (tab.View.Ask != null || tab.View.Message.Contains("Close the game first")), "no second game while one runs");
     lock (heard) heard.Clear();
 
     string duringGame = Bring(peer, Secret('K'), At(20));

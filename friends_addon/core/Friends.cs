@@ -32,6 +32,7 @@ namespace OpenSmash.FriendsCore
         public long Moved { get; set; }             // the number of their last move
         public string Picture { get; set; } = "";   // what their PC says it is (Pictures.cs)
         public string Plays { get; set; } = "";     // their name in the game, by which its reports know them
+        public bool Came { get; set; }              // they added this player, who has done nothing with them yet: they are asked in, not let in (Join.cs)
         public string By { get; set; } = "";        // whose PC gave the address, until this player said that it is them (Steam.cs)
         public bool Claimed { get; set; }           // the Steam account is their PC's word only: this player has not said that it is theirs
         public List<ulong> NotTheirs { get; set; } = new();   // ... or has said that these are not
@@ -50,6 +51,7 @@ namespace OpenSmash.FriendsCore
         public string Code { get; set; } = "";   // known only for a room this PC joined
         public string How { get; set; } = "";
         public DateTime Seen { get; set; }
+        public string Plays { get; set; } = "";   // their name in the game, when their PC said it
     }
 
     public sealed partial class Friends
@@ -80,9 +82,14 @@ namespace OpenSmash.FriendsCore
         public bool Sound { get; set; } = true;   // for notifications
         public bool OnlineNotes { get; set; } = true;   // a notification when a friend comes online
         public bool GameChat { get; set; } = true;   // messages show over a running Smash
+        public bool OpenLobby { get; set; } = true;  // JOIN LOBBY on a friend's PC gets into this player's private lobby without an invite
+        public bool AutoVoice { get; set; }   // voice chat starts by itself in every lobby and arena with friends: after the player turned it on
         public string Microphone { get; set; } = "";   // for calls; "": Windows' default
         public string Speakers { get; set; } = "";
         public string VoiceTune { get; set; } = "";   // core\VoiceTune.cs
+        public bool Logs { get; set; } = true;   // a log of each game goes to the maker of this add-on (Sessions.cs)...
+        public bool LogsTold { get; set; }   // ... not before the player was told
+        public bool GuideSeen { get; set; }
         public bool Collect { get; set; }   // friends are asked for reports (Reports.cs)
         public bool Online { get; set; } = true;   // green dots and invites
         public bool Tray { get; set; } = true;   // the X button leaves the launcher in the notification area
@@ -120,7 +127,7 @@ namespace OpenSmash.FriendsCore
             foreach (var x in f.List) if (x.More != null && x.More.Remove("NotSteam", out var no) && no.ValueKind == JsonValueKind.Number && no.TryGetUInt64(out ulong not) && not != 0) (x.NotTheirs ??= new()).Add(not);   // (one number, in a version before)
             foreach (var x in f.List) { x.Code ??= ""; x.Note ??= ""; x.Room ??= ""; x.Mine ??= ""; x.Theirs ??= ""; x.KnownAs ??= ""; x.Plays ??= ""; x.By ??= ""; x.Sends ??= ""; x.ReportSays ??= ""; x.Report ??= ""; x.NotTheirs ??= new(); if (x.Picture is null || !Pictures.Valid(x.Picture)) x.Picture = ""; if (IsSecret(x.Room)) x.Room = ""; }   // (versions before 2.1 kept invites' rooms here)
             f.History.RemoveAll(x => x == null || string.IsNullOrWhiteSpace(x.Name));
-            foreach (var x in f.History) { x.Code ??= ""; x.How ??= ""; }
+            foreach (var x in f.History) { x.Code ??= ""; x.How ??= ""; x.Plays ??= ""; }
             f.Blocked.RemoveAll(string.IsNullOrWhiteSpace);
             f.BlockedCodes.RemoveAll(string.IsNullOrWhiteSpace);
             f.Microphone ??= ""; f.Speakers ??= ""; f.VoiceTune ??= ""; f.Key ??= ""; f.Room ??= "smash"; f.LastCode ??= ""; f.LastRoom ??= "";
@@ -226,17 +233,41 @@ namespace OpenSmash.FriendsCore
         public void Seen(string name, string code, string how, DateTime when)
         {
             if (name.Length == 0 || IsBlocked(name)) return;
+            var friend = Who(name, code);
+            if (friend != null) name = friend.Name;   // (one person, one row: the game knows them by another name than Steam does)
+            else if (History.FirstOrDefault(h => h.Plays.Length > 0 && string.Equals(h.Plays, name, Same)) is { } same) name = same.Name;
             var r = History.FirstOrDefault(h => string.Equals(h.Name, name, Same));
             if (r == null) History.Add(r = new RecentPlayer { Name = name });
             if (code.Length > 0) r.Code = code;
             if (when >= r.Seen) { r.Seen = when; r.How = how; }
-            var friend = Find(name) ?? List.FirstOrDefault(f => string.Equals(f.Plays, name, Same));
             if (friend != null && (friend.LastPlayed == null || friend.LastPlayed < when))
             {
                 if (friend.LastPlayed == null || friend.LastPlayed.Value.ToLocalTime().Date < when.ToLocalTime().Date) friend.Days++;
                 friend.LastPlayed = when;
             }
             History = History.OrderByDescending(h => h.Seen).Take(HistoryMax).ToList();
+        }
+
+        /// <summary>the friend with that name here or in the game, or the only one at that address</summary>
+        public Friend? Who(string name, string code) => Find(name) ?? List.FirstOrDefault(f => f.Plays.Length > 0 && string.Equals(f.Plays, name, Same))
+            ?? (code.Length > 0 && List.Where(f => f.Code == code).Take(2).ToList() is { Count: 1 } one ? one[0] : null);
+
+        /// <summary>the same person twice in RECENT PLAYERS, once by their name in the game and once by the one here, becomes one row.
+        /// keep: rows that are an open question stay as they are</summary>
+        public void Tidy(Func<RecentPlayer, bool> keep)
+        {
+            foreach (var h in History.ToList())
+            {
+                if (keep(h)) continue;
+                string name = Who(h.Name, h.Code)?.Name ?? History.FirstOrDefault(o => o != h && o.Plays.Length > 0 && string.Equals(o.Plays, h.Name, Same))?.Name ?? h.Name;
+                var other = History.FirstOrDefault(o => o != h && !keep(o) && string.Equals(o.Name, name, Same));
+                if (other == null) { h.Name = name; continue; }
+                if (h.Seen > other.Seen) (other.Seen, other.How) = (h.Seen, h.How);
+                if (other.Code.Length == 0) other.Code = h.Code;
+                if (other.Plays.Length == 0) other.Plays = h.Plays;
+                other.Name = name;
+                History.Remove(h);
+            }
         }
 
         /// <summary>adds another list's friends; names already here stay as they are. How many were added.</summary>

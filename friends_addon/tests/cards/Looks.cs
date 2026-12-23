@@ -15,7 +15,7 @@ static class Looks
 
     static FriendsView View(int friends)
     {
-        var v = new FriendsView { ClipAsked = true, SteamAsked = true, State = FriendsState.Integrated, NetState = FriendsState.NetOk, Free = true, Online = true, Tray = true, Ports = true, Sound = true, GameChat = true, Version = "3.1.0", AutoUpdate = true,
+        var v = new FriendsView { GuideSeen = true, Logs = true, OpenLobby = true, AutoVoice = true, Funny = 1, ClipAsked = true, SteamAsked = true, State = FriendsState.Integrated, NetState = FriendsState.NetOk, Free = true, Online = true, Tray = true, Ports = true, Sound = true, GameChat = true, Version = "3.1.0", AutoUpdate = true,
             MyCode = "0FW00-28KKW", MyName = "Player", MyPicture = "mario", LastMatch = "Last match: rollback active  ·  input delay 2  ·  ping 31 ms" };
         string[] names = { "Alex", "Maximiliano-Bartholomew III", "🔥🐢 Turbo Turtle 👩‍🚒", "Bo", "Cy", "Dora", "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", "Emil", "Fay", "Gus", "Hana", "Ivo" };
         string[] states = { "ONLINE", "HOSTING  ·  31 MS  ·  10% LOST", "AWAY  ·  Zzz", "IN A GAME", "CHECKING", "OFFLINE OR UNREACHABLE", "ONLINE", "UNKNOWN", "" };
@@ -30,6 +30,31 @@ static class Looks
             v.Friends.Add(r);
         }
         return v;
+    }
+
+    // the panel over the game, every page of it
+    public class Fake : DispatchProxy
+    {
+        public FriendsView V = new();
+        protected override object? Invoke(MethodInfo? m, object?[]? args) => m!.Name switch
+        {
+            "get_View" => V, "get_Muted" => (bool?)false, "get_Level" => .6f, "get_Devices" => ("", ""), "get_Root" => "", "CopiedCard" => ("", "", 0UL),
+            "Lines" => new List<(string, string)> { ("Alex", "one more? 😂"), ("", "you got lucky") }, "Mute" => (bool?)true, _ => null,
+        };
+    }
+    static void Panel(Assembly app, string folder)
+    {
+        var host = DispatchProxy.Create(app.GetType("OpenSmash.Launcher.IGameMenuHost", true)!, typeof(Fake));
+        var v = ((Fake)host).V = View(12);
+        v.Recent = new() { new() { Name = "Turbo", Code = "A-1", Detail = "wants to be your friend  ·  22 Dec 15:06", Ask = "q" }, new() { Name = "Someone", Code = "A-2", Detail = "played online  ·  22 Dec 15:06" } };
+        v.Steam = new() { new() { Name = "Alex", SteamId = 1, Detail = "in your friends", State = "FRIEND" }, new() { Name = "Dora", SteamId = 2, Detail = "not added yet" } };
+        v.Tune = new() { new() { Key = "rollback", Label = "ROLLBACK", Now = "a", Best = "a", Shown = "ON", Next = "b", Why = "1v1 matches answer your presses at once. Both players need it." }, new() { Key = "scale", Label = "SHARPNESS", Now = "a", Best = "b", BestShown = "AS THE SCREEN", Shown = "NORMAL (1080P)", Next = "b", Why = "The last game was on time.", Graphics = true } };
+        (v.AutoVoice, v.GroupOn, v.GroupNames, v.Message) = (true, true, "Alex, Bo", "Alex's PC received it.");
+        using var menu = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.GameMenu", true)!, All, null, new object[] { host }, null)!;
+        foreach (var (name, row) in new[] { ("friends", "Bo"), ("lobby", ""), ("voice", "out"), ("more", "logs"), ("friend:Alex", ""), ("quick:Alex", ""), ("recent", ""), ("player:Turbo", ""), ("steam", ""), ("setup", ""), ("help", "") })
+            Call(menu, "Snap", Path.Combine(folder, "panel-" + name.Replace(':', '-') + ".png"), name, row, null);
+        Call(menu, "Snap", Path.Combine(folder, "panel-ask.png"), "friends", "", new FriendsAsk { Text = "Close your game and join Alex's lobby?" });
+        (v.InviteId, v.InviteFrom) = ("i", "Alex"); Call(menu, "Snap", Path.Combine(folder, "panel-invited.png"), "friends", "", null);
     }
 
     public static int Draw(Assembly app, string folder)
@@ -58,6 +83,9 @@ static class Looks
         v = View(3); (v.Public, v.State, v.StateWhy, v.MyName, v.Mods) = (true, FriendsState.Standalone, "this launcher is newer than the add-on knows", "Maximiliano-Bartholomew III", true); link.View = v; Page("page-public");
         for (int i = 0; i < 40; i++) Call(its, "Wheel", -120);
         link.View = View(60); Page("page-60-first"); for (int i = 0; i < 40; i++) Call(its, "Wheel", -120); Page("page-60-end");
+        v = View(3); v.GuideSeen = false; v.AutoVoice = false; v.Steam = new() { new() { Name = "Alex", SteamId = 1 } }; link.View = v; foreach (int step in new[] { 1, 2, 3, 4 }) { Click("fr:guide:" + step); Page("guide-" + step); } Click("fr:guide:0");
+        v = View(3); v.AutoVoice = false; link.View = v; Page("voice-off");
+        Panel(app, folder);
         v = View(3); v.VoiceRoom = "fixture-room"; link.View = v; Page("group-opt-in");
         v.GroupOn = true; Page("group-waiting"); v.GroupNames = "Alex, Bo, Cy"; Page("group-active");
         v.GroupMuted = true; Page("group-muted"); Page("group-muted-w960", 960, 720);

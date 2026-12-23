@@ -100,6 +100,9 @@ static void run(double s) { for (int i = 0; i < s * 1000 / 16 && !over; i++) { r
 #define SAID(x) (strstr(logged, x) != NULL)
 static char *env(const char *n) { static char b[64]; return GetEnvironmentVariableA(n, b, sizeof b) ? b : NULL; }
 
+static Ctx held;
+static uint64_t PADS(uint64_t b, int x, int y) { memset(&held, 0, sizeof held); held.x[1] = b; held.x[2] = (uint64_t)(int64_t)x; held.x[3] = (uint64_t)(int64_t)y; clock_now += 16; menu_pad(&held); return held.x[1]; }
+
 int main(void) {
     first_thread = GetCurrentThreadId(); inside = CreateEventA(NULL, 0, 0, NULL); go_on = CreateEventA(NULL, 0, 0, NULL);
     clock_now = 100000; pad = HEAP + 0x20000; local = HEAP + 0x20100;
@@ -110,7 +113,7 @@ int main(void) {
     Check(!g.presses && !over, "before the title screen nothing is pressed");
     strcpy(g.scene, "TitleScene"); run(40);
     Check(g.ldn == 3 && over && SAID("done") && !g.blind, "host: from the title screen to an open room");
-    Check(removes == 2 && read1(0x41) == 0x41, "then the callbacks are off and the controller is the player's");
+    Check(removes == 1 && read1(0x41) == 0x41, "then nothing is walked (one callback stays, for the FRIENDS panel) and the controller is the player's");
 
     begin("join", "TitleScene"); found(1, HOST_ADDRESS, 5); run(60);
     Check(g.ldn == 5 && SAID("done") && !g.blind, "join: into the host's room");
@@ -210,7 +213,7 @@ int main(void) {
     t.version = 2; begin("host", "TitleScene"); Check(!pad_fn && !env("OSF_ROUTE"), "another mod interface: nothing is hooked"); t.version = 1;
     t.size = 24; begin("host", "TitleScene"); Check(!pad_fn && !env("OSF_ROUTE"), "a shorter one too"); t.size = sizeof t;
     begin("host", "TitleScene"); hooks_ok = 0; SetEnvironmentVariableA("OSF_ROUTE", "host"); over = on = 0; pad_id = scan_id = 0; mod_init(&t); Check(!on && over && !env("OSF_ROUTE"), "a hook that cannot be placed: nothing is walked");
-    begin("host", "TitleScene"); run(1); end("one"); end("two"); Check(removes == 2 && !SAID("two"), "ending twice is ending once");
+    begin("host", "TitleScene"); run(1); end("one"); end("two"); Check(removes == 1 && !SAID("two"), "ending twice is ending once");
     begin("host", "TitleScene"); run(3); remove_says = 0; end("x"); found(1, HOST_ADDRESS, 9); scanning_then = -1; scan();
     Check(SAID("only passes on") && scanning_then == 0 && read1(0x49) == 0x49 && !rooms.count, "a callback that cannot be turned off is said, and passes everything on unchanged");
 
@@ -222,7 +225,7 @@ int main(void) {
         uint32_t *code = (uint32_t *)(uintptr_t)pos;
         fighters = b; P8(b, mgr); P8(mgr, impl); P8(table + 0x60, pos); code[0] = 0x9100c000; code[1] = 0xd65f03c0;   /* add x0, x0, #0x30; ret */
         Spatial snap;
-        Check(sizeof(Near) == 80 && offsetof(Near, frame) == 8 && offsetof(Spatial, xy) == 8, "OSN2 shared layout");
+        Check(sizeof(Near) == 108 && offsetof(Near, frame) == 8 && offsetof(Spatial, xy) == 8 && offsetof(Near, frame.zone) == 80 && offsetof(Near, frame.stocks) == 96 && offsetof(Near, frame.arena) == 104, "OSN3 shared layout");
         near_sample(&snap); Check(!snap.present, "distance: no fight, nothing said");
         m[0x200 + 0xd2] = 1;
         for (int i = 0; i < 2; i++) {
@@ -242,8 +245,26 @@ int main(void) {
         P8(b + 0x1000 + 0x8000 + 0x4160, 0); near_sample(&snap); Check(snap.positioned == 1, "missing body has no position"); P8(b + 0x1000 + 0x8000 + 0x4160, b + 0x800);
         code[0] = 0xf9400000; near_sample(&snap); Check(!snap.positioned, "a place kept in another way is not guessed"); code[0] = 0x9100c000;
         P8(impl + 0x20 + 8, b + 0x1000); near_sample(&snap); Check(snap.present == 35, "a third fighter is tracked"); P8(impl + 0x20 + 8, 0);
+        m[0x370d8] = 2; near_sample(&snap); Check(snap.stocks[0] == 2 && snap.stocks[5] == 255 && snap.zone[0] == 0, "stocks as they are; what is not known is said so");
         P8(b, 0x10); near_sample(&snap); Check(!snap.present, "a stale pointer is a failed read, not a fault");
         fighters = 0; VirtualFree(m, 0, MEM_RELEASE);
+    }
+    {   /* the FRIENDS panel: player 1's buttons */
+        static Menu shared; menu = &shared; memset(&shared, 0, sizeof shared); menu_combo = menu_holds = 0;
+        clock_now = 100000;
+        Check(sizeof(Menu) == 24 && offsetof(Menu, opened) == 8 && offsetof(Menu, fight) == 20, "OSM1 shared layout");
+        Check(PADS(1, 20000, 0) == 1 && held.x[2] == 20000 && shared.pad == (1 | 1 << 14) && !shared.opened, "closed: every button is the game's");
+        Check(PADS(BOTH_STICKS, 0, 0) == 0 && PADS(BOTH_STICKS, 0, 0) == 0 && shared.opened == 1, "both sticks: opened once, and the game does not see them");
+        shared.want = (LONG)clock_now;
+        Check(PADS(1, 0, -30000) == 0 && held.x[3] == 0 && shared.pad == (1 | 1 << 15), "open: the buttons are the panel's");
+        shared.want = 0;
+        Check(PADS(2, 0, 0) == 0 && PADS(2, 0, 0) == 0 && PADS(0, 0, 0) == 0 && PADS(2, 0, 0) == 2, "closed with B: the game gets no B from it, only the next one");
+        shared.want = (LONG)clock_now; PADS(0, 0, 0); clock_now += 1100; PADS(0, 0, 0);
+        Check(PADS(1, 0, 0) == 1, "the companion is gone: the buttons are the game's again within a second");
+        Check(PADS(0x540, 0, 0) == 0x540 && shared.opened == 1, "L and + alone open nothing"); PADS(0, 0, 0); PADS(0x4c0, 0, 0);
+        Check(shared.opened == 2, "L, R and + open it too");
+        strcpy(g.scene, "MeleeScene"); show(); int fight = in_melee(); strcpy(g.scene, "MainMenuScene"); show(); Check(fight && !in_melee(), "a fight is known by the game's screen");
+        menu = NULL;
     }
     printf(bad ? "%d FAILED\n" : "ALL PASS\n", bad);
     return bad != 0;

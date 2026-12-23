@@ -185,6 +185,18 @@ namespace OpenSmash.FriendsCore
             TellList(line, f, code, to);
         }
 
+        /// <summary>somebody whose address another friend's PC gave: it is told who this is. When both say the account that the other one knows, no question is needed (Vouched)</summary>
+        void Vouch(Friend f, IPEndPoint to)
+        {
+            if (_presence is not { } line || _self.Id == 0 || !Finds || f.SteamId == 0 || f.Claimed || !StillMe(_self.Id)) return;
+            string code = f.Code;
+            if (_met.TryGetValue(code + VouchMark, out var last) && DateTime.UtcNow - last < TimeSpan.FromMinutes(1)) return;
+            _met[code + VouchMark] = DateTime.UtcNow;
+            ulong mine = _self.Id;
+            _ = line.TellAsync(to, "who", mine + "\n" + MyName() + "\n" + Plays(), () => !_disposed && _presence == line && Finds && StillMe(mine) && Data.List.Contains(f) && f.Code == code && f.By.Length > 0 && !Data.BlockedAddress(code), 1);
+        }
+        const string VouchMark = " vouch";
+
         async void TellList(Presence line, Friend f, string code, IPEndPoint to)
         {
             var ids = _steam!.Select(s => ((uint)(s.Id - SteamBase)).ToString("X8")).Take(KnowPart * KnowParts).ToList();

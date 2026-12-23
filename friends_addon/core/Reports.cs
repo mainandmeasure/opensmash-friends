@@ -99,24 +99,24 @@ namespace OpenSmash.FriendsCore
             return bad.Length > 0 ? Clean(bad, names) : "";
         }
 
-        public static byte[] Pack(string text)
+        public static byte[] Pack(string text, int max = TextMax, int parts = PartsMax)
         {
-            for (int most = Math.Min(text.Length, TextMax); ; most = most * 3 / 4)
+            for (int most = Math.Min(text.Length, max); ; most = most * 3 / 4)
             {
                 if (most > 0 && most < text.Length && char.IsHighSurrogate(text[most - 1])) most--;
                 using var to = new MemoryStream();
                 using (var z = new DeflateStream(to, CompressionLevel.Optimal, true)) z.Write(Encoding.UTF8.GetBytes(text[..most]));
-                if (to.Length <= Part * PartsMax) return to.ToArray();
+                if (to.Length <= Part * parts) return to.ToArray();
             }
         }
 
         /// <summary>null: not one of these, or longer than one can be</summary>
-        public static string? Unpack(byte[] bytes)
+        public static string? Unpack(byte[] bytes, int max = TextMax)
         {
             try
             {
                 using var z = new DeflateStream(new MemoryStream(bytes), CompressionMode.Decompress);
-                var all = new byte[TextMax * 4 + 1];
+                var all = new byte[max * 4 + 1];
                 int n = z.ReadAtLeast(all, all.Length, false);
                 return n == 0 || n == all.Length ? null : new UTF8Encoding(false, true).GetString(all, 0, n);
             }
@@ -276,11 +276,13 @@ namespace OpenSmash.FriendsCore
             var at = Data.List.Where(f => AddressOf(f.Code, _port)?.Address.Equals(w.From.Address) == true && f.By.Length == 0).ToList();
             if (at.Count != 1 || Data.IsBlocked(at[0].Name) || Data.BlockedAddress(at[0].Code)) return;   // (two friends in one home cannot be told apart)
             var f = at[0];
+            if (w.Kind == "own") { Asked(f, w); return; }
+            if (w.Kind == "ses") { GotSession(f, w); return; }
             if (w.Kind == "ask")
             {
                 if (!Regex.IsMatch(w.Text, "^(-|[0-9A-F]{8})\\z")) return;
-                line.Answer(w, f.Sends == "yes" ? "yes" : f.Sends == "no" ? "no" : "wait");
-                if (f.Sends == "yes") SendReport(line, f, w.Text);
+                line.Answer(w, Gets(f) ? "yes" : f.Sends == "no" ? "no" : "wait");
+                if (Gets(f)) SendReport(line, f, w.Text);
                 else if (f.Sends.Length == 0)
                 {
                     f.Sends = "asked";
@@ -323,7 +325,7 @@ namespace OpenSmash.FriendsCore
                 if (hash == known) return;
                 int of = (bytes.Length + Reports.Part - 1) / Reports.Part;
                 for (int i = 0; i < of; i++)
-                    if (await line.TellAsync(to, "rep", $"{hash}.{i}.{of}." + Convert.ToBase64String(bytes, i * Reports.Part, Math.Min(Reports.Part, bytes.Length - i * Reports.Part)), () => f.Sends == "yes" && !Playing() && MayTell(line, f, code)) != "ok") return;
+                    if (await line.TellAsync(to, "rep", $"{hash}.{i}.{of}." + Convert.ToBase64String(bytes, i * Reports.Part, Math.Min(Reports.Part, bytes.Length - i * Reports.Part)), () => Gets(f) && !Playing() && MayTell(line, f, code)) != "ok") return;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             finally { _reporting.Remove(f); }

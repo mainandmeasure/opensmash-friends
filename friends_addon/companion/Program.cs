@@ -60,7 +60,7 @@ namespace OpenSmash.Launcher
         }
     }
 
-    sealed class Companion : ApplicationContext, IFriendsShell, IFriendsLink, IFriendsFront
+    sealed class Companion : ApplicationContext, IFriendsShell, IFriendsLink, IFriendsFront, IGameMenuHost
     {
         readonly string _root, _addon;
         readonly Engine _engine;
@@ -74,6 +74,7 @@ namespace OpenSmash.Launcher
         FriendsWindow? _window;
         readonly Dictionary<string, ChatWindow> _chats = new(StringComparer.OrdinalIgnoreCase);
         GameChat? _gameChat;
+        GameMenu? _gameMenu;
         Voice? _voice;
         readonly System.Windows.Forms.Timer _ring = new() { Interval = 1000 };   // (while there is a call)
         int _rings;
@@ -89,7 +90,7 @@ namespace OpenSmash.Launcher
         {
             _root = root;
             _addon = addon;
-            _hooks = new Hooks(() => _engine!.ClipboardChanged(), () => Run(_engine!.JoinCopied(this)), WriteMessage, AnswerOrMute);
+            _hooks = new Hooks(() => _engine!.ClipboardChanged(), () => Run(_engine!.JoinCopied(this)), WriteMessage, AnswerOrMute, () => { if (Quiet) return; Menu.Toggle(); }, () => { if (_engine!.Data.GameChat && _gameMenu is not { Open: true }) WriteMessage(); });
             if (SynchronizationContext.Current is not WindowsFormsSynchronizationContext) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             int port = int.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_PORT"), out int p) ? p : Presence.DefaultPort;
             _engine = new Engine(root, FriendsPlace.Folder, this, port) { NoTab = noTab, Addon = addon, Route = Path.Combine(AppContext.BaseDirectory, "route") };
@@ -120,6 +121,8 @@ namespace OpenSmash.Launcher
             };
             _timer.Tick += (s, e) => Tick();
             _timer.Start();
+            _front.Tick += (s, e) => Front();
+            if (!Quiet) _front.Start();
             _engine.Tick();
             Run(Check());
             Run(MakeSounds());
@@ -155,11 +158,71 @@ namespace OpenSmash.Launcher
             if (who == "Friends") Changed();
         }
 
+        // While Smash is what the player looks at: F10 and ENTER are taken, and the panel looks at the controller. Nothing of it otherwise.
+        readonly System.Windows.Forms.Timer _front = new() { Interval = 500 };
+        DateTime _smashSince;
+        void Front()
+        {
+            bool smash = GameChat.Smash() != 0;
+            if (smash && _gameMenu == null) _ = Menu;
+            _hooks.Game(smash, smash && _engine.Data.GameChat && _gameMenu is not { GameMenuOpen: true } && !KeyboardPlays());
+            if (!smash) { _smashSince = default; return; }
+            if (_smashSince == default) _smashSince = DateTime.UtcNow;
+            if (_engine.Data.LogsTold || DateTime.UtcNow - _smashSince < TimeSpan.FromSeconds(25) || _near.Fights(GameKeys.Process(GameChat.Smash()))) return;
+            Over.Line("", "Both sticks pressed, or F10: your friends, lobbies and voice chat");
+            Over.Line("", "A short log of each game goes to the maker of Friends: OPTIONS there turns it off");
+            Send(new FriendsCommand { Op = "logstold" });
+        }
+
+        // (a player on the keyboard has ENTER as the + button)
+        bool KeyboardPlays()
+        {
+            if (Environment.TickCount64 < _keyboardAt) return _keyboard;
+            _keyboardAt = Environment.TickCount64 + 10000;
+            try { _keyboard = File.ReadLines(Path.Combine(_root, "config", "controllers.ini")).Select(l => l.Split('=')).Any(p => p.Length == 2 && p[0].Trim() == "keyboard_player" && p[1].Trim() is not ("0" or "")); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _keyboard = false; }
+            return _keyboard;
+        }
+        long _keyboardAt;
+        bool _keyboard;
+
+        // ---- the panel in the game
+
+        GameMenu Menu => _gameMenu ??= new GameMenu(this);
+        public void Do(FriendsCommand c) => Send(c);
+        public void Write(string friend) => Over.Write(friend);
+        bool? IGameMenuHost.Mute() => Mute();
+        public bool? Muted => _voice?.Muted;
+        public float Level => _voice is { HasMicrophone: true } v ? Math.Clamp((float)(Math.Log10(Math.Max(1, v.Level)) - 1.5) / 2.5f, 0, 1) : 0;
+        public (string Microphone, string Speakers) Devices => (_engine.Data.Microphone, _engine.Data.Speakers);
+        public string Root => _root;
+        public (string Name, string Code, ulong Steam) CopiedCard() { var card = Friends.ReadCard(ReadClipboard()); return card.Code == View.MyCode ? ("", "", 0) : card; }
+        void IGameMenuHost.TestSound()
+        {
+            if (_voice == null && _trial == null) { Try(); var mine = _trial; Task.Delay(3000).ContinueWith(_ => Home(() => { if (_trial == mine && _voiceForm == null) EndTrial(); })); }
+            TestSound();
+        }
+        public List<(string From, string Text)> Lines(string friend)
+        {
+            _engine.Talk.Read(friend);
+            return _engine.Talk.Chat(friend).TakeLast(3).Select(l => (l.Mine ? "" : friend, l.Text)).ToList();
+        }
+
+        /// <summary>other devices, or the same with what Voice.Tuned says now</summary>
+        public void Choose(string mic, string speakers)
+        {
+            bool others = mic != _engine.Data.Microphone || speakers != _engine.Data.Speakers;
+            Send(new FriendsCommand { Op = "voiceset", Name = mic, Old = speakers, Note = Voice.Tuned.ToString() });
+            foreach (var w in _chats.Values) w.Invalidate();
+            if (!others) return;
+            if (_sendSound != null) Again(); else if (_voiceForm != null) Try();
+        }
+
         void Tick()
         {
             _engine.Tick();
             TellPort();
-            if (!_engine.Data.Sound || GameChat.Smash() != 0) Chime.Stop();
+            if (!_engine.Data.Sound) Chime.Stop();
             if (_tidy && _window == null) { _tidy = false; GC.Collect(2, GCCollectionMode.Aggressive, true, true); }   // (Steam's and the game's files were read: their memory goes back)
             if (_engine.Net.Result == "checking" && !_checking) Run(Check());
             // TRAY off: Friends closes with the launcher
@@ -239,13 +302,14 @@ namespace OpenSmash.Launcher
                 View = _engine.View();
                 foreach (var c in _server.Clients) if (c.IsLauncher) Push(c);
                 if (_window is { IsDisposed: false }) _window.Page.Changed(true);
+                _gameMenu?.News();
             }, null);
         }
 
         // ---- this window
 
         public void Send(FriendsCommand command) => Run(_engine.Do(command, this));
-        public Task<(bool Yes, bool Silence)> Ask(FriendsAsk ask) => Task.FromResult(FriendsQuestion.Show(_window, ask));
+        public Task<(bool Yes, bool Silence)> Ask(FriendsAsk ask) => !Quiet && GameChat.Smash() != 0 ? Menu.Ask(ask) : Task.FromResult(FriendsQuestion.Show(_window, ask));
         public bool CanPublic => false;
         public Task<int> StartPublic() => Task.FromResult(0);
 
@@ -343,6 +407,27 @@ namespace OpenSmash.Launcher
 
         readonly SynchronizationContext _home = SynchronizationContext.Current as WindowsFormsSynchronizationContext ?? new WindowsFormsSynchronizationContext();
         void Home(Action what) => _home.Post(_ => what(), null);
+        /// <summary>also while Smash runs: what is for its player in this moment</summary>
+        void SoundInGame(string what) { if (_engine.Data.Sound && !Quiet) Chime.Play(what); }
+        // A line over the game with its sound; false: the player is not in the game.
+        bool Tell(string who, string text, string sound)
+        {
+            if (Quiet || GameChat.Smash() == 0) return false;
+            if (!_engine.Data.GameChat) return true;
+            Over.Line(who, text);
+            SoundInGame(sound);
+            return true;
+        }
+        public void Told(string who, string what) => Tell("", who + " " + what + (what.StartsWith("invites") ? ". Both sticks or F10: JOIN" : ""), what.StartsWith("invites") ? Sounds.Invite : Sounds.Request);
+        public void Added(string friend, string code)
+        {
+            if (Quiet || Tell("", friend + " added you: you are on each other's list", Sounds.Request)) return;
+            Sound(Sounds.Request);
+            Toasts.Show(_icon, "added " + friend, friend + " added you", "You are on each other's friends list now.", new[] { ("OK", "yes"), ("REMOVE", "no") }, "open", InviteCard.Welcome(), false,
+                word => Home(() => { if (word == "open") ShowFriends(); else if (word == "no" && _engine.Data.Find(friend)?.Code == code) Send(new FriendsCommand { Op = "remove", Name = friend }); }));
+        }
+        public void VoiceOn(bool arena) { if (GameChat.Smash() != 0) Over.Line("", (arena ? "🎤 Voice chat with your friends in this arena" : "🎤 Voice chat with your friends in this lobby") + ". Ctrl+Alt+V mutes you"); }
+        public void Retuned() => Voice.Tuned = VoiceTune.Read(_engine.Data.VoiceTune);
         void Sound(string what) { if (_engine.Data.Sound && !Quiet && !View.Playing && GameChat.Smash() == 0 && InviteCard.Welcome()) Chime.Play(what); }   // (never while Smash runs, in a window or not)
         void Say(string friend, string text) => Send(new FriendsCommand { Op = "say", Name = friend, Note = text });
         void Call(string friend, string what, string number) => Send(new FriendsCommand { Op = what, Name = friend, Id = number });
@@ -390,7 +475,7 @@ namespace OpenSmash.Launcher
 
         public void Asks(string slot, string id, string name, string code, string title, string text, string yes)
         {
-            if (Quiet || GameChat.Smash() != 0) return;   // (after the game: on RECENT PLAYERS)
+            if (Quiet || Tell("", title + " Both sticks or F10 answers", Sounds.Request)) return;
             Sound(Sounds.Request);
             Toasts.Show(_icon, "ask " + slot, title, text, new[] { (yes, "yes"), ("NO", "no") }, "open", InviteCard.Welcome(), false,
                 word => Home(() => { if (word == "open") ShowFriends(); else Send(new FriendsCommand { Op = word == "yes" ? "befriend" : "refuse", Name = name, Code = code, Id = id }); }));
@@ -429,18 +514,11 @@ namespace OpenSmash.Launcher
 
         public void OpenVoice()
         {
-            if (Quiet || GameChat.Smash() != 0) return;
+            if (Quiet) return;
             if (_voiceForm == null)
             {
                 Try();
-                var f = _voiceForm = new VoiceForm(_icon, _engine.Data.Microphone, _engine.Data.Speakers, Theme.MonitorScale(Screen.FromPoint(Cursor.Position)), () => _voice ?? _trial, (mic, speakers) =>
-                {
-                    bool others = mic != _engine.Data.Microphone || speakers != _engine.Data.Speakers;
-                    Send(new FriendsCommand { Op = "voiceset", Name = mic, Old = speakers, Note = Voice.Tuned.ToString() });
-                    foreach (var w in _chats.Values) w.Invalidate();
-                    if (!others) return;
-                    if (_sendSound != null) Again(); else Try();
-                }, on => _hearMe = on, TestSound, Open);
+                var f = _voiceForm = new VoiceForm(_icon, _engine.Data.Microphone, _engine.Data.Speakers, Theme.MonitorScale(Screen.FromPoint(Cursor.Position)), () => _voice ?? _trial, Choose, on => _hearMe = on, TestSound, Open);
                 f.FormClosed += (s, e) => { _voiceForm = null; _hearMe = false; EndTrial(); f.Dispose(); };
                 f.Show();
             }
@@ -506,7 +584,8 @@ namespace OpenSmash.Launcher
 
         public void CameOnline(string friend)
         {
-            if (Quiet || GameChat.Smash() != 0) return;
+            if (Quiet || Tell("", friend + " is online", Sounds.Online)) return;
+            if (View.Playing) return;
             Sound(Sounds.Online);
             Toasts.Show(_icon, "online " + friend, friend + " is online", "", new[] { ("MESSAGE", "chat") }, "open", InviteCard.Welcome(), false,
                 word => Home(() => { if (word == "chat") OpenChat(friend); else ShowFriends(); }));
@@ -532,7 +611,7 @@ namespace OpenSmash.Launcher
             ChatChanged();
             if (Quiet) return;
             if (_chats.TryGetValue(friend, out var w) && Form.ActiveForm == w) { Sound(Sounds.Message); return; }
-            if (GameChat.Smash() != 0) { if (_engine.Data.GameChat) Over.Line(friend, line.Text); return; }   // (no sound, no notification during a match)
+            if (Tell(friend, line.Text, Sounds.Message)) return;
             Sound(Sounds.Message);
             Toasts.Show(_icon, "chat " + friend, friend, line.Text, new[] { ("REPLY", "reply") }, "reply", InviteCard.Welcome(), false, _ => Home(() => OpenChat(friend)));
         }
@@ -548,7 +627,7 @@ namespace OpenSmash.Launcher
                 bool game = GameChat.Smash() != 0;
                 if (state == CallState.Ringing)
                 {
-                    if (game) Over.Line("", "📞 " + friend + " is calling: Ctrl+Alt+V answers");
+                    if (game) { Over.Line("", "📞 " + friend + " is calling: Ctrl+Alt+V answers"); SoundInGame(Sounds.Call); }
                     else
                     {
                         Sound(Sounds.Call);
@@ -640,6 +719,8 @@ namespace OpenSmash.Launcher
                 _hooks.Dispose();
                 _engine.Dispose();
                 foreach (var w in _chats.Values.ToList()) w.Close();
+                _front.Dispose();
+                _gameMenu?.Dispose();
                 _gameChat?.Dispose();
                 _voiceForm?.Close();
                 CloseSound();
@@ -656,12 +737,13 @@ namespace OpenSmash.Launcher
             [DllImport("user32.dll")] static extern bool RemoveClipboardFormatListener(IntPtr window);
             [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
             [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
-            readonly Action _copied, _hotkey, _message, _call;
-            bool _listening;
+            readonly Action _copied, _hotkey, _message, _call, _panel, _enter;
+            bool _listening, _f10, _return;
             public bool HotkeyOk { get; }
 
-            public Hooks(Action copied, Action hotkey, Action message, Action call)
+            public Hooks(Action copied, Action hotkey, Action message, Action call, Action panel, Action enter)
             {
+                _panel = panel; _enter = enter;
                 _message = message;
                 _call = call;
                 _copied = copied;
@@ -670,6 +752,13 @@ namespace OpenSmash.Launcher
                 HotkeyOk = RegisterHotKey(Handle, 1, 0x4000 | 0x2 | 0x1, 'J');   // (no repeat, Ctrl, Alt)
                 RegisterHotKey(Handle, 2, 0x4000 | 0x2 | 0x1, 'M');
                 RegisterHotKey(Handle, 3, 0x4000 | 0x2 | 0x1, 'V');
+            }
+
+            /// <summary>F10 and ENTER are this program's only while Smash is in front</summary>
+            public void Game(bool panel, bool enter)
+            {
+                if (panel != _f10) { _f10 = panel; if (panel) RegisterHotKey(Handle, 4, 0x4000, 0x79); else UnregisterHotKey(Handle, 4); }
+                if (enter != _return) { _return = enter; if (enter) RegisterHotKey(Handle, 5, 0x4000, 0x0D); else UnregisterHotKey(Handle, 5); }
             }
 
             public void Listen(bool on)
@@ -682,11 +771,11 @@ namespace OpenSmash.Launcher
             protected override void WndProc(ref Message m)
             {
                 if (m.Msg == 0x031D) _copied();        // WM_CLIPBOARDUPDATE
-                else if (m.Msg == 0x0312) (m.WParam == 1 ? _hotkey : m.WParam == 2 ? _message : _call)();   // WM_HOTKEY
+                else if (m.Msg == 0x0312) ((int)m.WParam switch { 1 => _hotkey, 2 => _message, 4 => _panel, 5 => _enter, _ => _call })();   // WM_HOTKEY
                 base.WndProc(ref m);
             }
 
-            public void Dispose() { Listen(false); for (int i = 1; i <= 3; i++) UnregisterHotKey(Handle, i); DestroyHandle(); }
+            public void Dispose() { Listen(false); for (int i = 1; i <= 5; i++) UnregisterHotKey(Handle, i); DestroyHandle(); }
         }
     }
 }

@@ -11,6 +11,7 @@
  *            host   ... and a room of one's own is opened
  *            join   ... and the one room there is entered, when it is this private lobby's host's
  *            watch  only looks and logs: no button is added or left out (for tests)
+ *            near   nothing of the above: only the places for the voice, and which Battle Arena it is (a public game)
  * It is taken out of the environment before anything else, so a game that starts itself again (settings) walks nothing.
  *
  * No button is pressed blindly. Each press needs the screen it is meant for, read from the game's own state in that very
@@ -66,7 +67,7 @@ static const struct { uint64_t at; uint32_t code[4]; } CODE[] = {
 
 enum { A = 1, B = 2, ZR = 1 << 9, UP = 1 << 13, DOWN = 1 << 15 };
 enum { LDN_CREATED = 3, LDN_JOINED = 5 };
-enum { MENUS, HOST, JOIN, WATCH };
+enum { MENUS, HOST, JOIN, WATCH, PLAYED };
 /* What a press is for, each with its own limit. */
 enum { TITLE, OPEN, MOVE, ENTER, ROOM, KINDS };
 static const int LIMIT[KINDS] = {90, 6, 30, 4, 6};
@@ -106,10 +107,36 @@ static int peek(uint64_t a, void *out, size_t n) {   /* (a stale pointer is a fa
     return a && ReadProcessMemory(GetCurrentProcess(), (void *)(uintptr_t)a, out, n, &got) && got == n;
 }
 
+/* The FRIENDS panel over the game (companion, GameMenu.cs). It is opened with both sticks pressed (or both shoulders and +) in the
+ * menus, and while it is open player 1's buttons go to it and not to the game. In a fight nothing of it is there: near_run turns
+ * the callback off before one starts and on again after it. */
+typedef struct Menu { char mark[4]; volatile LONG pad, opened, at, want, fight; } Menu;
+static Menu *menu;
+static int menu_combo, menu_holds;
+#define BOTH_STICKS ((1u << 4) | (1u << 5))
+static void menu_pad(Ctx *c) {
+    uint32_t b = (uint32_t)c->x[1], now = (uint32_t)GetTickCount64();
+    int x = (int)c->x[2], y = (int)c->x[3];
+    if (x < -16000) b |= 1u << 12;
+    if (x > 16000) b |= 1u << 14;
+    if (y > 16000) b |= 1u << 13;
+    if (y < -16000) b |= 1u << 15;
+    uint32_t want = (uint32_t)menu->want;
+    int open = want && now - want < 1000, combo = (b & BOTH_STICKS) == BOTH_STICKS || ((b & 0x140) && (b & 0x280) && (b & 0x400));
+    if (combo && !menu_combo) { InterlockedIncrement(&menu->opened); menu_holds = 1; }
+    menu_combo = combo;
+    InterlockedExchange(&menu->pad, (LONG)b);
+    InterlockedExchange(&menu->at, (LONG)now);
+    if (open) menu_holds = 1;
+    if (!menu_holds) return;
+    if (!open && !(b & 0xffff)) menu_holds = 0;   /* (what closed it is let go first) */
+    c->x[1] = c->x[2] = c->x[3] = c->x[4] = c->x[5] = 0;
+}
+
 /* Once, whoever comes first: the buttons are the player's again whatever the runtime answers. */
 static void end(const char *why) {
     if (InterlockedExchange(&over, 1)) return;
-    int pad = !pad_id || api->remove(pad_id), scan = !scan_id || api->remove(scan_id);
+    int pad = !pad_id || menu || api->remove(pad_id), scan = !scan_id || api->remove(scan_id);
     say(why, pad && scan ? "; the callbacks are off" : "; a callback could not be turned off and only passes on");
 }
 
@@ -230,6 +257,7 @@ static void pad_set(Ctx *c, void *user) {
         }
         ReleaseSRWLockExclusive(&lock);
     }
+    else if (on && over && menu && peek(c->x[0] + 8, &slot, 4) && slot == 0) menu_pad(c);
     pad_orig(c);
 }
 
@@ -266,16 +294,39 @@ static void room_scan(Ctx *c, void *user) {
     ReleaseSRWLockExclusive(&lock);
 }
 
-/* OSN2: a read-only snapshot for the companion. No guest state is modified.
+/* OSN3: a read-only snapshot for the companion. No guest state is modified. zone: where a fighter is lost (left, right, top,
+ * bottom: the fight's camera manager, runtime/host.c camtrace), all 0 when not known. stocks: 255 not known.
+ * arena: the Battle Arena this game is in, 0 none (arena_id, arena_left).
  * Slot indices and stock counters follow hle_rb_core.c ms_info and ms_sample.
  * Position and status layout: smash-rs app/module_accessors.rs and modules/status.rs. */
 typedef struct Spatial {
     uint32_t at;
     uint8_t present, positioned, dead, out;
     float xy[8][2];
+    float zone[4];
+    uint8_t stocks[8];
+    uint32_t arena;
 } Spatial;
 typedef struct Near { char mark[4]; volatile LONG sequence; Spatial frame; } Near;
 static Near *near_out;
+static volatile LONG arena;
+static HookOrig id_orig, left_orig;
+#define CAMERA_ROOT 0x71052b8f00ull
+#define ARENA_ID 0x7100251f10ull    /* request 55 (service, call, &gathering, results): asked for the arena this game is in */
+#define ARENA_LEFT 0x710024b6c0ull  /* EndParticipation (service, call, &gathering, ...) */
+static const uint32_t ID_CODE[4] = {0xd10343ff, 0xa9095ff8, 0xa90a57f6, 0xa90b4ff4}, LEFT_CODE[4] = {0xd103c3ff, 0xf90053f9, 0xa90b5ff8, 0xa90c57f6};
+static void arena_id(Ctx *c, void *user) {
+    uint32_t gathering;
+    (void)user;
+    if (peek(c->x[2], &gathering, 4) && gathering) InterlockedExchange(&arena, (LONG)gathering);
+    id_orig(c);
+}
+static void arena_left(Ctx *c, void *user) {
+    uint32_t gathering;
+    (void)user;
+    if (peek(c->x[2], &gathering, 4)) InterlockedCompareExchange(&arena, 0, (LONG)gathering);
+    left_orig(c);
+}
 static uint64_t fighters;
 
 /* A fighter's place, from its PostureModule: where its pos() says it is kept, when that is no more than "this + a number". */
@@ -299,6 +350,8 @@ static void near_sample(Spatial *s) {
     uint64_t manager = 0, impl = 0, entry[8];
     uint8_t fight = 0;
     memset(s, 0, sizeof *s);
+    memset(s->stocks, 255, sizeof s->stocks);
+    s->arena = (uint32_t)arena;
     if (!peek(fighters, &manager, 8) || !peek(manager, &impl, 8) ||
         !peek(impl + 0xd2, &fight, 1) || !fight || !peek(impl + 0x20, entry, sizeof entry)) return;
     for (int i = 0; i < 8; i++) if (entry[i]) {
@@ -308,12 +361,25 @@ static void near_sample(Spatial *s) {
         s->present |= (uint8_t)(1u << i);
         if (place(entry[i], s->xy[i], &dead)) s->positioned |= (uint8_t)(1u << i);
         if (dead) s->dead |= (uint8_t)(1u << i);
-        if (peek(entry[i] + 0xf8, &info, 8) && info && peek(info + 0xd8, &stocks, 4) && !stocks)
-            s->out |= (uint8_t)(1u << i);
+        if (peek(entry[i] + 0xf8, &info, 8) && info && peek(info + 0xd8, &stocks, 4)) {
+            if (!stocks) s->out |= (uint8_t)(1u << i);
+            if (stocks < 100) s->stocks[i] = (uint8_t)stocks;
+        }
     }
+    uint64_t camera = 0, at = 0;
+    float z[4];
+    if (peek(CAMERA_ROOT, &camera, 8) && peek(camera, &at, 8) && peek(at + 0xc30, z, sizeof z)
+        && z[0] > -5000 && z[1] < 5000 && z[2] < 5000 && z[3] > -5000 && z[1] - z[0] > 100 && z[2] - z[3] > 100) memcpy(s->zone, z, sizeof z);
+}
+
+static int in_melee(void) {
+    uint64_t q = 0, x = 0, p = 0;
+    char name[12] = "";
+    return peek(SCENE_ROOT, &q, 8) && peek(q + 0x20, &x, 8) && peek(x + 0x60, &p, 8) && peek(p + 0x10, name, 10) && !strcmp(name, "MeleeScene");
 }
 
 static DWORD WINAPI near_run(void *unused) {
+    int fight = 0;
     (void)unused;
     for (;;) {
         Spatial frame;
@@ -322,6 +388,10 @@ static DWORD WINAPI near_run(void *unused) {
         InterlockedIncrement(&near_out->sequence);
         near_out->frame = frame;
         InterlockedIncrement(&near_out->sequence);
+        if (menu && pad_id && over) {
+            int now = frame.present || in_melee();
+            if (now != fight) { fight = now; InterlockedExchange(&menu->fight, now); if (now) api->remove(pad_id); else api->enable(pad_id); }
+        }
         Sleep(50);
     }
 }
@@ -334,7 +404,10 @@ static void near_start(void) {
     snprintf(name, sizeof name, "Local\\osf_near_%lu", GetCurrentProcessId());
     m = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Near), name);
     if (!m || GetLastError() == ERROR_ALREADY_EXISTS || !(near_out = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, sizeof(Near)))) return;
-    memcpy(near_out->mark, "OSN2", 4);
+    memcpy(near_out->mark, "OSN3", 4);
+    snprintf(name, sizeof name, "Local\\osf_menu_%lu", GetCurrentProcessId());
+    m = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Menu), name);
+    if (m && GetLastError() != ERROR_ALREADY_EXISTS && (menu = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, sizeof(Menu)))) memcpy(menu->mark, "OSM1", 4);
     t = CreateThread(NULL, 0, near_run, NULL, 0, NULL);
     if (t) CloseHandle(t);
 }
@@ -342,22 +415,36 @@ static void near_start(void) {
 static int same_code(uint64_t a, const uint32_t code[4]) { uint32_t now[4]; return peek(a, now, sizeof now) && !memcmp(now, code, sizeof now); }
 
 __declspec(dllexport) void mod_init(const HookApi *a) {
-    static const char *const WAYS[] = {"menus", "host", "join", "watch"};
+    static const char *const WAYS[] = {"menus", "host", "join", "watch", "near"};
     char text[16] = "";
     DWORD n = GetEnvironmentVariableA("OSF_ROUTE", text, sizeof text);
     SetEnvironmentVariableA("OSF_ROUTE", NULL);   /* (first of all, also when it is no use: once is once) */
     if (!n) return;
+    char mods[1100] = "";
+    if (GetEnvironmentVariableA("SSBU_MODS", mods, sizeof mods) >= sizeof mods) mods[0] = 0;
     SetEnvironmentVariableA("SSBU_MODS", NULL);   /* (set together with it: the game's own next start is a plain one) */
     if (a->version != 1 || a->size < sizeof(HookApi)) return;
     api = a;
     way = -1;
-    for (int i = 0; n < sizeof text && i < 4; i++) if (!strcmp(text, WAYS[i])) way = i;
+    for (int i = 0; n < sizeof text && i < 5; i++) if (!strcmp(text, WAYS[i])) way = i;
     if (way < 0) { say("not understood: the menus are the player's", ""); return; }
     ldn_state = api->address("_ZN2nn3ldn8GetStateEv");
     int same = ldn_state != 0;
     for (size_t i = 0; i < sizeof CODE / sizeof *CODE; i++) same = same && same_code(CODE[i].at, CODE[i].code);
     if (!same) { say("another game version: the menus are the player's", ""); return; }
     near_start();
+    if (way == PLAYED) {   /* (a game that the launcher's PLAY started: nothing is pressed, no menu is looked at) */
+        if (near_out && same_code(ARENA_ID, ID_CODE) && same_code(ARENA_LEFT, LEFT_CODE)) {
+            int id = api->install(ARENA_LEFT, arena_left, NULL, &left_orig);
+            if (id && !api->install(ARENA_ID, arena_id, NULL, &id_orig)) api->remove(id);
+        }
+        InterlockedExchange(&over, 1);
+        if (menu) pad_id = api->install(PAD_SET, pad_set, NULL, &pad_orig);
+        if (pad_id) InterlockedExchange(&on, 1);
+        if (mods[0]) { SetEnvironmentVariableA("SSBU_MODS", mods); SetEnvironmentVariableA("OSF_ROUTE", text); }   /* (its settings menu starts it again: the same there) */
+        say("on: ", text);
+        return;
+    }
     scan_id = api->install(ROOM_SCAN, room_scan, NULL, &scan_orig);
     pad_id = scan_id ? api->install(PAD_SET, pad_set, NULL, &pad_orig) : 0;
     if (!pad_id) { say("no hook: ", api->error()); end("nothing is walked"); return; }

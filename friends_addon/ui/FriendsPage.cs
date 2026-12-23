@@ -69,7 +69,6 @@ namespace OpenSmash.Launcher
             _sel = _scroll = 0;
             _chosen = _note = "";
             Send("enter");
-            AskClip();
         }
 
         /// <summary>a new view came: the chosen row stays chosen when the order changed; a question is asked</summary>
@@ -83,7 +82,7 @@ namespace OpenSmash.Launcher
                 var (yes, silence) = FriendsQuestion.Show(_h.Window, ask);
                 _link.Send(new FriendsCommand { Op = "answer", Id = ask.Id.ToString(), Yes = yes, Silence = silence });
             }
-            if (shown) { AskClip(); AskSteam(); AskReport(); _h.Redraw(); }
+            if (shown) { if (_link.View.GuideSeen) { AskClip(); AskSteam(); AskReport(); } _h.Redraw(); }
         }
 
         // Asked once, after that: nothing of the player's Steam list goes to anybody before.
@@ -141,6 +140,7 @@ namespace OpenSmash.Launcher
             var v = _link.View;
             float s = _s, x = _h.GutterPx * s;
             float bw = 96 * s, bh = 32 * s, by = (_h.HeaderPx + 6) * s;
+            
             if (_h.CanGoBack) FriendButton(g, "fr:back", "BACK", x, by, bw, bh, false);
             Theme.Label(g, "FRIENDS", _h.FD(34 * s), _h.A(Theme.Text), x, 112 * s, 40 * s, 0.6f * s);
 
@@ -153,6 +153,7 @@ namespace OpenSmash.Launcher
                 Hit("fr:picture", px, top, size + 170 * s, size);
             }
 
+            if (_link.Connected && v.State.Length > 0 && (!v.GuideSeen || _guide > 0)) { Guide(g, v, x, W - 2 * x); return; }
             float panelW = 320 * s, panelX = W - x - panelW, listW = panelX - x - 24 * s;
             float y = 164 * s, tx = x;
             {   // the microphone and speakers: where nobody can miss them
@@ -169,6 +170,7 @@ namespace OpenSmash.Launcher
                 FriendButton(g, "fr:tab:" + i, tabs[i], tx, y, tw, 32 * s, _tab == i);
                 tx += tw + 10 * s;
             }
+            FriendButton(g, "fr:guide:1", "HOW IT WORKS", x + listW - 130 * s, 96 * s, 130 * s, 30 * s, false);
             if (v.Version.Length > 0) Theme.Label(g, "VERSION " + v.Version, _h.FM(11 * s, true), _h.A(Theme.Dim), x + listW - 98 * s, 134 * s, 14 * s, 0.6f * s);
 
             var rows = Rows(v);
@@ -270,15 +272,15 @@ namespace OpenSmash.Launcher
             if (_tab == 0 && v.Version.Length > 0)
             {
                 FriendButton(g, "fr:reportcopy", "COPY REPORT", x, 208 * s + ListH * s + 66 * s, 122 * s, 28 * s, false);
+                FriendButton(g, "fr:logs", v.Logs ? "SESSION LOGS: ON" : "SESSION LOGS: OFF", x + 552 * s, 208 * s + ListH * s + 66 * s, 160 * s, 28 * s, false);
                 FriendButton(g, "fr:collect", v.Collect ? "FRIENDS' REPORTS: ON" : "FRIENDS' REPORTS: OFF", x + 132 * s, 208 * s + ListH * s + 66 * s, 190 * s, 28 * s, false);
                 if (_drawn is { Sends.Length: > 0 } them) FriendButton(g, For("fr:reports:" + them.Sends, them), them.Sends == "yes" ? "SEND THEM REPORTS: ON" : "SEND THEM REPORTS: OFF", x + 332 * s, 208 * s + ListH * s + 66 * s, 210 * s, 28 * s, false);
             }
 
             // the right column: the private lobby and invites
             bool full = OtherRuns(v) && v.InviteId.Length > 0 && v.CanAgain;   // (every button at once: closer together, so the note stays on the page)
-            bool group = v.VoiceRoom.Length > 0;
-            float py = 164 * s, ph = (group ? 23 : full ? 30 : 33) * s, step = (group ? 27 : full ? 35 : 39) * s;
-            void Head(string t) { Theme.Label(g, t, _h.FM(12 * s, true), _h.A(Theme.Accent), panelX, py, 16 * s, 12 * s * 0.12f); py += (group ? 18 : 22) * s; }
+            float py = 160 * s, ph = (full ? 25 : 29) * s, step = (full ? 28 : 33) * s;
+            void Head(string t) { FriendWords.Label(g, t, _h.FM(12 * s, true), _h.A(Theme.Accent), panelX, py, 16 * s, panelW); py += (full ? 18 : 20) * s; }
             void Button(string id, string label, bool primary = false) { FriendButton(g, id, label, panelX, py, panelW, ph, primary); py += step; }
             void Pair(string id1, string label1, string id2, string label2, bool first = false)
             {
@@ -287,22 +289,21 @@ namespace OpenSmash.Launcher
                 FriendButton(g, id2, label2, panelX + half + 8 * s, py, half, ph, false);
                 py += step;
             }
-            if (group)
+            Head(!v.AutoVoice ? "VOICE CHAT IN LOBBIES AND ARENAS" : !v.GroupOn ? "VOICE CHAT: STARTS BY ITSELF" : "VOICE CHAT: " + (v.GroupMuted ? "MUTED" : v.GroupNames.Length > 0 ? "WITH " + v.GroupNames : "WAITING FOR FRIENDS"));
             {
-                Head("PRIVATE GROUP VOICE" + (v.GroupOn ? v.GroupMuted ? "  /  MUTED" : "  /  ON" : "  /  OFF"));
-                string identity = Mark + v.VoiceRoom + Mark + (v.GroupMuted ? "muted" : "live");
-                if (v.GroupOn) Pair("fr:groupmute" + identity, v.GroupMuted ? "UNMUTE MIC" : "MUTE MIC", "fr:groupleave" + identity, "LEAVE VOICE");
-                else Button("fr:groupjoin" + identity, "JOIN VOICE  /  USE MIC", true);
-                string voices = v.GroupOn ? v.GroupNames.Length > 0 ? "With: " + v.GroupNames : "Waiting for confirmed friends to join." : "Opt in: your mic goes to confirmed friends who join.";
-                Theme.DrawWrapped(g, voices, _h.FB(12 * s), _h.A(Theme.Muted), panelX, py, panelW, 32 * s);
-                py += 36 * s;
+                string funny = v.Funny switch { 0 => "FUNNY: OFF", 1 => "FUNNY: ON", _ => "FUNNY: ALL" };
+                float third = (panelW - 16 * s) / 3, wide = v.GroupOn ? third : panelW - third - 8 * s;
+                FriendButton(g, "fr:voiceauto:" + (v.AutoVoice ? "off" : "on"), v.GroupOn ? "VOICE: ON" : v.AutoVoice ? "VOICE CHAT: ON" : "TURN VOICE CHAT ON", panelX, py, wide, ph, !v.AutoVoice);
+                if (v.GroupOn) FriendButton(g, "fr:groupmute" + Mark + v.VoiceRoom + Mark + (v.GroupMuted ? "muted" : "live"), v.GroupMuted ? "UNMUTE" : "MUTE", panelX + third + 8 * s, py, third, ph, v.GroupMuted);
+                FriendButton(g, "fr:funny", funny, panelX + panelW - third, py, third, ph, false);
+                py += step;
             }
             Head(v.Public ? "LOBBY: PUBLIC (ONLINE SERVER, LISTED)" : "LOBBY: PRIVATE (DIRECT + ROLLBACK)");
             string mode = v.Public ? "public" : "private";
             Button("fr:host:" + mode, v.Public ? "HOST PUBLIC LOBBY" : "HOST PRIVATE LOBBY", true);
             if (OtherRuns(v)) Button("fr:rehost:" + mode, "CLOSE + REHOST AS " + (v.Public ? "PUBLIC" : "PRIVATE"));
             if (v.InviteId.Length > 0) Button("fr:accept:" + v.InviteId, "JOIN " + FriendWords.Fit(g, FriendWords.Plain(v.InviteFrom).ToUpperInvariant(), _h.FB(12 * s, true), 150 * s, 1.2f * s) + "'S LOBBY", true);
-            Button("fr:paste", "JOIN COPIED INVITE");
+            Pair("fr:paste", "JOIN COPIED INVITE", "fr:openlobby", v.OpenLobby ? "FRIENDS CAN JOIN: ON" : "FRIENDS CAN JOIN: OFF");
             if (v.CanAgain) Button(v.LastHost ? "fr:again:" + mode : "fr:again:rejoin", v.LastHost ? "HOST AGAIN" : "REJOIN LAST LOBBY");
             if (v.Public) Button("fr:vis:" + mode, "MAKE PRIVATE");
             else Pair("fr:vis:" + mode, "MAKE PUBLIC", "fr:mods", v.Mods ? "MOD FIGHTERS: ON" : "MOD FIGHTERS: OFF");
@@ -403,6 +404,45 @@ namespace OpenSmash.Launcher
             }
         }
 
+        // ---- the first start: four short steps, once. HOW IT WORKS shows them again
+
+        int _guide;   // the step, 0: not asked for
+        void Guide(Graphics g, FriendsView v, float x, float w)
+        {
+            float s = _s, y = 178 * s;
+            int step = Math.Clamp(_guide, 1, 4);
+            var (title, text) = step switch
+            {
+                1 => ("VOICE CHAT", "Talk with your friends in every private lobby and arena. In a fight you hear them from where they are: quieter far away, and the closer they get to the edge the higher their voice.\n\nTurn it on once. From then on it starts by itself whenever friends are with you, and your microphone is closed again when you leave. Only friends on your list hear you."),
+                2 => ("ADD YOUR FRIENDS", "Press COPY MY CODE and send it to a friend, or press ADD FRIEND when you have copied theirs. One of you is enough: both of you are on each other's list then.\n\nThe code holds your IP address, so give it to friends only. After that nobody types an address or a room any more: INVITE opens a lobby and tells them, JOIN LOBBY gets you into theirs."),
+                3 => ("IN THE GAME", "You never have to leave Smash:\n\nBoth sticks pressed (or F10) opens your friends in the game: join, invite, message, voice, settings.\nENTER writes a message while you play.\nCtrl+Alt+V mutes you, and answers a call."),
+                _ => ("SESSION LOGS", "After each game a short log goes from this PC to the maker of Friends, so that what goes wrong gets repaired. It has versions, settings, ports, how the match ran, and error lines.\n\nNever in it: messages, voice, names, IP addresses, codes or accounts. It goes by itself, straight to their PC when they are on your friends list, and to nobody else. You can turn it off here, or at any time later."),
+            };
+            using (var p = Theme.Para(x, y, w, 430 * s, 14 * s))
+            {
+                using (var b = new SolidBrush(_h.A(Theme.Bg2))) g.FillPath(b, p);
+                using var pen = new Pen(_h.A(Theme.Accent), Math.Max(1, 2 * s));
+                g.DrawPath(pen, p);
+            }
+            float tx = x + 48 * s, tw = w - 96 * s;
+            Theme.Label(g, $"STEP {step} OF 4", _h.FM(13 * s, true), _h.A(Theme.Accent), tx, y + 28 * s, 18 * s, 1 * s);
+            Theme.Label(g, title, _h.FD(40 * s), _h.A(Theme.Text), tx, y + 52 * s, 48 * s, 0.6f * s);
+            Theme.DrawWrapped(g, text, _h.FB(19 * s), _h.A(Theme.Text), tx, y + 118 * s, tw, 200 * s);
+            float by = y + 330 * s, bh = 46 * s, bw = 230 * s, bx = tx;
+            void One(string id, string label, bool primary) { FriendButton(g, id, label, bx, by, bw, bh, primary); bx += bw + 14 * s; }
+            if (step == 1) { One("fr:voiceauto:" + (v.AutoVoice ? "off" : "on"), v.AutoVoice ? "VOICE CHAT: ON" : "TURN VOICE CHAT ON", !v.AutoVoice); One("fr:voice", "MICROPHONE + SPEAKERS", false); }
+            else if (step == 2) { One("fr:mine", "COPY MY CODE", true); One("fr:add", "ADD FRIEND", false); One("fr:clip", v.Clip ? "OFFER COPIED INVITES: ON" : "OFFER COPIED INVITES: OFF", false); if (v.Steam.Count > 0) One("fr:steamfind", v.SteamFind ? "STEAM FRIENDS TOO: ON" : "STEAM FRIENDS TOO: OFF", false); }
+            else if (step == 4) One("fr:logs", v.Logs ? "SESSION LOGS: ON" : "SESSION LOGS: OFF", false);
+            if (step == 2) Theme.DrawWrapped(g, "OFFER COPIED INVITES looks at the clipboard on this PC for invites only."
+                + (v.Steam.Count > 0 ? " STEAM FRIENDS TOO adds Steam friends who have this add-on; friends on your Steam list are told which accounts are on it." : ""), _h.FB(13 * s), _h.A(Theme.Muted), tx, by + 56 * s, tw, 36 * s);
+            string said = _note.Length > 0 ? _note : v.Message;
+            if (said.Length > 0) Theme.DrawWrapped(g, said, _h.FB(15 * s), _h.A(Theme.Warn), x, y + 494 * s, w, 40 * s);
+            by = y + 442 * s; bw = 150 * s; bh = 40 * s; bx = x;
+            if (step > 1) One("fr:guide:" + (step - 1), "BACK A STEP", false);
+            bx = x + w - bw;
+            One(step < 4 ? "fr:guide:" + (step + 1) : "fr:guide:0", step < 4 ? "NEXT" : "DONE", true);
+        }
+
         void FriendButton(Graphics g, string id, string label, float x, float y, float w, float h, bool primary)
         {
             float s = _s, px = 12;
@@ -485,6 +525,8 @@ namespace OpenSmash.Launcher
             else if (id.Split(':') is [_, "tune", var key, var had]) Send("tune", key, note: had);
             else if (id.StartsWith("fr:tunebest:")) Send("tunebest", id[12..].Split(':')[0], note: id[(id.IndexOf(':', 12) + 1)..]);   // (the press is for what the page showed)
             else if (id == "fr:tunescan") Send("tunescan");
+            else if (id.StartsWith("fr:guide:")) { _guide = id[9] - '0'; if (_guide == 0) { if (!_link.View.GuideSeen) Send("guide"); } }
+            else if (id.StartsWith("fr:voiceauto:")) Send("voiceauto", "", id.EndsWith(":on"));
             else if (id == "fr:row") { _sel = rows.IndexOf(row!); _chosen = Who(row!); }
             else if (id.Split(':') is [_, "answer" or "hang", var call]) { if (row != null) _link.Send(new FriendsCommand { Op = id.Split(':')[1] == "answer" ? "answercall" : "hang", Name = name, Id = call }); }
             else if (id.StartsWith("fr:steamis:"))
@@ -568,7 +610,7 @@ namespace OpenSmash.Launcher
                 case "fr:report": case "fr:chat": case "fr:call": if (row != null) Send(id[3..], name); break;
                 case "fr:decline": if (row != null) _link.Send(new FriendsCommand { Op = "refuse", Name = name, Code = row.Code, Id = row.Ask }); break;
                 case "fr:join": case "fr:invite": case "fr:forget": case "fr:unblock": if (row != null) Send(id[3..], name, code: code.Length > 0 ? code : FriendsCommand.NoCode); break;
-                case "fr:voice": case "fr:reportcopy": case "fr:mine": case "fr:online": case "fr:tray": case "fr:clip": case "fr:paste": case "fr:test": case "fr:discord": case "fr:import": case "fr:ports": case "fr:sound": case "fr:gamechat":
+                case "fr:funny": case "fr:openlobby": case "fr:logs": case "fr:voice": case "fr:reportcopy": case "fr:mine": case "fr:online": case "fr:tray": case "fr:clip": case "fr:paste": case "fr:test": case "fr:discord": case "fr:import": case "fr:ports": case "fr:sound": case "fr:gamechat":
                     Send(id[3..]); break;
             }
             _h.Redraw();

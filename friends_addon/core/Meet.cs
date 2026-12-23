@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Friends' addresses without typing them. Three ways, all from PC to PC:
-//   add   "my name is ...": goes to a friend who does not answer yet, because this PC is not in their list. They are asked.
+// Friends' addresses without typing them, all from PC to PC:
+//   add   "my name is ...": goes to a friend who does not answer yet, because this PC is not in their list. It puts them there by itself,
+//         and they are told, with REMOVE. Only somebody who claims to be another friend, or one too many in a day, is asked about.
 //   in    a guest tells the host of a private lobby who joined, with that lobby's secret as the proof of having been invited.
+//   plays the same two tell each other their names in the game, by which its log knows them.
 //   move  "I have a new address": proven with a key that the two PCs gave each other (key) while they knew each other's address.
-// A name proves nothing: only move changes a friend's address without a question, and Steam.cs fills in one that was empty.
+// A name proves nothing: an address that is known and answers changes by move only. One that is empty, or that nobody answers at any more, is
+// filled in by who comes with that name (add: when it was empty; in: also when it is dead, for whoever comes with the lobby's secret was invited).
 // The first key a friend's PC gives is kept; another one after it is taken only when the player says so.
 #nullable enable
 using System;
@@ -21,7 +24,8 @@ namespace OpenSmash.FriendsCore
 {
     public sealed partial class Engine
     {
-        const int AskersMax = 5, NameMax = 32;
+        const int AskersMax = 5, NameMax = 32, CameMax = 10;
+        readonly List<DateTime> _came = new();   // who was put on the list by their own word lately
         const string KeyMark = " key";
         readonly Dictionary<string, DateTime> _met = new();      // by friend's code: when they were last told something
         readonly HashSet<string> _keyed = new();                 // name|code|my address: told in this session
@@ -102,18 +106,33 @@ namespace OpenSmash.FriendsCore
             string got = await line.TellAsync(to, "in", room + "|" + MyName(), () => _presence == line && Inside(e));
             if (_disposed || got.Length == 0 || Data.BlockedAddress(code)) return;
             Beside(code);
-            string name;
+            string plays = await line.TellAsync(to, "plays", room + "|" + Plays(), () => _presence == line && Inside(e) , 3);
+            if (_disposed || Data.BlockedAddress(code)) return;
+            string name, called = "";
+            try { called = ShortName(new UTF8Encoding(false, true).GetString(Convert.FromBase64String(plays))); } catch (Exception x) when (x is FormatException or ArgumentException) { }
             try { name = ShortName(new UTF8Encoding(false, true).GetString(Convert.FromBase64String(got))); } catch (Exception x) when (x is FormatException or ArgumentException) { return; }
-            if (name.Length == 0 || Data.IsBlocked(name) || Data.List.Any(f => f.Code == code)) return;
+            if (Data.List.Where(f => f.Code == code).ToList() is { Count: > 0 } mine)
+            {
+                Data.History.RemoveAll(h => h.Name == "Lobby " + code);
+                if (mine.Count == 1) { mine[0].Came = false; if (called.Length > 0) mine[0].Plays = called; }
+                Save();
+                return;
+            }
+            if (name.Length == 0 || Data.IsBlocked(name)) return;
             Data.History.RemoveAll(h => h.Name == "Lobby " + code);
-            Together(name, code, "you joined their lobby");
+            Together(name, code, "you joined their lobby", called);
         }
 
         // Someone this PC played with in a private lobby: one press away from being a friend, or from having their address filled in.
-        void Together(string name, string code, string how)
+        void Together(string name, string code, string how, string plays = "")
         {
-            var friend = Data.Find(name);
-            if (friend == null) Data.Seen(name, code, how, DateTime.UtcNow);
+            var friend = Data.Find(name) ?? (plays.Length > 0 ? Data.Who(plays, "") : null);
+            if (friend == null)
+            {
+                Data.Seen(name, code, how, DateTime.UtcNow);
+                if (plays.Length > 0 && Data.History.FirstOrDefault(h => h.Name == name) is { } row) row.Plays = plays;
+            }
+            else if (friend.Code.Length == 0 || friend.Theirs.Length == 0 && !IsOnline(friend.Code)) { Settle(friend, code); if (plays.Length > 0) friend.Plays = plays; Data.Seen(friend.Name, code, how, DateTime.UtcNow); }
             else { Ask(friend.Name, code); return; }   // (the lobby's secret says that they were invited, not who they are)
             Save();
             Changed();
@@ -123,6 +142,7 @@ namespace OpenSmash.FriendsCore
         {
             string code = Friends.RoomCode(w.From.Address, PrivatePlay.Port);
             if (_presence == null || Data.BlockedAddress(code)) return;
+            Vouched(w);
             var at = Data.List.Where(f => AddressOf(f.Code, _port)?.Address.Equals(w.From.Address) == true).ToList();
             if (at.Count > 0 && w.Kind is "key" or "who" or "know" or "meet")
             {   // (an address that this player has not confirmed gives no key, no name and no introduction. Not answered: it is told again after the yes)
@@ -152,7 +172,20 @@ namespace OpenSmash.FriendsCore
                     _presence.Answer(w, Convert.ToBase64String(Encoding.UTF8.GetBytes(MyName() is { Length: > 0 } mine ? mine : " ")));
                     Beside(code);
                     string guest = ShortName(w.Text[(bar + 1)..]);
+                    if (at.Count == 1) at[0].Came = false;
                     if (at.Count == 0 && guest.Length > 0 && !Data.IsBlocked(guest)) Together(guest, code, "joined your lobby");
+                    break;
+
+                case "plays":
+                    int cut = w.Text.IndexOf('|');
+                    if (cut < 0 || !Data.KeyUsed || Data.Key.Length == 0 || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(w.Text[..cut]), Encoding.UTF8.GetBytes(Data.Key))) break;
+                    _presence.Answer(w, Convert.ToBase64String(Encoding.UTF8.GetBytes(Plays() is { Length: > 0 } own ? own : " ")));
+                    string plays = ShortName(w.Text[(cut + 1)..]);
+                    if (plays.Length == 0) break;
+                    if (at.Count == 1) at[0].Plays = plays;
+                    else if (at.Count == 0 && Data.History.Where(h => h.Code == code).Take(2).ToList() is { Count: 1 } row) row[0].Plays = plays;   // (their name in this game's log: the same row)
+                    Save();
+                    Changed();
                     break;
 
                 case "move":
@@ -191,7 +224,56 @@ namespace OpenSmash.FriendsCore
             }
             else _claims.Remove(code);
             if (_claims.Count > 50) _claims.Clear();
-            Ask(name, code);
+            if (!Welcome(name, code)) Ask(name, code);
+        }
+
+        /// <summary>who added this player is on this list too, by itself. False: that is asked first, or not done at all</summary>
+        bool Welcome(string name, string code)
+        {
+            if (name.Length == 0 || code.Length == 0 || Data.IsBlocked(name) || Data.BlockedAddress(code) || Data.Refused.Contains(code) || Data.List.Any(x => x.Code == code)) return false;
+            var f = Data.Find(name);
+            if (f is { Code.Length: > 0 }) return false;   // (somebody else, or them at another address: a name does not say)
+            _came.RemoveAll(t => DateTime.UtcNow - t > TimeSpan.FromHours(12));
+            if (_came.Count >= CameMax || f == null && Data.List.Count >= 500) return false;
+            _came.Add(DateTime.UtcNow);
+            bool isNew = f == null;
+            if (f == null) Data.List.Add(f = new Friend { Name = name, Came = true });
+            Settle(f, code);
+            if (_claims.TryGetValue(code, out ulong steam) && !Data.NoAuto.Contains(steam)) Link(f, steam, false);
+            Data.History.RemoveAll(h => h.Code == code && Questions.Contains(h.How));
+            _askers.Remove(code);
+            _shell.EndAsk(code);
+            Message = isNew ? f.Name + " added you: you are on each other's friends list now." : f.Name + "'s address is filled in: they added you.";
+            Note("added by a friend's word");
+            Save();
+            _shell.Added(f.Name, code);
+            Tick();
+            return true;
+        }
+
+        /// <summary>that is their address from now on. What was agreed with the PC before does not count for this one</summary>
+        void Settle(Friend f, string code)
+        {
+            string before = f.Code;
+            f.Code = code; f.By = ""; f.Theirs = ""; f.KnownAs = ""; f.Moved = 0;
+            _keyed.RemoveWhere(k => k.StartsWith(f.Name + "|"));
+            if (before == code) return;
+            if (f.Claimed) { f.SteamId = 0; f.Claimed = false; }
+            Release(before);
+            if (before.Length > 0) NoReports(f);
+        }
+
+        /// <summary>an address that another friend's PC gave for somebody, and the PC there names that very Steam account by itself: that is them</summary>
+        void Vouched(Presence.Word w)
+        {
+            if (w.Kind != "who" || !ulong.TryParse(w.Text.Split('\n')[0], NumberStyles.None, null, out ulong id) || id == 0) return;
+            var f = Data.List.FirstOrDefault(x => x.By.Length > 0 && x.SteamId == id && !x.Claimed && AddressOf(x.Code, _port)?.Address.Equals(w.From.Address) == true);
+            if (f == null || Data.IsBlocked(f.Name)) return;
+            f.By = "";
+            if (_askers.TryGetValue(f.Code, out var open) && open.Kind == "them") { Asked(f.Code, "added", false); Close(open); }
+            Message = f.Name + " is on your list: a friend of yours knows their address, and their PC says the same.";
+            Save();
+            Changed();
         }
 
         // Someone who has this PC's address wants to be in the list, or a friend seems to have another address, key or Steam account.
@@ -231,7 +313,7 @@ namespace OpenSmash.FriendsCore
                 _ => (name + " wants to be your friend", "ACCEPT puts you on each other's friends list." + steam, "ACCEPT", name + " wants to be your friend: ACCEPT on RECENT PLAYERS."),
             };
             Message = said;
-            if (!quiet) _shell.Asks(slot, ask.Id, name, code, title, text, yes);
+            if (!quiet && kind != "steam") _shell.Asks(slot, ask.Id, name, code, title, text, yes);
             Changed();
         }
 
@@ -291,6 +373,7 @@ namespace OpenSmash.FriendsCore
             if (f == null) Data.List.Add(f = new Friend { Name = name });
             string before = f.Code;
             if (before != code && f.Claimed) { f.SteamId = 0; f.Claimed = false; }
+            f.Came = false;
             f.Code = code; f.By = ""; f.Theirs = q?.Key ?? ""; f.KnownAs = ""; f.Moved = 0;   // (what was agreed with the PC before does not count for this one)
             _keyed.RemoveWhere(k => k.StartsWith(f.Name + "|"));
             if (q is { Steam: not 0 } && Link(f, q.Steam, false)) Data.NoAuto.Remove(q.Steam);

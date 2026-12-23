@@ -205,6 +205,7 @@ namespace OpenSmash.Launcher
             var adjusted = new short[VoiceCodec.Samples];
             var mix = new int[VoiceCodec.Samples * 2];
             var balance = new VoiceTune.Balance();
+            var effects = new VoiceFx();
             int sceneSkip = 0;
             long said = Environment.TickCount64;
             while (!_end)
@@ -245,6 +246,7 @@ namespace OpenSmash.Launcher
                     Array.Clear(mix);
                     int volume = Tuned.Speakers;
                     var scene = Scene;
+                    if (Group == null) effects.Look(scene, scene.Local is 0 or 1 ? 1 - scene.Local : -1, Tuned.Funny, Environment.TickCount64);
                     var group = Group;
                     if (group != null) group.Mix(mix, scene);
                     else if (_queue.Take() is { } sound)
@@ -255,6 +257,7 @@ namespace OpenSmash.Launcher
                             VoiceTune.Louder(adjusted, volume);
                             sound = adjusted;
                         }
+                        effects.Apply(sound);
                         var (gain, pan) = scene.Local is 0 or 1 ? scene.Mix(1 - scene.Local) : (Distance, 0f);
                         balance.Add(sound, mix, gain, _outputChannels == 2 ? pan : 0);
                     }

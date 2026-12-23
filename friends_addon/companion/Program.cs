@@ -75,6 +75,7 @@ namespace OpenSmash.Launcher
         FriendsWindow? _window;
         readonly Dictionary<string, ChatWindow> _chats = new(StringComparer.OrdinalIgnoreCase);
         GameChat? _gameChat;
+        readonly HashSet<string> _writing = new();   // (who the messages over the game say is writing)
         NativeMenu? _gameMenu;
         MovingCard? _moving;
         Voice? _voice;
@@ -92,7 +93,7 @@ namespace OpenSmash.Launcher
         {
             _root = root;
             _addon = addon;
-            _hooks = new Hooks(() => _engine!.ClipboardChanged(), () => Run(_engine!.JoinCopied(this)), WriteMessage, AnswerOrMute, () => { if (_engine!.Data.GameChat && _gameMenu is not { Open: true }) WriteMessage(); });
+            _hooks = new Hooks(() => _engine!.ClipboardChanged(), () => Run(_engine!.JoinCopied(this)), WriteMessage, AnswerOrMute, ArrangeChat, () => { if (_engine!.Data.GameChat && _gameMenu is not { Open: true }) WriteMessage(); });
             if (SynchronizationContext.Current is not WindowsFormsSynchronizationContext) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             int port = int.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_PORT"), out int p) ? p : Presence.DefaultPort;
             _engine = new Engine(root, FriendsPlace.Folder, this, port) { NoTab = noTab, Addon = addon, Route = Path.Combine(AppContext.BaseDirectory, "route") };
@@ -116,7 +117,7 @@ namespace OpenSmash.Launcher
             if (!_hooks.HotkeyOk) _engine.Standing = "Ctrl+Alt+J is taken by another program: use JOIN COPIED INVITE.";
             View = _engine.View();
             if (int.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_TICK"), out int ms)) _timer.Interval = ms;   // (tests)
-            _ring.Tick += (s, e) => { _engine.Talk.Tick(); if (_voice is { MicrophoneLost: true } v && !_micTold) { _micTold = true; _engine.Message = "The microphone stopped: you hear them, they do not hear you. Plug it in and call again."; if (GameChat.Smash() != 0) Over.Line("", "🎤 Your microphone stopped"); Changed(); } if (_engine.Talk.State == CallState.Ringing && ++_rings % 4 == 0) Sound(Sounds.Call); };
+            _ring.Tick += (s, e) => { _engine.Talk.Tick(); if (_gameChat != null) foreach (var f in _engine.Data.List) if (_engine.Talk.Writes(f.Name) || _writing.Contains(f.Name)) { bool now = _engine.Talk.Writes(f.Name) && _engine.Data.GameChat; Over.Writes(f.Name, now); if (now) _writing.Add(f.Name); else _writing.Remove(f.Name); } if (_voice is { MicrophoneLost: true } v && !_micTold) { _micTold = true; _engine.Message = "The microphone stopped: you hear them, they do not hear you. Plug it in and call again."; if (GameChat.Smash() != 0) Over.Line("", "🎤 Your microphone stopped"); Changed(); } if (_engine.Talk.State == CallState.Ringing && ++_rings % 4 == 0) Sound(Sounds.Call); };
             Voice.Tuned = VoiceTune.Read(_engine.Data.VoiceTune);
             _nearby.Tick += (s, e) =>
             {
@@ -482,10 +483,19 @@ namespace OpenSmash.Launcher
             Changed();
         }
         bool _trying;
-        void Say(string friend, string text) => Send(new FriendsCommand { Op = "say", Name = friend, Note = text });
+        void Say(string friend, string text)
+        {
+            if (GameChat.Smash() != 0 && _engine.Data.GameChat) Over.Line(friend, text, true);
+            Send(new FriendsCommand { Op = "say", Name = friend, Note = text });
+        }
+        public bool ChatStays { get => ChatLook.Parse(_engine.Data.ChatLook).Mode == "stay"; set => Over.Remode(value ? "stay" : "fade"); }
+        void IGameMenuHost.ArrangeChat() => ArrangeChat();
         void Call(string friend, string what, string number) => Send(new FriendsCommand { Op = what, Name = friend, Id = number });
         List<string> Reachable() => _engine.View().Friends.Where(f => f.Up).Select(f => f.Name).ToList();
-        GameChat Over => _gameChat ??= new GameChat(Reachable, Say);
+        GameChat Over => _gameChat ??= new GameChat(Reachable, Say, f => (Face(f), View.Root), _engine.Data.ChatLook, _engine.SetChatLook);
+
+        // Ctrl+Alt+C: the messages over the game are moved, sized and made see-through with the mouse
+        void ArrangeChat() { if (!Quiet && GameChat.Smash() != 0) Over.Arrange(); }
 
         public void OpenChat(string friend)
         {
@@ -807,12 +817,13 @@ namespace OpenSmash.Launcher
             [DllImport("user32.dll")] static extern bool RemoveClipboardFormatListener(IntPtr window);
             [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
             [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
-            readonly Action _copied, _hotkey, _message, _call, _enter;
+            readonly Action _copied, _hotkey, _message, _call, _arrange, _enter;
             bool _listening, _return;
             public bool HotkeyOk { get; }
 
-            public Hooks(Action copied, Action hotkey, Action message, Action call, Action enter)
+            public Hooks(Action copied, Action hotkey, Action message, Action call, Action arrange, Action enter)
             {
+                _arrange = arrange;
                 _enter = enter;
                 _message = message;
                 _call = call;
@@ -822,6 +833,7 @@ namespace OpenSmash.Launcher
                 HotkeyOk = RegisterHotKey(Handle, 1, 0x4000 | 0x2 | 0x1, 'J');   // (no repeat, Ctrl, Alt)
                 RegisterHotKey(Handle, 2, 0x4000 | 0x2 | 0x1, 'M');
                 RegisterHotKey(Handle, 3, 0x4000 | 0x2 | 0x1, 'V');
+                RegisterHotKey(Handle, 4, 0x4000 | 0x2 | 0x1, 'C');
             }
 
             /// <summary>ENTER is this program's only while Smash is in front</summary>
@@ -840,7 +852,7 @@ namespace OpenSmash.Launcher
             protected override void WndProc(ref Message m)
             {
                 if (m.Msg == 0x031D) _copied();        // WM_CLIPBOARDUPDATE
-                else if (m.Msg == 0x0312) ((int)m.WParam switch { 1 => _hotkey, 2 => _message, 5 => _enter, _ => _call })();   // WM_HOTKEY
+                else if (m.Msg == 0x0312) ((int)m.WParam switch { 1 => _hotkey, 2 => _message, 4 => _arrange, 5 => _enter, _ => _call })();   // WM_HOTKEY
                 base.WndProc(ref m);
             }
 

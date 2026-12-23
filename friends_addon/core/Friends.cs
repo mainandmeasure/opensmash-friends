@@ -83,6 +83,7 @@ namespace OpenSmash.FriendsCore
         public bool OnlineNotes { get; set; } = true;   // a notification when a friend comes online
         public bool TellGame { get; set; } = true;      // friends see the name of the game that Steam runs here
         public bool GameChat { get; set; } = true;   // messages show over a running Smash
+        public string ChatLook { get; set; } = "";   // where, how big, how see-through: companion\ChatLook.cs
         public bool OpenLobby { get; set; } = true;  // JOIN LOBBY on a friend's PC gets into this player's private lobby without an invite
         public bool AutoVoice { get; set; } = true;   // voice chat starts by itself in every lobby and arena with friends
         public bool VoiceSet { get; set; }   // the player used that switch. (before 3.4 it was off until somebody turned it on: those who never did have it on now)

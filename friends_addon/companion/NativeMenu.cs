@@ -30,6 +30,9 @@ namespace OpenSmash.Launcher
         /// <summary>the game starts anew: a card says so until it is there again</summary>
         void Leaving(string what);
         void Bug();
+        /// <summary>the messages over the game stay on the screen, or fade after a few seconds</summary>
+        bool ChatStays { get; set; }
+        void ArrangeChat();
     }
 
     /// <summary>the memory shared with the game that runs</summary>
@@ -229,7 +232,7 @@ namespace OpenSmash.Launcher
             _tiles = Tiles();
             string title = _ask != null ? "Friends" : Page.Split(':')[0] switch
             {
-                "friends" => "Friends", "friend" or "quick" or "player" => Page[(Page.IndexOf(':') + 1)..], "lobby" => "Lobby", "voice" => "Voice Chat", "settings" => "Settings",
+                "friends" => "Friends", "friend" or "quick" or "player" => Page[(Page.IndexOf(':') + 1)..], "lobby" => "Lobby", "voice" => "Voice Chat", "chat" => "Chat on Screen", "settings" => "Settings",
                 "recent" => "Recent Players", "steam" => "Steam Friends", "blocked" => "Blocked", "setup" => "Best Setup", "help" => "How It Works", "hangout" => "Hang Out", "tourney" => "Tourney", "add" => "Add a Friend", _ => "Friends",
             };
             static string One(string s) => FriendWords.Plain(s.Replace('\x1f', ' ').Replace('\n', ' ').Replace('\r', ' '));
@@ -408,11 +411,18 @@ namespace OpenSmash.Launcher
                     break;
                 }
 
+                case "chat":
+                    Switch("gamechat", "Messages in Game", "ENTER writes one, with emojis", v.GameChat, "\uE8BD");
+                    if (!v.GameChat) break;
+                    Add("stays", "Keep on Screen", _host.ChatStays ? "On" : "Off", "On: the chat stays. Off: a message fades after some seconds", "\uE718", () => _host.ChatStays = !_host.ChatStays);
+                    Add("arrange", "Move and Resize", "", "With the mouse: drag it, pull its edges, wheel for see-through, ESC when done. Also Ctrl+Alt+C", "\uE7C2", _host.ArrangeChat);
+                    break;
+
                 case "settings":
                     if (v.UpdateTo.Length > 0) Add("update", "Update", "to " + v.UpdateTo, "It installs by itself when the game is closed. Now: closes the game for a minute or two", "\uE895", () => Say("update"));
                     Add("setup", "Best Setup", "", "Netcode and graphics of the game for this PC", "\uE945", () => { if (v.Pc.Length == 0) Say("tunescan"); Go("setup"); });
                     Switch("online", "Show Me Online", "Off: no green dots, messages or invites", v.Online, "\uE774");
-                    Switch("gamechat", "Messages in Game", "ENTER writes one", v.GameChat, "\uE8BD");
+                    Add("chat", "Chat on Screen", !v.GameChat ? "Off" : _host.ChatStays ? "Stays" : "Fades", "How messages show over the game", "\uE8BD", () => Go("chat"));
                     Switch("sound", "Sounds", "For messages, invites and calls", v.Sound, "\uE767");
                     Switch("onlinenotes", "Who Comes Online", "A small note when a friend does", v.OnlineNotes, "\uEA8F");
                     Switch("tellgame", "Show My Game", "Friends see which other Steam game you play", v.TellGame, "\uE7FC");

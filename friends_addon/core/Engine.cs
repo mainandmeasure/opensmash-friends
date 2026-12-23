@@ -139,6 +139,7 @@ namespace OpenSmash.FriendsCore
             }
         }
 
+        public void SetChatLook(string look) { Data.ChatLook = look; Save(); }
         bool Save()
         {
             Data.Tidy(h => Questions.Contains(h.How));

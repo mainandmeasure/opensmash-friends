@@ -43,11 +43,11 @@ static class P
         typing.GetType().GetMethod("Clear")!.Invoke(typing, null); add.Invoke(typing, new object[] { "a👩‍🚒" }); typing.GetType().GetMethod("Back")!.Invoke(typing, new object[] { false });
         check((string)typing.GetType().GetProperty("Text")!.GetValue(typing)! == "a", "Backspace takes a whole emoji");
         window.Close();
-        var over = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.GameChat", true)!, (Func<List<string>>)(() => new List<string> { "Alex", "Bo" }), (Action<string, string>)((_, _) => { }))!;
-        var lines = over.GetType().GetField("_lines", All)!.GetValue(over)!; lines.GetType().GetMethod("Add")!.Invoke(lines, new object[] { ("Alex", "you are so bad 😂💀", DateTime.MaxValue) }); lines.GetType().GetMethod("Add")!.Invoke(lines, new object[] { ("", "📞 Bo is calling: Ctrl+Alt+V answers", DateTime.MaxValue) });
-        var t2 = over.GetType().GetField("_typing", All)!.GetValue(over)!; add.Invoke(t2, new object[] { "catch this :boo" });
-        over.GetType().GetMethod("Snap", All)!.Invoke(over, new object[] { Path.Combine(folder, "over.png"), "Alex" }); over.Dispose();
-        check(File.Exists(Path.Combine(folder, "over.png")), "the messages over the game are drawn");
+        ChatLookTests.Run(check);
+        var over = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.GameChat", true)!, (Func<List<string>>)(() => new List<string> { "Alex", "Bo" }), (Action<string, string>)((_, _) => { }), (Func<string, (string, string)>)(f => (f == "Alex" ? "kirby" : "link", Environment.GetEnvironmentVariable("LOOKS_ROOT") ?? "")), "", (Action<string>)(_ => { }))!;
+        foreach (string state in new[] { "lines", "typing", "arrange", "stay-empty", "dots" }) over.GetType().GetMethod("Snap", All)!.Invoke(over, new object[] { Path.Combine(folder, "over_" + state + ".png"), state });
+        over.Dispose();
+        check(File.Exists(Path.Combine(folder, "over_lines.png")), "the messages over the game are drawn");
         var link = new Told { View = new FriendsView { ClipAsked = true, SteamAsked = true, State = FriendsState.Integrated, NetState = FriendsState.NetOk, Free = true, Online = true, Tray = true, Ports = true, Sound = true, GameChat = true, Version = "3.0.0", AutoUpdate = true, UpdateTo = "3.1.0", UpdateNotes = "Voice is clearer.", MyCode = "0FW00-28KKW", MyName = "Player", MyPicture = "mario", Friends = new()
         {
             new() { Name = "Alex", Picture = "mario", Code = "0FW00-28KKW", State = "ONLINE", Up = true, Unread = 2, Favorite = true, Detail = "0FW00-28KKW  ·  played 22 Dec 15:06  ·  3 days together" },

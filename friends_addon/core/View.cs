@@ -17,6 +17,12 @@ namespace OpenSmash.FriendsCore
         public string State { get; set; } = "";
         public bool Up { get; set; }   // online or hosting: the green dot
         public bool Away { get; set; }   // online, but nobody is at the PC: Zzz
+        public int Place { get; set; } = 3;   // 0 in a game, 1 online, 2 away, 3 offline: the list's parts
+        public string Game { get; set; } = "";      // what they play
+        public string Doing { get; set; } = "";     // "Hosting a lobby", "Online on Steam"
+        public string Art { get; set; } = "";       // that game's picture on this PC
+        public string LastOnline { get; set; } = "";
+        public DateTime Since { get; set; }         // when that game began; empty: before this PC looked
         public bool Favorite { get; set; }
         public ulong SteamId { get; set; }
         public string SteamAsk { get; set; } = "";   // the open question whether an account is theirs, and what Steam calls it
@@ -60,6 +66,8 @@ namespace OpenSmash.FriendsCore
     public sealed class FriendsView
     {
         public List<FriendRow> Friends { get; set; } = new();
+        public string MyGame { get; set; } = "";
+        public int MyPlace { get; set; } = 1;
         public List<FriendRow> Recent { get; set; } = new();
         public List<FriendRow> Blocked { get; set; } = new();
         public List<FriendRow> Steam { get; set; } = new();
@@ -71,6 +79,7 @@ namespace OpenSmash.FriendsCore
         public bool Ports { get; set; }
         public bool Sound { get; set; }
         public bool OnlineNotes { get; set; }
+        public bool TellGame { get; set; }
         public bool GameChat { get; set; }
         public bool Collect { get; set; }     // reports of friends' PCs
         public string ReportAsk { get; set; } = "";   // the friend who asked for reports and has no answer yet

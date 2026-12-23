@@ -5,11 +5,22 @@ using System.Text;
 namespace OpenSmash.FriendsCore
 {
     /// <summary>Steam's folder and signed-in account, from this user's registry (read only)</summary>
-    static class SteamPlace
+    public static class SteamPlace
     {
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
         static extern int RegGetValueW(nint key, string sub, string name, uint flags, nint type, byte[] data, ref uint size);
         static readonly nint User = unchecked((nint)(int)0x80000001);
+
+        /// <summary>the number of the game that Steam runs now, 0: none</summary>
+        public static uint Running()
+        {
+            // (tests: a file with the number; a test without one sees no game of this PC's)
+            if (System.Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_STEAM") is { Length: > 0 })
+                return System.Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_STEAMGAME") is { Length: > 0 } f && System.IO.File.Exists(f) && uint.TryParse(System.IO.File.ReadAllText(f), out uint test) ? test : 0;
+            var number = new byte[4];
+            uint n = 4;
+            return RegGetValueW(User, @"Software\Valve\Steam", "RunningAppID", 0x10, 0, number, ref n) == 0 ? System.BitConverter.ToUInt32(number) : 0;
+        }
 
         public static string Folder(out uint account)
         {

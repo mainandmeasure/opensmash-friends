@@ -88,7 +88,7 @@ static class P
         void Ask() => typeof(Button).GetMethod("OnClick", All)!.Invoke(Its<Button>("key"), new object[] { EventArgs.Empty });
         Ask(); Press(Keys.LWin); Press(Keys.V); string held = Tuned(), says2 = Its<Button>("key").Text; Ask(); Press(Keys.Escape);
         check(chosen.SequenceEqual(new[] { "/" }) && heard && held == "150,60,80,86,0,1" && says2.EndsWith("HOLD V") && Tuned() == "150,60,80,0,0,1", "volumes, sensitivity and a key to hold are taken at once; Escape takes the key away " + held + " " + Tuned());
-        typeof(Control).GetMethod("CreateControl", All, new[] { typeof(bool) })!.Invoke(sound, new object[] { true }); using (var bmp = new Bitmap(sound.Width, sound.Height)) { using (var g = Graphics.FromImage(bmp)) g.Clear(sound.BackColor); foreach (Control c in sound.Controls[0].Controls) c.DrawToBitmap(bmp, c.Bounds); bmp.Save(Path.Combine(folder, "voice.png"), ImageFormat.Png); }
+        typeof(Control).GetMethod("CreateControl", All, new[] { typeof(bool) })!.Invoke(sound, new object[] { true }); using (var bmp = new Bitmap(sound.Width, sound.Height)) { using (var g = Graphics.FromImage(bmp)) g.Clear(sound.BackColor); sound.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size)); bmp.Save(Path.Combine(folder, "voice.png"), ImageFormat.Png); }
         sound.Dispose();
         var form = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.PictureForm", true)!, All, null, new object[] { "mario", "Player", folder, 1f }, null)!;
         string tall = Path.Combine(folder, "tall.png");

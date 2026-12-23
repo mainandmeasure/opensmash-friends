@@ -306,7 +306,7 @@ namespace OpenSmash.FriendsCore
 
         void SwitchVoice(bool on)
         {
-            Data.AutoVoice = on; Save();
+            Data.AutoVoice = on; Data.VoiceSet = true; Save();
             _voiceAgain = 0;
             if (!on) { LeaveVoice(); Message = "Voice chat is off: your microphone stays closed."; return; }
             Message = "Voice chat is on: it starts by itself with friends in your lobby or arena.";
@@ -342,7 +342,7 @@ namespace OpenSmash.FriendsCore
             if (!Data.Online || _presence == null || !_private || _ours == null || _game is not { HasExited: false })
             { Message = "Join a private Friends lobby with ONLINE on first."; return; }
             if (Talk.State != CallState.None || Talk.Closed) { Message = "End the current call first."; return; }
-            Data.AutoVoice = true; Save();
+            Data.AutoVoice = Data.VoiceSet = true; Save();
             if (!StartVoice(false)) return;
             Message = "Voice chat is on, and starts by itself from now on. Only confirmed friends in your lobby hear you.";
             VoicePulse(true);

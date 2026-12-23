@@ -18,6 +18,7 @@ namespace OpenSmash.FriendsCore
         public bool Mine { get; init; }
         public string Text { get; init; } = "";
         public DateTime At { get; init; } = DateTime.Now;
+        public long Born { get; } = Environment.TickCount64;   // (when it came, for the chat window: a new one slides in)
         public string State { get; set; } = "";   // mine: "sending", "" when it arrived, else why it did not
     }
 
@@ -72,6 +73,9 @@ namespace OpenSmash.FriendsCore
             if (c.Count > Kept) c.RemoveAt(0);
         }
 
+        /// <summary>a line that did not arrive is taken away: it is said again</summary>
+        public void Drop(string friend, ChatLine line) { if (_chats.TryGetValue(friend, out var c)) c.Remove(line); }
+
         /// <summary>one line without control characters or marks that turn the text around, short enough for one packet; whole emojis</summary>
         public static string Clean(string text)
         {
@@ -98,6 +102,18 @@ namespace OpenSmash.FriendsCore
             string got = Line is { } p && _address(friend) is { } to ? await p.TellAsync(to, "msg", text, () => Line == p && to.Equals(_address(friend))) : "";
             line.State = got == "ok" ? "" : "not delivered";
             _shell.ChatChanged();
+        }
+
+        // (someone writes to me: said by their Friends every few seconds while they type, gone with their message)
+        readonly Dictionary<string, DateTime> _writes = new(StringComparer.OrdinalIgnoreCase);
+        DateTime _wrote;
+        public bool Writes(string friend) => _writes.TryGetValue(friend, out var at) && DateTime.UtcNow - at < TimeSpan.FromSeconds(6);
+        /// <summary>a key was pressed in the chat with them: they are told at most every 3 s, and nothing of what is typed</summary>
+        public void Typed(string friend)
+        {
+            if (DateTime.UtcNow - _wrote < TimeSpan.FromSeconds(3) || Line is not { } p || _address(friend) is not { } to) return;
+            _wrote = DateTime.UtcNow;
+            _ = p.TellAsync(to, "typing", "0000000000000000", () => Line == p, 1);
         }
 
         /// <summary>in a call, or a message to them is on its way</summary>
@@ -137,11 +153,17 @@ namespace OpenSmash.FriendsCore
                     if (text.Length == 0) break;
                     var line = new ChatLine { Text = text };
                     Add(friend, line);
+                    _writes.Remove(friend);
                     _unread[friend] = Unread(friend) + 1;
                     LastFrom = friend;
                     _told[key] = (DateTime.UtcNow, what);
                     Line?.Answer(w, what);
                     _shell.Said(friend, line);
+                    return;
+                case "typing":
+                    _writes[friend] = DateTime.UtcNow;
+                    Line?.Answer(w, what);
+                    _shell.ChatChanged();
                     return;
                 case "call":
                     if (State == CallState.Calling && With == friend)

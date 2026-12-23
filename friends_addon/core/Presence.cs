@@ -38,6 +38,10 @@ namespace OpenSmash.FriendsCore
         /// <summary>nobody has touched this PC for a while (said in a message of its own: older versions know the three words only)</summary>
         public volatile bool Away;
         readonly ConcurrentDictionary<string, bool> _away = new();
+        /// <summary>the other game that is played here ("" for none, or when the player does not want it told)</summary>
+        public volatile string Game = "";
+        readonly ConcurrentDictionary<string, string> _game = new();
+        public string GameOf(IPAddress ip) => Online(ip) && _game.TryGetValue(ip.ToString(), out var g) ? g : "";
         public bool AwayOf(IPAddress ip) => Online(ip) && _away.TryGetValue(ip.ToString(), out bool a) && a;
         /// <summary>this PC's port for a lobby: open, shut, or - (not known)</summary>
         public volatile string Port = "-";
@@ -69,7 +73,7 @@ namespace OpenSmash.FriendsCore
         public Func<IPAddress, bool> Unsure { get; init; } = _ => false;
         string Says(IPAddress ip) => Unsure(ip) ? "idle" : State;
 
-        public void Ping(IPEndPoint to) { Send(to, "ping " + Says(to.Address)); if (Unsure(to.Address)) return; Send(to, Away ? "away" : "here", 3); Send(to, "port " + Port, 3); }
+        public void Ping(IPEndPoint to) { Send(to, "ping " + Says(to.Address)); if (Unsure(to.Address)) return; Send(to, Away ? "away" : "here", 3); Send(to, "port " + Port, 3); Send(to, "game " + SteamGame.Packed(Game), 3); }
 
         /// <summary>sends an invite, a few times over, for as long as still() is so; the friend's answer to this one, "" when
         /// none came</summary>
@@ -142,7 +146,7 @@ namespace OpenSmash.FriendsCore
             return r.Count > most;
         }
 
-        // (OSF1: ping and pong, as every version has them; OSF2: invites with an id and an end; OSF3: away or here)
+        // (OSF1: ping and pong, as every version has them; OSF2: invites with an id and an end; OSF3: away or here, and the game that is played: a version that does not know that word passes over it)
         void Send(IPEndPoint to, string message, int format = 1)
         {
             var bytes = Encoding.UTF8.GetBytes("OSF" + format + " " + message);
@@ -185,6 +189,7 @@ namespace OpenSmash.FriendsCore
                 {
                     if (words.Length == 2 && words[1] is "away" or "here") _away[ip] = words[1] == "away";
                     else if (words.Length == 3 && words[1] == "port") { if (words[2] is "open" or "shut" or "-") _doors[ip] = words[2]; }
+                    else if (words.Length == 3 && words[1] == "game") _game[ip] = SteamGame.Unpacked(words[2]);
                     else Hear(from, words, true);
                 }
                 else if (words[0] == "OSF1")
@@ -206,7 +211,7 @@ namespace OpenSmash.FriendsCore
             if (_sent.ContainsKey(words[2])) return;   // (this PC's own words, sent back by the router to its own address: a friend behind the same one)
             bool meet = words[1] is "add" or "in" or "plays" or "move" || friend && (words[1] is "key" or "who" or "know" or "meet");
             bool picture = friend && (words[1] is "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "own" or "ses");
-            if (!meet && !picture && !(friend && words[1] is "msg" or "call" or "yes" or "no" or "bye")) return;
+            if (!meet && !picture && !(friend && words[1] is "msg" or "call" or "yes" or "no" or "bye" or "typing")) return;
             string text;
             try { text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(words[3])); } catch (Exception e) when (e is FormatException or ArgumentException) { return; }
             if (text.Length > 0 && (meet || picture || words[1] == "msg" || Regex.IsMatch(text, "^[0-9A-F]{16}\\z"))) Heard?.Invoke(new Word(from, words[1], words[2], text));

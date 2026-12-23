@@ -437,7 +437,7 @@ namespace OpenSmash.Launcher
                     foreach (var r in v.Recent.Where(r => r.Ask.Length > 0)) Add("ask" + r.Name, r.Name, r.Detail, "ANSWER", () => Go("player:" + r.Name), hot: true);
                     foreach (var f in v.Friends)
                     {
-                        var row = Add(f.Name, (f.Favorite ? "★ " : "") + f.Name, f.Unread > 0 ? f.Unread + (f.Unread == 1 ? " new message" : " new messages") : Known(f), f.Code.Length > 0 ? f.State : "", () => Go("friend:" + f.Name));
+                        var row = Add(f.Name, (f.Favorite ? "★ " : "") + f.Name, f.Unread > 0 ? f.Unread + (f.Unread == 1 ? " new message" : " new messages") : f.Place < 3 ? Mood.Line(f) : Known(f), f.Place == 0 && !f.State.StartsWith("HOSTING") ? "IN GAME" : f.Place < 3 && f.State is "OFFLINE" or "" ? f.Place == 2 ? "AWAY" : "ON STEAM" : f.Code.Length > 0 ? f.State : "", () => Go("friend:" + f.Name));
                         row.Friend = f;
                     }
                     if (v.Friends.Count == 0) Head("No friends yet. One of you adds the other, and both have each other.");
@@ -540,6 +540,7 @@ namespace OpenSmash.Launcher
                     Switch("gamechat", "MESSAGES OVER THE GAME", "ENTER writes one", v.GameChat);
                     Switch("sound", "SOUNDS", "For messages, invites and calls", v.Sound);
                     Switch("onlinenotes", "TELL ME WHO COMES ONLINE", "", v.OnlineNotes);
+                    Switch("tellgame", "SHOW MY STEAM GAME", "Friends see which other game you play", v.TellGame);
                     Switch("ports", "OPEN THE PORTS BY ITSELF", "UDP 39420 and 39421 in the router", v.Ports);
                     Switch("clip", "OFFER COPIED INVITES", "", v.Clip);
                     Switch("tray", "STAY WHEN THE LAUNCHER CLOSES", "So that invites still arrive", v.Tray);
@@ -762,7 +763,7 @@ namespace OpenSmash.Launcher
                     float tx = x + 34;
                     if (r.Friend is { } f)
                     {
-                        Avatar.Draw(g, f.Picture, f.Name, _host.Root, (x + 26) * s, (y + 5) * s, (h - 10) * s, f.Up, f.Away ? Theme.Warn : f.Up ? Theme.Ready : Theme.Dim, F(1, 22), c => c);
+                        Avatar.Draw(g, f.Picture, f.Name, _host.Root, (x + 26) * s, (y + 5) * s, (h - 10) * s, f.Place < 3, Mood.Of(f.Place), F(1, 22), c => c);
                         tx = x + 26 + h + 6;
                     }
                     var ink = on ? dark : Theme.Text;
@@ -770,7 +771,7 @@ namespace OpenSmash.Launcher
                     if (r.Value.Length > 0)
                     {
                         value = Math.Min(330, FriendWords.Width(g, r.Value, F(1, 18)) / s + 40);
-                        Text(r.Value, F(1, 18), on ? dark : r.Friend is { } z ? z.Away ? Theme.Warn : z.Up ? Theme.Ready : Theme.Dim : r.Value is "OFF" or "MUTED" ? Theme.Dim : gold, x, y, h, w - 34, 1);
+                        Text(r.Value, F(1, 18), on ? dark : r.Friend is { } z ? Mood.Of(z.Place) : r.Value is "OFF" or "MUTED" ? Theme.Dim : gold, x, y, h, w - 34, 1);
                     }
                     float room = x + w - 40 - value - tx;
                     bool two = r.Detail.Length > 0 || r.Bar >= 0;

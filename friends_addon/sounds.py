@@ -4,7 +4,8 @@
   python sounds.py <OpenSmash folder> <folder for the sounds> [<Ocarina of Time's Sound/Resource/Stream folder>]
 
 Run by the companion (core/Sounds.cs) with the launcher's own Python. It only reads the games. It writes invite.wav,
-online.wav, message.wav, call.wav, request.wav and info.wav, and navi.wav when a third folder is given. made.txt, written last, says which version of this list was made.
+online.wav, message.wav, call.wav, request.wav, info.wav,
+select.wav and back.wav, and navi.wav when a third folder is given. made.txt, written last, says which version of this list was made.
 """
 import array
 import os
@@ -12,7 +13,7 @@ import struct
 import sys
 import wave
 
-MADE = "1"
+MADE = "2"
 MENU, VOICE = 0x250D51B024, "sound/bank/fighter_voice/vc_%s.nus3audio"   # (sound/bank/common's file of menu sounds, by its hash)
 SOUNDS = {   # file: (archive, sound in it, louder or quieter in dB)
     "invite": (VOICE % "mario", "vc_mario_001", 0),            # Let's-a go!
@@ -21,6 +22,8 @@ SOUNDS = {   # file: (archive, sound in it, louder or quieter in dB)
     "call": (VOICE % "kirby", "vc_kirby_appeal01", -5),        # Hi!
     "request": (MENU, "se_online_popup", -3),
     "info": (MENU, "se_system_info", 0),
+    "select": (MENU, "se_system_fixed", -4),               # (a choice in the game's menus)
+    "back": (MENU, "se_system_cancel", -4),
 }
 NAVI = ("NV_USen_Custom_Navi_Attention01.bwav", "NV_USen_Custom_Navi_Attention00.bwav")   # Hey! Listen!
 

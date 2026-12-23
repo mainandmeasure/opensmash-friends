@@ -185,7 +185,7 @@ namespace OpenSmash.Launcher
     }
 
     // MY PICTURE: a file of the player's choice, moved with the mouse and sized with the wheel; or their fighter again.
-    internal sealed class PictureForm : Form
+    internal sealed class PictureForm : Sheet
     {
         sealed class Preview : Panel { public Preview() { DoubleBuffered = true; SetStyle(ControlStyles.Selectable, true); } }
 
@@ -198,19 +198,9 @@ namespace OpenSmash.Launcher
         /// <summary>the chosen picture's pixels, "" for the fighter played most</summary>
         public string Pixels { get; private set; } = "";
 
-        public PictureForm(string now, string name, string root, float scale)
+        public PictureForm(string now, string name, string root, float scale) : base("My picture", 320, scale)
         {
-            Text = "My picture";
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            BackColor = Theme.Bg2;
-            ForeColor = Theme.Text;
-            AutoScaleMode = AutoScaleMode.None;
-            AutoSize = true;
-            AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            int width = (int)(320 * scale), pad = (int)(20 * scale), gap = (int)(8 * scale);
-            var rows = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(pad) };
+            int width = Wide;
             _view.Size = new Size(width, width);
             _view.Margin = new Padding(0);
             _view.BackColor = Theme.Bg;
@@ -228,33 +218,22 @@ namespace OpenSmash.Launcher
                 Bound();
             };
             _view.MouseWheel += (_, e) => { if (_image == null) return; float to = Math.Clamp(_zoom * (e.Delta > 0 ? 1.1f : 1 / 1.1f), 1, 8); _x *= to / _zoom; _y *= to / _zoom; _zoom = to; Bound(); };
-            rows.Controls.Add(_view);
-            var hint = new Label { Text = "Without a picture of your own, friends see the fighter you play most.", ForeColor = Theme.Muted, Font = Theme.Body(13 * scale), AutoSize = true, MaximumSize = new Size(width, 0), Margin = new Padding(0, gap, 0, gap) };
-            rows.Controls.Add(hint);
+            Add(_view);
+            var hint = Words("Without a picture of your own, friends see the fighter you play most.", 13, Theme.Muted);
+            hint.Margin = new Padding(0, (int)(10 * S), 0, 0);
 
-            Button Add(string id, string text, Color back)
-            {
-                var b = new Button { Name = id, Text = text, Width = width, Height = (int)(38 * scale), FlatStyle = FlatStyle.Flat, BackColor = back, ForeColor = Theme.Text, Font = Theme.Body(14 * scale, true), Margin = new Padding(0, gap, 0, 0), UseVisualStyleBackColor = false };
-                b.FlatAppearance.BorderSize = 0;
-                rows.Controls.Add(b);
-                return b;
-            }
-            Add("choose", "CHOOSE A PICTURE...", Theme.Bg3).Click += (_, _) =>
+            Pill("choose", "CHOOSE A PICTURE...", false, () =>
             {
                 using var dialog = new OpenFileDialog { Title = "My picture", Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif" };
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                if (!Take(dialog.FileName)) { UiLocale.Message("That picture cannot be used. Try a PNG or JPG file of up to 30 MB.", "OpenSmash"); return; }
+                if (!Take(dialog.FileName)) { Modern.Tell(this, "That picture cannot be used. Try a PNG or JPG file of up to 30 MB."); return; }
                 hint.Text = "Move it with the mouse, size it with the wheel.";
-            };
-            Add("fighter", "USE MY FIGHTER", Theme.Bg3).Click += (_, _) => { Pixels = ""; DialogResult = DialogResult.OK; };
-            _save = Add("save", "SAVE", Theme.Accent2);
+            });
+            Pill("fighter", "USE MY FIGHTER", false, () => { Pixels = ""; DialogResult = DialogResult.OK; });
+            _save = Pill("save", "SAVE", true, () => { Pixels = Convert.ToBase64String(Result()); DialogResult = DialogResult.OK; });
             _save.Enabled = false;
             _save.EnabledChanged += (_, _) => _save.Visible = _save.Enabled;
             _save.Visible = false;   // (nothing chosen yet: a dead button's words cannot be read)
-            _save.Click += (_, _) => { Pixels = Convert.ToBase64String(Result()); DialogResult = DialogResult.OK; };
-            Controls.Add(rows);
-            KeyPreview = true;
-            KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) DialogResult = DialogResult.Cancel; };
             UiLocale.Attach(this);
         }
 

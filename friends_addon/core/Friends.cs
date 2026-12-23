@@ -76,14 +76,16 @@ namespace OpenSmash.FriendsCore
         public ulong SteamFindFor { get; set; }    // the Steam account that was signed in then: another one's list is asked about anew
         public List<ulong> NoAuto { get; set; } = new();   // Steam accounts that were removed or blocked: not added by themselves again
         public bool RouterWarnOff { get; set; }
-        public bool SmartInvites { get; set; }   // watch the clipboard for invites: off until the player says so
+        public bool SmartInvites { get; set; } = true;   // watch the clipboard for invites: once the guide has told of it
         public bool SmartInvitesAsked { get; set; }
         public bool Ports { get; set; } = true;   // open the two ports in the router
         public bool Sound { get; set; } = true;   // for notifications
         public bool OnlineNotes { get; set; } = true;   // a notification when a friend comes online
+        public bool TellGame { get; set; } = true;      // friends see the name of the game that Steam runs here
         public bool GameChat { get; set; } = true;   // messages show over a running Smash
         public bool OpenLobby { get; set; } = true;  // JOIN LOBBY on a friend's PC gets into this player's private lobby without an invite
-        public bool AutoVoice { get; set; }   // voice chat starts by itself in every lobby and arena with friends: after the player turned it on
+        public bool AutoVoice { get; set; } = true;   // voice chat starts by itself in every lobby and arena with friends
+        public bool VoiceSet { get; set; }   // the player used that switch. (before 3.4 it was off until somebody turned it on: those who never did have it on now)
         public string Microphone { get; set; } = "";   // for calls; "": Windows' default
         public string Speakers { get; set; } = "";
         public string VoiceTune { get; set; } = "";   // core\VoiceTune.cs
@@ -123,6 +125,8 @@ namespace OpenSmash.FriendsCore
         {
             var f = JsonSerializer.Deserialize<Friends>(json) ?? throw new JsonException("empty");
             f.List ??= new(); f.History ??= new(); f.Blocked ??= new(); f.BlockedCodes ??= new(); f.BlockedBy ??= new(); f.Refused ??= new(); f.NoAuto ??= new(); f.TunedIn ??= new(); f.Fighters ??= new(); f.Counted ??= new(); f.LastFighter ??= ""; if (f.Picture is null || !Pictures.IsOwn(f.Picture)) f.Picture = "";
+            if (!f.VoiceSet) f.AutoVoice = true;
+            if (!f.SmartInvitesAsked) f.SmartInvites = true;
             f.List.RemoveAll(x => x == null || string.IsNullOrWhiteSpace(x.Name));
             foreach (var x in f.List) if (x.More != null && x.More.Remove("NotSteam", out var no) && no.ValueKind == JsonValueKind.Number && no.TryGetUInt64(out ulong not) && not != 0) (x.NotTheirs ??= new()).Add(not);   // (one number, in a version before)
             foreach (var x in f.List) { x.Code ??= ""; x.Note ??= ""; x.Room ??= ""; x.Mine ??= ""; x.Theirs ??= ""; x.KnownAs ??= ""; x.Plays ??= ""; x.By ??= ""; x.Sends ??= ""; x.ReportSays ??= ""; x.Report ??= ""; x.NotTheirs ??= new(); if (x.Picture is null || !Pictures.Valid(x.Picture)) x.Picture = ""; if (IsSecret(x.Room)) x.Room = ""; }   // (versions before 2.1 kept invites' rooms here)

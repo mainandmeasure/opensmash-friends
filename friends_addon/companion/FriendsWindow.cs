@@ -45,7 +45,7 @@ namespace OpenSmash.Launcher
             Snapping.For(this, new Size((int)(480 * Theme.MonitorScale(Screen.PrimaryScreen!)), (int)(270 * Theme.MonitorScale(Screen.PrimaryScreen!))));
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             _fade.Tick += (s, e) => Step();
-            KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); else Page.Key(e); };
+            KeyDown += (s, e) => Page.Key(e);
             MouseWheel += (s, e) => Page.Wheel(e.Delta);
             Shown += (s, e) => Page.Enter();
         }

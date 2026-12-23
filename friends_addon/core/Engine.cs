@@ -46,6 +46,9 @@ namespace OpenSmash.FriendsCore
         void GameStarted(int process);
         void Offer(string version, string hash, string notes, bool auto);   // a new version of Friends is there: this very package
         bool InUse();   // a window of Friends is open, or its launcher tab
+        void TrySounds() { }
+        bool ListSeen() => false;   // somebody looks at the list of friends
+        Task<string?> SteamSays() => Task.FromResult<string?>(null);   // what Steam's friends window shows (companion\SteamNow.cs)
         bool Away();   // nobody at this PC (keyboard, mouse, controller) for a while, or it is locked
     }
 
@@ -164,13 +167,16 @@ namespace OpenSmash.FriendsCore
         bool Waits(Friend f) => f.Code.Length > 0 && f.By.Length == 0 && f.Seen == null && f.Theirs.Length == 0 && !IsOnline(f.Code) && !IsHosting(f.Code);
         bool IsAway(string code) => _presence != null && AddressOf(code, _port) is { } to && _presence.AwayOf(to.Address) && _presence.StateOf(to.Address) == "idle";
 
+        /// <summary>the game that a friend plays, not Smash</summary>
+        string GameOf(string code) => _presence != null && AddressOf(code, _port) is { } to && _presence.StateOf(to.Address) == "idle" ? _presence.GameOf(to.Address) : "";
+
         string StateOf(string code)
         {
             if (code.Length == 0) return "";
             string says = _presence != null && AddressOf(code, _port) is { } to ? _presence.StateOf(to.Address) : "";
             if (IsHosting(code)) return "HOSTING" + (_links.TryGetValue(code, out var l) ? $"  ·  {l.Ping} MS" + (l.Lost > 0 ? $"  ·  {l.Lost}% LOST" : "") : "");
-            return says == "hosting" ? "HOSTING" : says == "playing" ? "IN A GAME" : says == "idle" ? IsAway(code) ? "AWAY  ·  Zzz" : "ONLINE"
-                : _hosting.TryGetValue(code, out var up) && up == null ? "CHECKING" : Stale(code) ? "UNKNOWN" : "OFFLINE OR UNREACHABLE";
+            return says == "hosting" ? "HOSTING" : says == "playing" ? "IN A GAME" : says == "idle" ? IsAway(code) ? "AWAY  ·  Zzz" : GameOf(code) is { Length: > 0 } game ? "PLAYING " + game.ToUpperInvariant() : "ONLINE"
+                : _hosting.TryGetValue(code, out var up) && up == null ? "CHECKING" : "OFFLINE";
         }
 
         public FriendsView View()
@@ -186,13 +192,16 @@ namespace OpenSmash.FriendsCore
             var asks = Data.List.FirstOrDefault(f => f.Sends == "asked" && f.By.Length == 0);   // (reports)
             var v = new FriendsView
             {
-                Friends = Data.Sorted().OrderByDescending(f => IsHosting(f.Code) || IsOnline(f.Code) ? IsAway(f.Code) ? 1 : 2 : 0).Select(f => new FriendRow
+                Friends = Data.Sorted().Select(f => (f, now: Doing(f))).OrderBy(x => x.now.Place).Select(x => (x.f, x.now, since: Since(x.f.Name, x.now.Game))).Select(x => { var (f, now, since) = x; return new FriendRow
                 {
+                    Place = now.Place, Doing = now.Doing, Game = now.Game, Art = now.Art, Since = since,
+                    LastOnline = now.Place < 3 ? "" : f.Seen is DateTime was ? "Last online " + Ago(was) : f.Code.Length > 0 && Waits(f) ? "Waits for their ACCEPT" : f.Code.Length == 0 ? "No address yet" : "",
                     Name = f.Name, Code = f.Code, Note = f.Note, Room = f.Room, Favorite = f.Favorite, SteamId = f.SteamId, AddSteam = f.SteamId != 0 && _steam != null && !OnSteam(f.SteamId), Unread = Talk.Unread(f.Name), Picture = f.Picture, SteamAsk = SteamAsked(f)?.Id ?? "", SteamName = SteamAsked(f) is { } sq ? SteamName(sq.Steam) : "", Report = ReportOf(f), ReportOpens = f.Report.Length > 0, ReportBad = f.ReportBad > 0, Sends = f.Sends,
                     State = StateOf(f.Code), Up = f.Code.Length > 0 && (IsHosting(f.Code) || IsOnline(f.Code)), Away = IsAway(f.Code),
                     Detail = string.Join("  ·  ", new[] { f.Code.Length > 0 ? f.Code : "no address yet", f.By.Length > 0 ? "address from " + f.By + "'s PC" : "", Waits(f) ? "waits for their ACCEPT" : "", f.Seen is DateTime seen && !IsOnline(f.Code) && !IsHosting(f.Code) ? "last online " + Ago(seen) : "", f.LastPlayed is DateTime t ? "played " + When(t) : "",
                         f.Days > 0 ? f.Days == 1 ? "1 day together" : f.Days + " days together" : "", f.Note }.Where(x => x.Length > 0)),
-                }).ToList(),
+                }; }).ToList(),
+                MyGame = playing ? "Super Smash Bros. Ultimate" : _presence?.Game ?? "", MyPlace = playing || _presence?.Game is { Length: > 0 } ? 0 : _presence?.Away == true ? 2 : _presence != null ? 1 : 3,
                 Recent = Data.History.Select(h => new FriendRow { Name = h.Name, Code = h.Code, Detail = $"{h.How}  ·  {When(h.Seen)}" + (Data.Find(h.Name) != null ? "  ·  friend" : ""),
                     Ask = _askers.Values.FirstOrDefault(a => a.Code == h.Code && string.Equals(a.Name, h.Name, StringComparison.OrdinalIgnoreCase) && Array.IndexOf(Questions, h.How) == QuestionOf(a.Kind))?.Id ?? "" }).ToList(),
                 Blocked = Data.Blocked.Select(b => new FriendRow { Name = b, Detail = "hidden from recent players" }).ToList(),
@@ -200,7 +209,7 @@ namespace OpenSmash.FriendsCore
                 SteamHow = SteamHow(),
                 Collect = Data.Collect, ReportAsk = asks?.Name ?? "", ReportCode = asks?.Code ?? "",
                 Tune = _tune, Pc = _pc?.ToString() ?? "",
-                Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, OnlineNotes = Data.OnlineNotes, GameChat = Data.GameChat, Router = _ports.State.ToString(),
+                Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, OnlineNotes = Data.OnlineNotes, TellGame = Data.TellGame, GameChat = Data.GameChat, Router = _ports.State.ToString(),
                 VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
                 CallWith = Talk.With, CallId = Talk.Number, Call = Talk.State == CallState.None ? "" : Talk.State.ToString(), Clip = Data.SmartInvites, ClipAsked = Data.SmartInvitesAsked,
                 Playing = playing, Running = playing || _starting ? _running : "", Starting = _starting, CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost,
@@ -413,7 +422,7 @@ namespace OpenSmash.FriendsCore
                 Changed();
             }
             if (Data.LastEnded) { Data.ForgetLast(); Save(); Save(); }   // (twice: nor does .bak keep a lobby whose invite has ended)
-            _shell.Listen(Data.SmartInvites);
+            _shell.Listen(Data.SmartInvites && Data.SmartInvitesAsked);
             var friends = Data.List.Where(f => f.Code.Length > 0 && !Data.BlockedAddress(f.Code)).ToList();
             _unsure = friends.GroupBy(f => AddressOf(f.Code, _port)?.Address.ToString() ?? "").Where(g => g.All(f => f.By.Length > 0)).Select(g => g.Key).ToArray();
             _ips = friends.Select(f => AddressOf(f.Code, _port)?.Address.ToString() ?? "").ToArray();
@@ -436,6 +445,7 @@ namespace OpenSmash.FriendsCore
                 {
                     _presence.State = !playing ? "idle" : _running.Length > 0 ? "hosting" : "playing";
                     _presence.Away = !playing && _shell.Away();
+                    _presence.Game = playing || !Data.TellGame ? "" : SteamGame.Now();
                     _presence.Port = PortSays();
                     bool gone = false;
                     foreach (var f in friends)
@@ -455,6 +465,7 @@ namespace OpenSmash.FriendsCore
                     if (!playing) Introduce();
                 }
             }
+            LookAtSteam();
             VoicePulse(true);
             Talk.Tick();
             _ticks++;
@@ -1016,7 +1027,7 @@ namespace OpenSmash.FriendsCore
                 case "groupjoin": case "groupleave": case "groupmute": case "groupunmute": VoiceCommand(c); break;
                 case "voiceauto": SwitchVoice(c.Yes); break;
                 case "funny": Data.VoiceTune = (VoiceTune.Read(Data.VoiceTune) is { } vt ? vt with { Funny = vt.Funny == VoiceFx.All ? VoiceFx.Off : vt.Funny + 1 } : new VoiceTune()).ToString(); Save(); _shell.Retuned(); break;
-                case "guide": Data.GuideSeen = Data.LogsTold = Data.SmartInvitesAsked = true; if (!FindsAsked && _self.Id != 0) FindSteam(false); Save(); break;
+                case "guide": Data.GuideSeen = Data.LogsTold = Data.SmartInvitesAsked = true; if (!FindsAsked && _self.Id != 0) FindSteam(c.Yes); Save(); _shell.Listen(Data.SmartInvites); break;   // (its last page says what is on, with a switch for each)
                 case "logs": SwitchLogs(); break;
                 case "logstold": Data.LogsTold = true; Save(); break;
                 case "alreadyruns": Message = "OpenSmash runs already: its window is in front."; break;
@@ -1060,6 +1071,8 @@ namespace OpenSmash.FriendsCore
                 case "online": Data.Online = !Data.Online; Save(); Tick(); break;
                 case "ports": Data.Ports = !Data.Ports; Save(); await OpenPorts(true); Message = Data.Ports ? PortsSay() : "The ports opened by Friends are closed again. Your router's own rules are untouched."; break;
                 case "onlinenotes": Data.OnlineNotes = !Data.OnlineNotes; Save(); Message = Data.OnlineNotes ? "You are told when a friend comes online." : "You are not told when a friend comes online."; break;
+                case "soundtest": _shell.TrySounds(); break;
+                case "tellgame": Data.TellGame = !Data.TellGame; Save(); Tick(); Message = Data.TellGame ? "Friends see which game you play on Steam." : "Friends only see that you are online, not what you play."; break;
                 case "sound": Data.Sound = !Data.Sound; Save(); Message = Data.Sound ? "Notifications play a sound (never during a match)." : "Notifications are silent."; break;
                 case "gamechat": Data.GameChat = !Data.GameChat; Save(); Message = Data.GameChat ? "Messages show over the game. Ctrl+Alt+M writes one, Ctrl+Alt+V answers a call or mutes you." : "During a match messages wait until it is over."; break;
                 case "chat": if (friend != null) _shell.OpenChat(friend.Name); break;

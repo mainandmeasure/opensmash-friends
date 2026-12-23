@@ -3,7 +3,7 @@
 //   update.json   version, size and SHA-256 of the package, what is new
 //   update.sig    its signature (ECDSA P-256 with SHA-256). Without a good one from a key in update_source.json nothing is taken
 //   OpenSmash_FriendsAddon.zip   the package, of that release and no other
-// Looked at when Friends starts and once a day, by plain downloads: nothing about this player or PC is sent. Only a higher
+// Looked at when Friends starts and every hour, by plain downloads: nothing about this player or PC is sent. Only a higher
 // version counts. A package is unpacked beside the list, checked file by file, and put in place by its own update.ps1, which
 // keeps the version before and goes back to it when anything fails. Never during a game, a lobby or a call.
 #nullable enable
@@ -248,7 +248,7 @@ namespace OpenSmash.FriendsCore
 
     public sealed partial class Engine
     {
-        static readonly TimeSpan UpdateEvery = TimeSpan.FromHours(24), UpdateAgain = TimeSpan.FromHours(1), Grace = TimeSpan.FromMinutes(2);
+        static readonly TimeSpan UpdateEvery = TimeSpan.FromHours(1), UpdateAgain = TimeSpan.FromHours(1), Grace = TimeSpan.FromMinutes(2);
         /// <summary>the add-on's folder; "": no updates (tests)</summary>
         public string Addon { get; set; } = "";
         Release? _release;

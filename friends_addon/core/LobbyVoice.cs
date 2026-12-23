@@ -184,10 +184,16 @@ namespace OpenSmash.FriendsCore
             if (c.Op == "groupleave") { LeaveVoice(); Message = "Left lobby voice."; return; }
             if (c.Op == "groupmute")
             {
-                if (Group is { } group) group.Muted = !group.Muted;
+                if (Group is { } group)
+                {
+                    bool muted = !group.Muted;
+                    if (muted) group.Muted = true;
+                    _shell.SetLobbyMicrophoneMuted(muted);
+                    if (!muted) group.Muted = false;
+                }
                 return;
             }
-            if (Group != null) return;
+            if (c.Op != "groupjoin" || Group != null) return;
             if (!Data.Online || _presence == null || !_private || _ours == null || _game is not { HasExited: false })
             { Message = "Join a private Friends lobby with ONLINE on first."; return; }
             if (Talk.State != CallState.None || Talk.Closed) { Message = "End the current call first."; return; }

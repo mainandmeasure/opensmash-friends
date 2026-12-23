@@ -149,6 +149,7 @@ namespace OpenSmash.FriendsCore
                     if (line.StartsWith("[rb] net mode: ", StringComparison.Ordinal) &&
                         Regex.Match(line, @"^\[rb\] net mode: ([2-8]) players, this game player ([1-8]);") is { Success: true } slot)
                     {
+                        Stocks = false;
                         Players = slot.Groups[1].Value[0] - '0';
                         Local = slot.Groups[2].Value[0] - '1';
                         if (Local >= Players) Local = -1;
@@ -158,8 +159,8 @@ namespace OpenSmash.FriendsCore
                     if (!line.StartsWith("[net] ", StringComparison.Ordinal)) continue;
                     if (Regex.IsMatch(line, @"^\[net\] relay: .+ joined room \S+ as ")) { _in++; Changes++; }
                     else if (Regex.IsMatch(line, @"^\[net\] relay: .+ left room \S+\s*$")) { _in--; Changes++; }
-                    else if (Regex.Match(line, @"^\[net\] joined room .+ \((\d+) players\)") is { Success: true } m) { _in = int.Parse(m.Groups[1].Value); Changes++; }
-                    else if (line.StartsWith("[net] ldn: disconnected", StringComparison.Ordinal)) Changes++;
+                    else if (Regex.Match(line, @"^\[net\] joined room .+ \((\d+) players\)") is { Success: true } m) { ResetFight(); _in = int.Parse(m.Groups[1].Value); Changes++; }
+                    else if (line.StartsWith("[net] ldn: disconnected", StringComparison.Ordinal)) { ResetFight(); _in = 0; Changes++; }
                 }
                 return true;
             }

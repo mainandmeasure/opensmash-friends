@@ -15,6 +15,10 @@ Before adding stereo group audio, the main suite passed 113 checks. The clipboar
 - Update discovery and validation passed 37 checks. Update builds passed ten normal and five failure checks. All ten interruption and recovery checks passed.
 - The first hidden 13.0.5 game benchmark showed a one-frame KO followed by 61 standby frames before respawn. The corrected route covers both states. The route suite passed 69 checks including standby, rebirth and final stock. A second real-game benchmark showed two KOs. Each set the KO mask for 21 consecutive samples (about one second) and cleared it on respawn. This checks telemetry. The end-to-end audio tests used simulated voices.
 
+## Astra high follow-up
+
+The follow-up addressed two findings. Lobby mute now updates microphone capture synchronously and retains the send gate until capture has handled the mute transition. The game log reader clears old slot and stock data on disconnect and room join. The regression verifies a same-process rejoin with a different slot.
+
 ## Before publication
 
 Use SMOKE_TEST.md with consenting players on separate PCs for private direct calls, teams and free-for-all. Verify player-to-fighter assignment, group reachability over real networks, panning, stock exhaustion while other fighters keep playing, next-match recovery, push-to-talk and manual mute. Unknown or stale game data can limit these features. Review the exact signed package before installing or publishing.

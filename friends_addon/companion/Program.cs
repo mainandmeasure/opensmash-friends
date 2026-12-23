@@ -117,7 +117,6 @@ namespace OpenSmash.Launcher
                 _engine.VoicePulse();
                 if (_voice is not { } v) return;
                 v.Scene = CurrentScene();
-                if (_engine.Group is { } group && v.Muted != group.Muted) v.Muted = group.Muted;
             };
             _timer.Tick += (s, e) => Tick();
             _timer.Start();
@@ -586,6 +585,12 @@ namespace OpenSmash.Launcher
             _voice = Voice.Open(send, Quiet, _engine.Data.Microphone, _engine.Data.Speakers, scene: CurrentScene(), group: _engine.Group);
             if (_voice is { } v) { foreach (var w in _chats.Values) w.Muted(false); if (!Quiet && !v.HasMicrophone) _engine.Message = "No microphone was found: you hear them, they do not hear you. MICROPHONE + SPEAKERS chooses one."; return p => _voice?.Heard(p); }
             return null;
+        }
+
+        public void SetLobbyMicrophoneMuted(bool muted)
+        {
+            _wasMuted = muted;
+            if (_voice is { } voice) voice.Muted = muted;
         }
 
         public void CloseSound() { _voice?.Dispose(); _still?.Dispose(); _voice = _still = null; _sendSound = null; _nearby.Stop(); _near.Dispose(); Voice.Distance = 1; if (_voiceForm != null) _home.Post(_ => { if (_voiceForm != null && _voice == null && _trial == null) Try(); }, null); }

@@ -88,6 +88,12 @@ static class TalkTests
             Check(fight.Local == 1 && fight.Players == 3 && fight.Stocks, "fight log identifies local zero-based slot and stock rules");
             File.AppendAllText(fightLog, "[rb] mastery: a match's first fight: stage 1, timed match, ready\n"); fight.Read(fightLog, 91, true);
             Check(!fight.Stocks, "a timed match clears the previous stock rule");
+            File.AppendAllText(fightLog, "[rb] mastery: a match's first fight: stage 1, 3 stocks each, ready\n[net] ldn: disconnected\n[net] joined room new (2 players)\n");
+            fight.Read(fightLog, 91, true);
+            Check(fight.Local == -1 && fight.Players == 0 && !fight.Stocks, "same-process room rejoin discards stale slot and stock metadata");
+            File.AppendAllText(fightLog, "[rb] net mode: 2 players, this game player 1; rollback enabled\n[rb] mastery: a match's first fight: stage 1, 3 stocks each, ready\n");
+            fight.Read(fightLog, 91, true);
+            Check(fight.Local == 0 && fight.Players == 2 && fight.Stocks, "fresh rollback metadata identifies the new fighter and stock rules");
         }
         finally { File.Delete(fightLog); }
         if (OperatingSystem.IsWindows())

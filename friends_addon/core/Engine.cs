@@ -29,6 +29,7 @@ namespace OpenSmash.FriendsCore
         void EndReport(string friend);
         (string Microphone, bool Blocked, bool Notices) Health();   // Blocked: by Windows' privacy settings
         void OpenVoice();
+        void SetLobbyMicrophoneMuted(bool muted) { }
         void CloseChat(string friend);   // removed or blocked: nothing more is written to them from an open window
         void Changed();
         void CopyPrivate(string text);   // (throws ExternalException when the clipboard is busy)

@@ -33,6 +33,7 @@ namespace OpenSmash.FriendsCore
         void OpenVoice();
         void SetLobbyMicrophoneMuted(bool muted) { }
         void VoiceOn(bool arena) { }   // voice chat came on by itself
+        void JoinWaits() { }   // a Join for the official lobby waits for the next PLAY
         void Retuned() { }   // how voices sound was changed
         void CloseChat(string friend);   // removed or blocked: nothing more is written to them from an open window
         void Changed();
@@ -215,7 +216,7 @@ namespace OpenSmash.FriendsCore
                 Collect = Data.Collect, ReportAsk = asks?.Name ?? "", ReportCode = asks?.Code ?? "",
                 Tune = _tune, Pc = _pc?.ToString() ?? "",
                 Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, OnlineNotes = Data.OnlineNotes, TellGame = Data.TellGame, GameChat = Data.GameChat, Router = _ports.State.ToString(),
-                VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
+                VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Discord = Data.Discord, DiscordAsk = _discordAsks.FirstOrDefault().Id ?? "", DiscordAskName = _discordAsks.FirstOrDefault().Name ?? "", Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
                 CallWith = Talk.With, CallId = Talk.Number, Call = Talk.State == CallState.None ? "" : Talk.State.ToString(), Clip = Data.SmartInvites, ClipAsked = Data.SmartInvitesAsked,
                 GameRevision = _gameRevision, Playing = playing, Running = playing || _starting ? _running : "", Starting = _starting, CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost, LastClassic = Data.LastClassic, LastRevision = Data.LastAt.Ticks,
                 InviteId = invite?.Id ?? "", InviteFrom = invite?.Name ?? "", LastMatch = _lastMatch, MyCode = MyCode(), MyName = MyName(), MyPicture = MyPicture(),
@@ -472,6 +473,7 @@ namespace OpenSmash.FriendsCore
                 }
             }
             LookAtSteam();
+            TendDiscord();
             VoicePulse(true);
             Talk.Tick();
             _ticks++;
@@ -1046,6 +1048,8 @@ namespace OpenSmash.FriendsCore
                 case "logstold": Data.LogsTold = true; Save(); break;
                 case "alreadyruns": Message = "OpenSmash runs already: its window is in front."; break;
                 case "openlobby": Data.OpenLobby = !Data.OpenLobby; Save(); Message = Data.OpenLobby ? "Friends can join your private lobby from their list, without an invite." : "Friends need an invite for your private lobby."; break;
+                case "discordcard": Data.Discord = !Data.Discord; Save(); TendDiscord(); Message = Data.Discord ? "Discord shows your private lobbies. Whoever asks there to join waits for your yes." : "Discord shows nothing of your private lobbies."; break;
+                case "discordyes": case "discordno": AnswerDiscord(c.Id, c.Op == "discordyes"); break;
                 case "tune": case "tunebest": case "tunescan": await DoTune(c); break;
                 case "enter": ReadTune(); if (_steam == null || c.Yes) ReadSteam(); if (!Playing()) ReadLogs(); _ = AskHosting(); break;
                 case "save": SaveFriend(c); break;
@@ -1225,6 +1229,7 @@ namespace OpenSmash.FriendsCore
             _disposed = true;
             _net?.Cancel();
             if (!Task.Run(_ports.Dispose).Wait(6000)) { }   // (what stays open ends by itself within two hours; one without an end is written down, and closed at the next start)
+            _discord?.Dispose();
             _presence?.Dispose();
             _game?.Dispose();   // (the handles only: the game goes on)
             _log?.Dispose();

@@ -81,6 +81,7 @@ namespace OpenSmash.FriendsCore
             foreach (var key in Cleared) psi.Environment.Remove(key);
             psi.Environment.Remove("SSBU_NET_LOG");
             foreach (var key in psi.Environment.Keys.Where(k => k.StartsWith("OPENSMASH_FRIENDS_")).ToList()) psi.Environment.Remove(key);
+            psi.Environment["SSBU_DISCORD"] = "0";   // (the game's own card would name the private room to all of Discord: DiscordPlay.cs shows one instead)
             psi.Environment["SSBU_NET_NAME"] = PlayerName(root);
             psi.Environment["SSBU_NET_ROOM"] = room;
             if (host)

@@ -451,6 +451,7 @@ namespace OpenSmash.Launcher
             _host.Do(new FriendsCommand { Op = op, Name = name, Note = note, Code = op is "join" or "invite" ? f.Code.Length > 0 ? f.Code : FriendsCommand.NoCode : f.Code, SteamId = op == "steamadd" ? f.SteamId : 0 });
         }
 
+        async void LetIn(string name, string id) { var a = await Ask(new FriendsAsk { Text = "Let " + name + " from Discord into your lobby?", Yes = "Let In", No = "No" }); _host.Do(new FriendsCommand { Op = a.Yes ? "discordyes" : "discordno", Id = id }); Show(); }
         async void Sure(string text, Action yes) { if ((await Ask(new FriendsAsk { Text = text })).Yes) { yes(); Show(); } }
 
         static string Short(FriendRow f) => f.Unread > 0 ? f.Unread + (f.Unread == 1 ? " new message" : " new messages")
@@ -599,6 +600,12 @@ namespace OpenSmash.Launcher
                     int there = v.Friends.Count(f => f.Place < 3);
                     _sub = v.Friends.Count == 0 ? "" : there + " of " + v.Friends.Count + " online";
                     if (v.InviteId.Length > 0) Add("invite", v.InviteFrom, "invites you: JOIN", "Your game changes over to their lobby", "\uE8FA", () => { _host.Leaving("Joining " + v.InviteFrom); _host.Do(new FriendsCommand { Op = "accept", Id = v.InviteId }); });
+                    if (v.DiscordAsk.Length > 0)
+                    {
+                        string from = v.DiscordAsk, named = v.DiscordAskName;
+                        Bind(Add("discordask", named, "on Discord: LET IN?", "Asks to join your lobby. They then see your IP address, as with every invite", "\uE8FA",
+                            () => LetIn(named, from)), ("discordask", from));
+                    }
                     if (v.Call == "Ringing") CallButton("answercall", v.CallWith, "is calling: ANSWER");
                     foreach (var r in v.Recent.Where(r => r.Ask.Length > 0)) Add("ask" + r.Name, r.Name, "wants to be friends", r.Detail, "\uE8FA", () => Go("player:" + r.Name));
                     int own = 0;
@@ -788,6 +795,7 @@ namespace OpenSmash.Launcher
                     Switch("sound", "Sounds", "For messages, invites and calls", v.Sound, "\uE767");
                     Switch("onlinenotes", "Online Alerts", "A small note when a friend does", v.OnlineNotes, "\uEA8F");
                     Switch("tellgame", "Show My Game", "Friends see which other Steam game you play", v.TellGame, "\uE7FC");
+                    Switch("discordcard", "Show on Discord", "Private lobbies, with Ask to Join. You say who comes in", v.Discord, "\uE774");
                     Switch("ports", "Open Ports", "UDP 39420 and 39421 in the router, by itself", v.Ports, "\uE968");
                     Switch("autoupdate", "Update by Itself", "Looks at the start and every hour, never while you play", v.AutoUpdate, "\uE895");
                     Switch("logs", "Session Logs", "A short log of each game goes to the maker of Friends. No messages, voice, names or addresses", v.Logs, "\uE9F9");

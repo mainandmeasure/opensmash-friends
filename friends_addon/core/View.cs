@@ -111,6 +111,9 @@ namespace OpenSmash.FriendsCore
         public string GroupNames { get; set; } = "";
         public bool AutoVoice { get; set; }
         public bool OpenLobby { get; set; }
+        public bool Discord { get; set; }
+        public string DiscordAsk { get; set; } = "";       // who asks on Discord to come in, and their number there
+        public string DiscordAskName { get; set; } = "";
         public bool Logs { get; set; }
         public bool GuideSeen { get; set; }
         public int Funny { get; set; }

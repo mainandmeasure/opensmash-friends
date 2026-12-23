@@ -462,6 +462,7 @@ namespace OpenSmash.Launcher
                 word => { if (word == "open") ShowFriends(); else if (word == "no" && _engine.Data.Find(friend)?.Code == code) Send(new FriendsCommand { Op = "remove", Name = friend }); }, Face(friend));
         }
         public void VoiceOn(bool arena) { if (GameChat.Smash() != 0) Over.Line("", (arena ? "🎤 Voice chat with your friends in this arena" : "🎤 Voice chat with your friends in this lobby") + ". Ctrl+Alt+V mutes you"); }
+        public void JoinWaits() { if (!Quiet) OpenLauncher(); }
         public void Retuned() => Voice.Tuned = VoiceTune.Read(_engine.Data.VoiceTune);
         void Sound(string what) { if (_engine.Data.Sound && !Quiet && InviteCard.Hears()) Chime.Play(what); }
         /// <summary>TEST SOUNDS: each once, with its name</summary>

@@ -159,6 +159,12 @@ Once after the setup for each OpenSmash folder (`Engine.FirstTune`, `TunedIn` in
 The advice (`Tune.Advice`) is a rule of thumb: the card's own memory (DXGI), the main screen (Windows), the processor's threads. When the game's last report (`reports\perf_session.json`) is newer than the settings and 1 of 20 frames took over 20 ms, it goes a step down from what is set, never up. What a screen can do (G-Sync, FreeSync) is not guessed. Nothing of the scan leaves the PC.
 What was there before is in `settings_before.txt` (file, setting, before, now; the last two in base 64, before as `Tune.State` says it) beside friends.json; `restore.ps1` puts it back where the value is still the one written here.
 
+## Discord
+`core\Discord.cs` talks to the Discord app over its named pipe, with OpenSmash's own application id (`build\discord.txt`); no login. `core\DiscordPlay.cs` decides what it says.
+Private lobbies start with `SSBU_DISCORD=0`: the game's own card would hold the room for everybody who presses Join. The host's card has Ask to Join; the answer is given in the game (Friends page), a no counts for two minutes. The secret `osf1|<room code>|<room>` passes Discord's servers. A guest's card, or a host's whose router is closed, has two download buttons instead: Discord takes one or the other.
+A Join that arrives is offered like any invite. One of the game itself (`os2|`), while no game runs, is written to `config\discord_join.txt` in the game's own form. Public play keeps the game's own card.
+`OPENSMASH_FRIENDS_DISCORD` = `off` or a stand-in's pipe name; with `OPENSMASH_FRIENDS_QUIET=1` it is off. Tests: `Tests.dll discord`, and `starts card` through apart.py.
+
 ## The pipe
 One companion for each Windows user, CurrentUserOnly, JSON lines of at most 20000 bytes. First command within 10 s; a malformed one ends the connection.
 Who may do what (`ClientRole`): `hello` with this OpenSmash folder makes a launcher, which gets the page and may send commands. `who` and `tell` (a second start, or quit) get only the folder and whether Friends is free. Another folder's launcher gets only the reason. Any other command from one that is not a launcher ends its connection, and nothing it had already sent after that is carried out.
@@ -189,7 +195,7 @@ Build `companion` (publish), `tests\fakegame` (publish), `tests` and `patcher` t
 
 ## Rules to keep
 - Do not interrupt a running game (`ssbu.exe`). Back up `friends_addon` first.
-- Never put a private room name in exports, presence, logs or public listings. Never send Steam or Discord messages automatically.
+- Never put a private room name in exports, presence, logs or public listings. (One exception: the join secret of the Discord card, which Discord gives only to whom the host let in.) Never send Steam or Discord messages automatically.
 - Validate anything from the clipboard or network; never build a shell command from unvalidated text.
 - No server of our own, no paid services, no change to netcode, firewall or Windows settings without the owner's OK. The game's own settings: only as in `Tune.cs`, and never graphics that a player has tuned, but by a press. The router: only the two ports, only as in `Ports.cs`.
 

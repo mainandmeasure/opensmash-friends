@@ -215,15 +215,17 @@ static const char *show_picture(Ctx *c, uint64_t pane, const char *path) {
     return "";
 }
 
-/* A text pane's letters: their width and height are at +0xf0. The next text that is set has them. */
+/* The size of a text pane's letters, 1 its own: each new text is written in its size times what is at +0x250 (across, down), and
+ * only then squeezed to its width. The space between its lines is at +0x22c (a tile's own: -48). The next text that is set has it. */
 static void font(uint64_t pane, float size) {
-    static const float SIZE[2] = {76.8f, 135.6f};   /* (a tile's own) */
     uint64_t p = 0, kind = 0;
-    float now[2];
-    if (!pane || !peek(pane + 8, &p, 8) || !peek(p, &p, 8) || !peek(p, &kind, 8) || kind != 0x7105241320ull || !peek(p + 0xf0, now, 8)) return;
-    if (!(now[0] > 10 && now[0] < 200 && now[1] > 10 && now[1] < 200 && size > 0.1f && size < 2)) return;
-    now[0] = SIZE[0] * size; now[1] = SIZE[1] * size;
-    memcpy((void *)(uintptr_t)(p + 0xf0), now, 8);
+    float now[2], space;
+    if (!pane || !peek(pane + 8, &p, 8) || !peek(p + 0x10, &p, 8) || !peek(p, &kind, 8) || kind != 0x7105241320ull || !peek(p + 0x250, now, 8) || !peek(p + 0x22c, &space, 4)) return;
+    if (!(now[0] > 0.1f && now[0] < 4 && now[1] > 0.1f && now[1] < 4 && size > 0.1f && size < 2 && space <= 0 && space >= -48)) return;
+    now[0] = now[1] = size;
+    space = -44 * size;
+    memcpy((void *)(uintptr_t)(p + 0x250), now, 8);
+    memcpy((void *)(uintptr_t)(p + 0x22c), &space, 4);
 }
 
 /* The tiles tint their icons (dark until chosen), and their animation says so each frame. A photograph keeps its own colours:

@@ -116,21 +116,37 @@ local function page_main()
     if h ~= last then last = h ComFrameActor.set_footer_message(h ~= "" and osf.label(h) or "") end
   end
 
+  -- The game's own buttons have letters of one size, never squeezed. So has a page. What is too long is cut with an ellipsis; the
+  -- whole of it is on the friend's own page. ROOM: letters of full size beside each other.
+  local ROOM, MOST, LEAST = 10, 0.8, 0.58
+  local function wide(t)   -- (capitals are wider)
+    local big = select(2, t:gsub("[%u%dmw@]", ""))
+    return (utf8.len(t) or #t) + big * 0.35
+  end
+  local function fit(t, size)
+    local n = utf8.len(t)
+    if not n or wide(t) <= ROOM / size then return t end
+    while n > 1 and wide(t:sub(1, utf8.offset(t, n + 1) - 1)) + 1 > ROOM / size do n = n - 1 end
+    return (t:sub(1, utf8.offset(t, n + 1) - 1):gsub("%s+$", "")) .. "\u{2026}"
+  end
+  local function line_of(row) return (wide(row.line) > ROOM / LEAST and row.line:gsub("^Playing ", "") or row.line) end
+
   local function draw()
     waits = {}
+    local size = MOST
+    for i = 1, 6 do
+      local row = rows[first + i]
+      if row then size = math.min(size, math.max(LEAST, ROOM / math.max(wide(row.name), wide(line_of(row)), 1))) end
+    end
     for i, s in ipairs(SLOT) do
       local row, tile = rows[first + i], view:get_parts(s)
       view:get_pane(s):set_visible(row ~= nil)
       selector:set_selectable(ID[i], row ~= nil)
       if row then
         local text, icon = tile:get_pane("set_txt_off_melee"), tile:get_pane("icon_off_melee")
-        local function wide(t)   -- (capitals are wider)
-          local big = select(2, t:gsub("[%u%dmw@]", ""))
-          return (utf8.len(t) or #t) + big * 0.35
-        end
-        local size = math.min(row.line ~= "" and 0.62 or 0.8, 8.5 / math.max(wide(row.name), wide(row.line), 1))
-        osf.do_("font", tostring(size), text)   -- (a scale would be the tile animation's again at once)
-        text:set_text_string(row.line ~= "" and row.name .. "\n" .. row.line or row.name)
+        local line = line_of(row)
+        osf.do_("font", tostring(size), text)
+        text:set_text_string(line ~= "" and fit(row.name, size) .. "\n" .. fit(line, size) or fit(row.name, size))
         if row.picture ~= "" then waits[#waits + 1] = {icon, row.picture} icon:set_visible(true)
         else icon:set_visible(false) end
       end

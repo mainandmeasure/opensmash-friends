@@ -5,8 +5,8 @@
 //   in    a guest tells the host of a private lobby who joined, with that lobby's secret as the proof of having been invited.
 //   plays the same two tell each other their names in the game, by which its log knows them.
 //   move  "I have a new address": proven with a key that the two PCs gave each other (key) while they knew each other's address.
-// A name proves nothing: an address that is known and answers changes by move only. One that is empty, or that nobody answers at any more, is
-// filled in by who comes with that name (add: when it was empty; in: also when it is dead, for whoever comes with the lobby's secret was invited).
+// A name proves nothing: an address that is known changes by move only. Who comes with a friend's name from an address this PC does not have for
+// them is asked about, once.
 // The first key a friend's PC gives is kept; another one after it is taken only when the player says so.
 #nullable enable
 using System;
@@ -132,7 +132,6 @@ namespace OpenSmash.FriendsCore
                 Data.Seen(name, code, how, DateTime.UtcNow);
                 if (plays.Length > 0 && Data.History.FirstOrDefault(h => h.Name == name) is { } row) row.Plays = plays;
             }
-            else if (friend.Code.Length == 0 || friend.Theirs.Length == 0 && !IsOnline(friend.Code)) { Settle(friend, code); if (plays.Length > 0) friend.Plays = plays; Data.Seen(friend.Name, code, how, DateTime.UtcNow); }
             else { Ask(friend.Name, code); return; }   // (the lobby's secret says that they were invited, not who they are)
             Save();
             Changed();

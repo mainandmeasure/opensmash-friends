@@ -381,14 +381,16 @@ static class Starts
                 Companion(); tab = Tab();
                 Check(await Until(() => tab.Connected && tab.View.Running == "private"), "Friends recovers its running private host");
                 string recovered = tab.View.VoiceRoom;
-                Check(recovered.Length > 0 && recovered != roomId && !tab.View.GroupOn,
-                    "recovered host offers a fresh opt-in without reopening the microphone");
-                Do("groupjoin", id: roomId);
-                Check(await Until(() => tab.View.Message.Contains("lobby changed")) && !tab.View.GroupOn, "old JOIN cannot reopen voice");
+                Check(recovered.Length > 0 && recovered != roomId && await Until(() => tab.View.GroupOn),
+                    "a recovered host has a fresh room, and the voice the player turned on comes back by itself");
                 if (recovered.Length > 0)
                 {
-                    Do("groupjoin", id: recovered);
-                    Check(await Until(() => tab.View.GroupOn), "new JOIN opens voice on the recovered host");
+                    Do("groupleave", id: recovered);
+                    Check(await Until(() => !tab.View.GroupOn && tab.View.VoiceRoom != recovered), "leaving closes it");
+                    Do("groupjoin", id: roomId);
+                    Check(await Until(() => tab.View.Message.Contains("lobby changed")) && !tab.View.GroupOn, "old JOIN cannot reopen voice");
+                    Do("groupjoin", id: tab.View.VoiceRoom);
+                    Check(await Until(() => tab.View.GroupOn), "new JOIN opens voice on the recovered host: " + tab.View.Message);
                 }
                 await End();
                 Check(!tab.View.GroupOn && tab.View.VoiceRoom.Length == 0, "game exit clears lobby voice");

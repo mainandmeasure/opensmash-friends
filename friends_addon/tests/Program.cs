@@ -255,9 +255,11 @@ try
     FriendRow? Row(string name) => tab.View.Friends.FirstOrDefault(x => x.Name == name);
     // (who adds this player is on the list by itself, ten of them in half a day; after that each one is asked about)
     int friends0 = tab.View.Friends.Count;
-    for (int i = 20; i < 30; i++) using (var one = new UdpClient(new IPEndPoint(IPAddress.Parse("127.0.0." + i), port))) { Word(one, "add", "Came" + i); await Until(() => Row("Came" + i) != null, 4); }
+    var crowd = new List<UdpClient>();
+    for (int i = 20; i < 30; i++) { var one = new UdpClient(new IPEndPoint(IPAddress.Parse("127.0.0." + i), port)); crowd.Add(one); for (int t = 0; t < 5 && Row("Came" + i) == null; t++) { Word(one, "add", "Came" + i); await Until(() => Row("Came" + i) != null, 3); } }
     Check(tab.View.Friends.Count == friends0 + 10 && Row("Came24")!.Code == CodeAt(24), "who adds this player is on the list by itself, with their address");
     for (int i = 20; i < 30; i++) { Do("remove", "Came" + i); await Until(() => Row("Came" + i) == null, 4); }
+    foreach (var one in crowd) one.Dispose();
     Word(stranger, "add", "Zed\u202e"); 
     Check(await Until(() => tab.View.Recent.Any(x => x.Name == "Zed" && x.Code == CodeAt(4) && x.Detail.StartsWith("wants to be your friend"))) && Row("Zed") == null, "more than ten in half a day: asked about, with their address, and not added by themselves");
     Word(stranger, "add", "Zed2"); Word(stranger, "msg", "hi"); Word(stranger, "key", new string('A', 32)); Word(stranger, "in", room1 + "|Zed"); await Task.Delay(400);
@@ -269,7 +271,7 @@ try
     Do("remove", "Zed"); await Until(() => Row("Zed") == null);
     using (var other = new UdpClient(new IPEndPoint(IPAddress.Parse("127.0.0.5"), port)))
     {
-        Word(other, "add", "Troll"); Word(other, "add", "Bo"); Check(await Until(() => tab.View.Message.StartsWith("Bo writes from an address")) && Row("Bo")!.Code == "", "a blocked name is not asked about; a friend's name from elsewhere is, and nothing is filled in by a name alone");
+        Word(other, "add", "Troll"); Word(other, "add", "Bo"); Check(await Until(() => tab.View.Message.StartsWith("Bo added you")) && Row("Bo")!.Code == "", "a blocked name is not asked about; a friend's name from elsewhere is, and nothing is filled in by a name alone");
         Do("refuse", "Bo", id: tab.View.Recent.First(x => x.Code == CodeAt(5)).Ask, code: CodeAt(5)); await Until(() => !tab.View.Recent.Any(x => x.Code == CodeAt(5))); Word(other, "add", "Eve"); await Task.Delay(300); Check(!tab.View.Recent.Any(x => x.Code == CodeAt(5)), "told NO: that address does not ask again");
     }
     {   // pictures: theirs and mine, a fighter and one of one's own
@@ -383,8 +385,10 @@ try
     var joined = Env(log);
     Check(log.Contains("ARGS dump\\modules --status 30\n") && log.Contains("CWD " + root + "\n") && log.Contains("PRIORITY Normal"), "same command, folder and priority as Join SSBU Netplay.bat");
     Check(Env(log).SequenceEqual(new[] { "SSBU_NET_NAME=Marky", "SSBU_NET_RELAY=" + friendCode, "SSBU_NET_ROOM=" + room1 }), "joining: only the wanted variables reach the game (" + string.Join(" ", Env(log).Select(e => e.Split('=')[0])) + ")");
-    tab.Send(new FriendsCommand { Op = "host" }); await Task.Delay(400);
-    Check(Process.GetProcessesByName("ssbu").Length == 1 && (tab.View.Ask != null || tab.View.Message.Contains("Close the game first")), "no second game while one runs");
+    hold = true; tab.Send(new FriendsCommand { Op = "host" });
+    Check(await Until(() => tab.View.Ask != null, 10) && Process.GetProcessesByName("ssbu").Length == 1, "HOST during a game asks first: " + tab.View.Message);
+    Do("answer", id: tab.View.Ask?.Id.ToString() ?? "", yes: false); await Task.Delay(1500); hold = false;
+    Check(Process.GetProcessesByName("ssbu").Length == 1 && tab.View.Ask == null, "NO: the game goes on, and no second one starts");
     lock (heard) heard.Clear();
 
     string duringGame = Bring(peer, Secret('K'), At(20));

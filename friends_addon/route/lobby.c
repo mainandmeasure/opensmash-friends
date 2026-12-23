@@ -260,6 +260,9 @@ static void relay_packet(const u8 *p, int n, const struct sockaddr_in *from) {
 
 #define STREAMS 32
 static struct Stream { int used, headed; u64 id; struct sockaddr_in at; u32 ip; u16 vport, sport; u8 head[16]; size_t have; Tunnel tunnel; } *streams;
+static u64 gone[64];   /* (ids that are over: a late opening of one is not a new stream, as tunnel.h asks) */
+static int gone_at;
+static void forget(struct Stream *s) { s->used = 0; gone[gone_at++ % 64] = s->id; }
 
 static void tunnel_out(void *user, const u8 *d, size_t n) { struct Stream *s = user; send_udp(d, (int)n, &s->at); }
 
@@ -288,7 +291,7 @@ static void nex_log(void *ctx, int level, const char *line) { (void)ctx; if (lev
 static void stream_end(struct Stream *s) {
     if (!s->used) return;
     if (s->headed && server) nex_stream_closed(server, s->ip, s->vport, s->sport);
-    s->used = 0;
+    forget(s);
 }
 static void close_streams(u32 ip) {
     if (streams) for (int i = 0; i < STREAMS; i++) if (streams[i].used && streams[i].headed && streams[i].ip == ip) { tun_abort(&streams[i].tunnel); stream_end(&streams[i]); }
@@ -303,7 +306,7 @@ static void stream_read(struct Stream *s) {
         s->ip = get32(s->head + 8); s->vport = get16(s->head + 12); s->sport = get16(s->head + 14);
         /* (only a guest of the lobby, from where it plays, and only in its own name) */
         for (int j = 0; j < lobby.count; j++) known |= lobby.members[j].ip == s->ip && lobby.members[j].at.sin_addr.s_addr == s->at.sin_addr.s_addr;
-        if (memcmp(s->head, "SSBUNEX1", 8) || !known || !nex_stream_open(server, s->ip, s->vport, s->sport)) { tun_abort(&s->tunnel); s->used = 0; return; }
+        if (memcmp(s->head, "SSBUNEX1", 8) || !known || !nex_stream_open(server, s->ip, s->vport, s->sport)) { tun_abort(&s->tunnel); forget(s); return; }
         s->headed = 1;
     }
     while (s->used && s->headed && (n = tun_read(&s->tunnel, data, sizeof data)) > 0)
@@ -323,6 +326,7 @@ static int tunnel_packet(const u8 *p, int n, const struct sockaddr_in *from) {  
         if (s->id == id && s->at.sin_addr.s_addr == from->sin_addr.s_addr) { s->at = *from; tun_input(&s->tunnel, p, (size_t)n, now_ms()); stream_read(s); return 1; }
         theirs += s->at.sin_addr.s_addr == from->sin_addr.s_addr;
     }
+    for (int i = 0; i < 64; i++) if (gone[i] == id) return 1;
     int guest = 0;
     for (int j = 0; j < lobby.count; j++) guest |= lobby.members[j].at.sin_addr.s_addr == from->sin_addr.s_addr;
     if (kind != 1 || !guest || free < 0 || theirs >= STREAMS / 2) return 1;

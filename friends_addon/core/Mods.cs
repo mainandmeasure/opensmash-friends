@@ -63,7 +63,7 @@ namespace OpenSmash.FriendsCore
         }
 
         // (as the launcher finds it: ModManagerProcess.FindPython)
-        static string Python(string root)
+        internal static string Python(string root)
         {
             string own = Path.Combine(root, "deps", "venv", "Scripts", "python.exe"), bundled = Path.Combine(root, "deps", "python", "python.exe"), told = Path.Combine(root, "build", "python_path.txt");
             if (File.Exists(own) && File.Exists(Path.Combine(root, "deps", "venv", ".opensmash-ready"))) return own;

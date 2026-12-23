@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Proximity voice: how far apart the two fighters of this PC's own game are (route\route.c, near_run, writes it down).
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Linq;
+using System.Net;
+using System.Runtime.Versioning;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace OpenSmash.FriendsCore
+{
+    public sealed class Near : IDisposable
+    {
+        const uint OSN2 = 0x324e534f;
+
+        public sealed record Scene(int Local, int Present, int Positioned, int Silent, float[] XY, bool Spatial = true)
+        {
+            public static readonly Scene None = new(-1, 0, 0, 0, Array.Empty<float>(), false);
+            public bool Has(int i) => i is >= 0 and < 8 && (Present & (1 << i)) != 0;
+            public bool Muted(int i) => Has(i) && (Silent & (1 << i)) != 0;
+            public (float Gain, float Pan) Mix(int peer)
+            {
+                if (Muted(peer)) return (0, 0);
+                if (!Spatial || !Has(Local) || !Has(peer) || peer == Local || (Positioned & (1 << Local)) == 0 ||
+                    (Positioned & (1 << peer)) == 0 || Muted(Local) || XY.Length != 16) return (1, 0);
+                float x = XY[2 * peer] - XY[2 * Local], y = XY[2 * peer + 1] - XY[2 * Local + 1];
+                if (!float.IsFinite(x) || !float.IsFinite(y)) return (1, 0);
+                return ((float)VoiceTune.Loudness(Math.Sqrt(x * x + y * y)), Math.Clamp(x / 100f, -1, 1));
+            }
+        }
+
+        [SupportedOSPlatform("windows")]
+        public Scene Capture(int process, int local, int count, bool stocks, bool spatial)
+        {
+            if (Look(process) is not (OSN2, _, _) || _view == null || _view.Capacity < 80) return Scene.None;
+            for (int i = 0; i < 3; i++)
+            {
+                int seq = _view.ReadInt32(4);
+                if ((seq & 1) != 0) continue;
+                System.Threading.Thread.MemoryBarrier();
+                uint at = _view.ReadUInt32(8);
+                int mask = _view.ReadByte(12), positions = _view.ReadByte(13), dead = _view.ReadByte(14), outMask = _view.ReadByte(15);
+                float[] xy = new float[16];
+                _view.ReadArray(16, xy, 0, 16);
+                System.Threading.Thread.MemoryBarrier();
+                if (_view.ReadInt32(4) != seq) continue;
+                if (Old(0x314e534f, at, (uint)Environment.TickCount64) || mask == 0) return Scene.None;
+                if (count is < 2 or > 8 || local < 0 || local >= count || (mask & ~((1 << count) - 1)) != 0) local = -1;
+                return new Scene(local, mask, positions, dead | (stocks ? outMask : 0), xy, spatial);
+            }
+            return Scene.None;
+        }
+
+        MemoryMappedFile? _file;
+        MemoryMappedViewAccessor? _view;
+        int _process;
+
+        /// <summary>1 to 0.05; 1 whenever nothing is known: no such game, no fight of two, or it stopped telling</summary>
+        [SupportedOSPlatform("windows")]
+        public double Loudness(int process)
+        {
+            if (Look(process) is not (uint mark, uint at, long what)) return 1;
+            if (mark != OSN2) return Of(mark, at, what, (uint)Environment.TickCount64);
+            var scene = Capture(process, 0, 2, false, true);
+            return scene.Present == 3 ? scene.Mix(1).Gain : 1;
+        }
+
+        /// <summary>a fight of two is on; also when the game does not tell</summary>
+        [SupportedOSPlatform("windows")]
+        public bool Fights(int process)
+        {
+            if (Look(process) is not (uint mark, uint at, long what)) return true;
+            if (mark != OSN2) return Fights(mark, at, what, (uint)Environment.TickCount64);
+            return (at & 1) != 0 || Old(0x314e534f, (uint)what, (uint)Environment.TickCount64) ||
+                (byte)(what >> 32) != 0 || _view!.ReadUInt32(4) != at;
+        }
+        public static bool Fights(uint mark, uint at, long what, uint now) => Old(mark, at, now) || (int)(what >> 32) == 1;
+
+        [SupportedOSPlatform("windows")]
+        (uint Mark, uint At, long What)? Look(int process)
+        {
+            if (process != _process) { Dispose(); _process = process; }
+            if (process == 0) return null;
+            try
+            {
+                if (_view == null)
+                {
+                    _file = MemoryMappedFile.OpenExisting("Local\\osf_near_" + process, MemoryMappedFileRights.Read);
+                    _view = _file.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+                }
+                return (_view.ReadUInt32(0), _view.ReadUInt32(4), _view.ReadInt64(8));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+
+        static bool Old(uint mark, uint at, uint now) => mark != 0x314e534f || now - at > 1000 && at - now > 1000;   // "OSN1"
+        public static double Of(uint mark, uint at, long what, uint now)
+        {
+            if (Old(mark, at, now)) return 1;
+            return (int)(what >> 32) switch { 1 => VoiceTune.Loudness(BitConverter.Int32BitsToSingle((int)what)), _ => 1 };
+        }
+
+        public void Dispose() { _view?.Dispose(); _file?.Dispose(); _view = null; _file = null; _process = 0; }
+    }
+
+    /// <summary>Open Port: 0 not known, 1 open, 2 shut</summary>
+    public static class PortMark
+    {
+        /// <summary>open only when both are; shut as soon as one is known to be</summary>
+        public static int Of(string mine, string theirs) => mine == "shut" || theirs == "shut" ? 2 : mine == "open" && theirs == "open" ? 1 : 0;
+    }
+
+    /// <summary>who comes and leaves, by the log of the running game: read on from where it was, once a second</summary>
+    public sealed class LobbyLog
+    {
+        int _game, _in;
+        public int Local { get; private set; } = -1;
+        public int Players { get; private set; }
+        public bool Stocks { get; private set; }
+        void ResetFight() { Local = -1; Players = 0; Stocks = false; }
+        long _to, _next;
+        bool _read;   // the last look at the log worked
+        /// <summary>how often somebody came or left</summary>
+        public int Changes { get; private set; }
+        /// <summary>as far as the log says, there are two in it (who joined a lobby knows only how many were there then)</summary>
+        public bool Two => _in == 2;
+
+        public bool Read(string file, int game, bool now = false)
+        {
+            if (game != _game) { ResetFight(); (_game, _in, _to, _next, Changes) = (game, 0, 0, 0, 0); }
+            if (!now && Environment.TickCount64 < _next) return _read;
+            _next = Environment.TickCount64 + 1000;
+            _read = true;
+            try
+            {
+                using var log = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (log.Length < _to) { ResetFight(); (_in, _to) = (0, 0); }
+                log.Seek(_to, SeekOrigin.Begin);
+                var bytes = new byte[Math.Min(log.Length - _to, 64 << 20)];
+                int n = log.ReadAtLeast(bytes, bytes.Length, false), end = Array.LastIndexOf(bytes, (byte)'\n', Math.Max(0, n - 1)) + 1;   // (whole lines)
+                if (n == 0 || end == 0) return true;
+                _to += end;
+                foreach (var line in Encoding.UTF8.GetString(bytes, 0, end).Split('\n'))
+                {
+                    if (line.StartsWith("[rb] net mode: ", StringComparison.Ordinal) &&
+                        Regex.Match(line, @"^\[rb\] net mode: ([2-8]) players, this game player ([1-8]);") is { Success: true } slot)
+                    {
+                        Players = slot.Groups[1].Value[0] - '0';
+                        Local = slot.Groups[2].Value[0] - '1';
+                        if (Local >= Players) Local = -1;
+                    }
+                    if (line.StartsWith("[rb] mastery: a match's first fight:", StringComparison.Ordinal))
+                        Stocks = Regex.IsMatch(line, @", [1-9][0-9]? stocks each,");
+                    if (!line.StartsWith("[net] ", StringComparison.Ordinal)) continue;
+                    if (Regex.IsMatch(line, @"^\[net\] relay: .+ joined room \S+ as ")) { _in++; Changes++; }
+                    else if (Regex.IsMatch(line, @"^\[net\] relay: .+ left room \S+\s*$")) { _in--; Changes++; }
+                    else if (Regex.Match(line, @"^\[net\] joined room .+ \((\d+) players\)") is { Success: true } m) { _in = int.Parse(m.Groups[1].Value); Changes++; }
+                    else if (line.StartsWith("[net] ldn: disconnected", StringComparison.Ordinal)) Changes++;
+                }
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return _read = false; }
+        }
+    }
+
+    public sealed partial class Engine
+    {
+        // Who came last into the lobby of this PC's running game, or whose lobby it went into: their address, and what the
+        // game's log said until then. As soon as anybody else comes or leaves it is not certain who fights whom, and nobody fades.
+        string _beside = "";
+        GameId? _besideIn;
+        int _besideAt;
+        readonly LobbyLog _lobbyLog = new();
+
+        [SupportedOSPlatform("windows")]
+        public Near.Scene SoundScene(Near near, bool spatial)
+        {
+            if (!_private || _ours is not { } game ||
+                !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game.Pid)) return Near.Scene.None;
+            var scene = near.Capture(game.Pid, _lobbyLog.Local, _lobbyLog.Players, _lobbyLog.Stocks, spatial);
+            if (Group != null) return scene;
+            if (PlaysWith(Talk.With) == 0) return Near.Scene.None;
+            if (scene.Local >= 0 && _lobbyLog.Players == 2) return scene;
+            // A two-person lobby without an assigned rollback slot can still use the original distance-only fade.
+            return Near.Scene.None;
+        }
+
+        void Beside(string code)
+        {
+            if (_ours is not { } game || AddressOf(code, _port) is not { } at) return;
+            (_besideIn, _beside) = (game, at.Address.ToString());
+            _lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game.Pid, true);
+            _besideAt = _lobbyLog.Changes;
+        }
+
+        DateTime _cameIn;   // when somebody from outside was last in a lobby of this PC: its port is open, whatever the router says
+        string PortSays() => DateTime.UtcNow - _cameIn < TimeSpan.FromHours(12) ? "open" : !Data.Ports ? "-"
+            : _ports.State switch { PortState.Open => "open", PortState.Taken or PortState.Shared => "shut", _ => "-" };
+
+        /// <summary>the running game with one other player in this PC's or their lobby, whether both ports are open (PortMark); game 0: none</summary>
+        public (int Game, int Mark) OpenPort()
+        {
+            if (_ours is not { } game || _besideIn != game || !IPAddress.TryParse(_beside, out var ip) || !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game.Pid) || !_lobbyLog.Two || _lobbyLog.Changes != _besideAt) return (0, 0);
+            bool mine = Hosts(out _), outside = PrivatePlay.Reachable(_beside);   // (who is inside a lobby came through its host's port: better than any router's word. Not so in one home)
+            if (mine && outside) _cameIn = DateTime.UtcNow;
+            return (game.Pid, PortMark.Of(PortSays(), !mine && outside ? "open" : _presence?.PortOf(ip) ?? "-"));
+        }
+
+        /// <summary>the game in which that friend plays with this PC, 0: none that is known of</summary>
+        public int PlaysWith(string friend) => _ours is { } game && _besideIn == game && Data.Find(friend) is { Code.Length: > 0 } f && AddressOf(f.Code, _port) is { } at && _beside == at.Address.ToString()
+            && _lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game.Pid) && _lobbyLog.Two && _lobbyLog.Changes == _besideAt ? game.Pid : 0;
+    }
+}

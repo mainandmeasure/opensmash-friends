@@ -19,9 +19,15 @@ namespace OpenSmash.FriendsCore
         public bool Away { get; set; }   // online, but nobody is at the PC: Zzz
         public bool Favorite { get; set; }
         public ulong SteamId { get; set; }
+        public string SteamAsk { get; set; } = "";   // the open question whether an account is theirs, and what Steam calls it
+        public string SteamName { get; set; } = "";
         public bool AddSteam { get; set; }   // their account is known, and not on this player's Steam list
         public int Unread { get; set; }
         public string Ask { get; set; } = "";       // the question about them that is open: a yes or no names it
+        public string Report { get; set; } = "";    // how it goes on their PC, in a word or two
+        public bool ReportOpens { get; set; }       // ... and there is one to read
+        public bool ReportBad { get; set; }
+        public string Sends { get; set; } = "";     // reports of this PC go to them: "" (never asked for), asked, yes, no
         public string Picture { get; set; } = "";   // a fighter, "#..." a picture of their own, or ""
     }
 
@@ -64,10 +70,15 @@ namespace OpenSmash.FriendsCore
         public bool Tray { get; set; }
         public bool Ports { get; set; }
         public bool Sound { get; set; }
+        public bool OnlineNotes { get; set; }
         public bool GameChat { get; set; }
+        public bool Collect { get; set; }     // reports of friends' PCs
+        public string ReportAsk { get; set; } = "";   // the friend who asked for reports and has no answer yet
+        public string ReportCode { get; set; } = "";  // the address that this is about: goes back with the answer
         public string Router { get; set; } = "";      // one of PortState
         public bool SteamFind { get; set; }
         public bool SteamAsked { get; set; }
+        public string SteamHow { get; set; } = "";   // how adding by itself stands, and what it still needs
         public ulong SteamMe { get; set; }   // the account that this is about: goes back with the answer
         public string Version { get; set; } = "";      // of this add-on
         public string Update { get; set; } = "";       // "checking", "loading" or "installing"
@@ -77,6 +88,10 @@ namespace OpenSmash.FriendsCore
         public bool AutoUpdate { get; set; }
         public bool Mods { get; set; }
         public string CallId { get; set; } = "";
+        public string VoiceRoom { get; set; } = "";
+        public bool GroupOn { get; set; }
+        public bool GroupMuted { get; set; }
+        public string GroupNames { get; set; } = "";
         public string CallWith { get; set; } = "";
         public string Call { get; set; } = "";        // one of CallState, "" when there is none
         public bool Clip { get; set; }

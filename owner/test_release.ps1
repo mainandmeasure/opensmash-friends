@@ -11,8 +11,12 @@ try {
     New-Item -ItemType Directory $repo, "$box\bin" -Force | Out-Null
     foreach ($d in 'friends_addon', 'owner') { robocopy "$(Split-Path $PSScriptRoot)\$d" "$repo\$d" /E /XD bin obj out app kept work __pycache__ /NFL /NDL /NJH /NJS /NP | Out-Null }
     Copy-Item "$(Split-Path $PSScriptRoot)\.git*" $repo -Exclude .git
+    # The fixture starts before the first signed release, even when run from a configured later version.
+    [IO.File]::WriteAllText("$repo\friends_addon\version.txt", "3.0.0`r`n")
+    [IO.File]::WriteAllText("$repo\friends_addon\update_source.json", '{"repo":"","keys":[]}')
     Set-Content "$box\bin\gh.cmd" "@echo %*>>`"$box\gh.txt`"" -Encoding ASCII
     $env:PATH = "$box\bin;$env:PATH"; $env:OPENSMASH_FRIENDS_KEY_PASS = 'a test password'
+    if ((Get-Command gh -ErrorAction Stop).Source -ne "$box\bin\gh.cmd") { throw "test gh was not selected" }
     & git.exe init -q --bare "$box\origin.git"; & git.exe -C $repo init -q -b main; & git.exe -C $repo remote add origin "$box\origin.git"
     Set-Content "$box\notes.txt" "Voice is clearer.`r`nMore." -Encoding UTF8
     Release '' '-Version', '3.0.1', '-Notes', "$box\notes.txt"; Check ($code -eq 1 -and $said -match '-Setup') 'no key yet: it says what to do first'

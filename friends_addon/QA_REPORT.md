@@ -1,30 +1,29 @@
-# OpenSmash Friends 3: QA report (launcher 0.6.3, game 13.0.5, 2026-12-22, after review round 17)
+# OpenSmash Friends 3.1.0 QA record
 
-Three kinds of evidence, kept apart: **packaged** = a test in this ZIP anyone can run again; **real game** = seen in hidden runs of the real 13.0.5 game on one PC, the scripts are not packaged; **unverified** = needs two PCs or a real event.
+Local Windows testing on 2026-12-23. The counts below refer to successful checks within each run. Suites overlap. Earlier failures were investigated and superseded by the indicated reruns.
 
-## Packaged tests
-All run on this source, on one PC.
+## Friends and launcher baseline
 
-| Suite | Result |
-|---|---|
-| Companion with its clipboard part (`Tests.dll ... clipboard`) | 127 of 127 |
-| Starts, pipe, invites, evidence (`... starts`) | 49 of 49 |
-| Which game is closed, and when (`... starts close`) | 17 of 17 |
-| Messages, calls, router (`... talk`) | 60 of 60 |
-| Steam names, introductions, modded fighters (`... steam`) | 59 of 59 |
-| BEST SETUP (`... tune`) | 44 of 44 |
-| Updates: signature, package, download, when (`... ota`) | 37 of 37 |
-| Updates: real builds, good / bad / stop (`test_ota.ps1`) | 10 of 10 / 5 of 5 / 10 of 10 |
-| Setup by hand over an older version (`test_update.ps1`) | 34 of 34 |
-| The owner's release script (`owner\test_release.ps1`) | 21 of 21 |
-| Menu walk against a made-up game (`test_route.cmd`) | 58 of 58 |
-| Invite cards and presses on the page (`tests\cards`) | 24 of 24 |
-| Patcher | 12 of 12 |
-| Setup, good / bad part | 33 of 33 / 7 of 7 |
-| Steam entry on made-up Steam folders (`test_steam.ps1`) | 47 of 47 |
-| Private lobby with the game's real relay code (`test_private_lobby.py`) | 7 of 7 |
+Before adding stereo group audio, the main suite passed 113 checks. The clipboard variant passed 128 and skipped the tray-close check while the launcher was open. That check passed in the main run. Steam and modded-lobby recovery passed 61 checks with the launcher closed. The Steam script passed 47 after it was changed to refuse folders in the executable backup paths. Launch and close tests passed 49 and 17. Other passing checks included setup tuning (44), manual updates (34), patcher (12), private lobby (7), reports (48), sounds (24) and the mock release process (22). These tests used temporary copies and stand-ins.
 
-All but the last use a stand-in program instead of the game and addresses 127.0.0.x. They test this add-on, not the internet and not the real game's menus.
+## Voice candidate and update tests
+
+- Calls, networking, audio and proximity defaults passed 86 checks. Simulated group audio passed 15. A focused Astra review found that duplicate fighter slots could let queued audio through a KO. A regression test failed before the fix and passed after it, including leave and rejoin. Three local UDP participants covered joining, muting, hearing others during a KO, respawning and leaving.
+- Cards passed 33 checks and pictures passed eight. The layout test rendered multiple sizes. Physical microphone, speaker selection and stereo perception still need human confirmation.
+- Two long loopback rehearsals passed 56 checks for two current peers and 47 for a current peer and 3.0.1. They used isolated stand-ins. Under deliberately corrupted traffic the old client displayed three damaged chat messages and two current clients displayed none.
+- Setup passed 33 normal and seven failure checks. Its failure fixture omitted the report script. After adding the script to the fixture, a focused check verified that the real Install.cmd wrote a report and exited with code 1 when given a simulated failed build.
+- Update discovery and validation passed 37 checks. Update builds passed ten normal and five failure checks. All ten interruption and recovery checks passed.
+- The first hidden 13.0.5 game benchmark showed a one-frame KO followed by 61 standby frames before respawn. The corrected route covers both states. The route suite passed 69 checks including standby, rebirth and final stock. A second real-game benchmark showed two KOs. Each set the KO mask for 21 consecutive samples (about one second) and cleared it on respawn. This checks telemetry. The end-to-end audio tests used simulated voices.
+
+## Before publication
+
+Use SMOKE_TEST.md with consenting players on separate PCs for private direct calls, teams and free-for-all. Verify player-to-fighter assignment, group reachability over real networks, panning, stock exhaustion while other fighters keep playing, next-match recovery, push-to-talk and manual mute. Unknown or stale game data can limit these features. Review the exact signed package before installing or publishing.
+
+---
+
+## Historical evidence from earlier versions
+
+The following notes refer to the earlier builds and retain their original context.
 
 ## Round 6: what was wrong, what is done, how it is tested
 | # | Fix | Test |

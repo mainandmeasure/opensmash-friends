@@ -25,12 +25,17 @@ namespace OpenSmash.FriendsCore
         void Asks(string slot, string id, string name, string code, string title, string text, string yes);   // someone wants to be added, or a friend has another address
         void Renamed(string before, string name);
         void EndAsk(string slot);
+        void AsksReport(string friend, string code);   // whether reports of this PC may go to them, at that address
+        void EndReport(string friend);
+        (string Microphone, bool Blocked, bool Notices) Health();   // Blocked: by Windows' privacy settings
+        void OpenVoice();
         void CloseChat(string friend);   // removed or blocked: nothing more is written to them from an open window
         void Changed();
         void CopyPrivate(string text);   // (throws ExternalException when the clipboard is busy)
         string ReadClipboard();
         void Open(string url);
         void Notify(Invite invite);
+        void CameOnline(string friend);   // after some minutes offline
         void EndNotice(string id);
         void Listen(bool clipboard);
         void GameStarted(int process);
@@ -149,6 +154,8 @@ namespace OpenSmash.FriendsCore
         bool Stale(string code) => !_asked.TryGetValue(code, out var t) || DateTime.UtcNow - t > TimeSpan.FromMinutes(1);
         bool IsHosting(string code) => !Stale(code) && _hosting.TryGetValue(code, out var up) && up == true;
 
+        /// <summary>their PC never answered: it does so only for those in its own list</summary>
+        bool Waits(Friend f) => f.Code.Length > 0 && f.By.Length == 0 && f.Seen == null && f.Theirs.Length == 0 && !IsOnline(f.Code) && !IsHosting(f.Code);
         bool IsAway(string code) => _presence != null && AddressOf(code, _port) is { } to && _presence.AwayOf(to.Address) && _presence.StateOf(to.Address) == "idle";
 
         string StateOf(string code)
@@ -170,21 +177,25 @@ namespace OpenSmash.FriendsCore
             }
             bool playing = _playing;
             var invite = _invites.LastOrDefault();
+            var asks = Data.List.FirstOrDefault(f => f.Sends == "asked" && f.By.Length == 0);   // (reports)
             var v = new FriendsView
             {
                 Friends = Data.Sorted().OrderByDescending(f => IsHosting(f.Code) || IsOnline(f.Code) ? IsAway(f.Code) ? 1 : 2 : 0).Select(f => new FriendRow
                 {
-                    Name = f.Name, Code = f.Code, Note = f.Note, Room = f.Room, Favorite = f.Favorite, SteamId = f.SteamId, AddSteam = f.SteamId != 0 && _steam != null && !OnSteam(f.SteamId), Unread = Talk.Unread(f.Name), Picture = f.Picture,
+                    Name = f.Name, Code = f.Code, Note = f.Note, Room = f.Room, Favorite = f.Favorite, SteamId = f.SteamId, AddSteam = f.SteamId != 0 && _steam != null && !OnSteam(f.SteamId), Unread = Talk.Unread(f.Name), Picture = f.Picture, SteamAsk = SteamAsked(f)?.Id ?? "", SteamName = SteamAsked(f) is { } sq ? SteamName(sq.Steam) : "", Report = ReportOf(f), ReportOpens = f.Report.Length > 0, ReportBad = f.ReportBad > 0, Sends = f.Sends,
                     State = StateOf(f.Code), Up = f.Code.Length > 0 && (IsHosting(f.Code) || IsOnline(f.Code)), Away = IsAway(f.Code),
-                    Detail = string.Join("  ·  ", new[] { f.Code.Length > 0 ? f.Code : "no address yet", f.By.Length > 0 ? "address from " + f.By + "'s PC" : "", f.Seen is DateTime seen && !IsOnline(f.Code) && !IsHosting(f.Code) ? "last online " + Ago(seen) : "", f.LastPlayed is DateTime t ? "played " + When(t) : "",
+                    Detail = string.Join("  ·  ", new[] { f.Code.Length > 0 ? f.Code : "no address yet", f.By.Length > 0 ? "address from " + f.By + "'s PC" : "", Waits(f) ? "waits for their ACCEPT" : "", f.Seen is DateTime seen && !IsOnline(f.Code) && !IsHosting(f.Code) ? "last online " + Ago(seen) : "", f.LastPlayed is DateTime t ? "played " + When(t) : "",
                         f.Days > 0 ? f.Days == 1 ? "1 day together" : f.Days + " days together" : "", f.Note }.Where(x => x.Length > 0)),
                 }).ToList(),
                 Recent = Data.History.Select(h => new FriendRow { Name = h.Name, Code = h.Code, Detail = $"{h.How}  ·  {When(h.Seen)}" + (Data.Find(h.Name) != null ? "  ·  friend" : ""),
                     Ask = _askers.Values.FirstOrDefault(a => a.Code == h.Code && string.Equals(a.Name, h.Name, StringComparison.OrdinalIgnoreCase) && Array.IndexOf(Questions, h.How) == QuestionOf(a.Kind))?.Id ?? "" }).ToList(),
                 Blocked = Data.Blocked.Select(b => new FriendRow { Name = b, Detail = "hidden from recent players" }).ToList(),
-                Steam = (_steam ?? new()).Select(s => new FriendRow { Name = s.Name, SteamId = s.Id, Detail = "Steam friend" + (Data.List.FirstOrDefault(x => x.SteamId == s.Id) is { } mine ? mine.Code.Length > 0 ? "  ·  in your list" : "  ·  in your list, no address yet: SEND MY CODE" : "") }).ToList(),
+                Steam = (_steam ?? new()).Select(s => new FriendRow { Name = s.Name, SteamId = s.Id, Detail = Data.List.FirstOrDefault(x => x.SteamId == s.Id) is not { } mine ? "not added yet" : mine.Code.Length > 0 ? "in your friends" : "waits for their code: they paste yours, or send you theirs", State = Data.List.FirstOrDefault(x => x.SteamId == s.Id) is not { } its ? "" : its.Code.Length > 0 ? "FRIEND" : "WAITING", Up = Data.List.Any(x => x.SteamId == s.Id && x.Code.Length > 0) }).ToList(),
+                SteamHow = SteamHow(),
+                Collect = Data.Collect, ReportAsk = asks?.Name ?? "", ReportCode = asks?.Code ?? "",
                 Tune = _tune, Pc = _pc?.ToString() ?? "",
-                Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, GameChat = Data.GameChat, Router = _ports.State.ToString(),
+                Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, OnlineNotes = Data.OnlineNotes, GameChat = Data.GameChat, Router = _ports.State.ToString(),
+                VoiceRoom = _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames,
                 CallWith = Talk.With, CallId = Talk.Number, Call = Talk.State == CallState.None ? "" : Talk.State.ToString(), Clip = Data.SmartInvites, ClipAsked = Data.SmartInvitesAsked,
                 Playing = playing, Running = playing || _starting ? _running : "", CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost,
                 InviteId = invite?.Id ?? "", InviteFrom = invite?.Name ?? "", LastMatch = _lastMatch, MyCode = MyCode(), MyName = MyName(), MyPicture = MyPicture(),
@@ -261,7 +272,7 @@ namespace OpenSmash.FriendsCore
             }
             _unknown = 0;
             if (id != null && id == mine) _ours = id;   // (also for a companion that was started during the lobby)
-            else if (Next(one, id))
+            else if (id != null && Next(one, id))
             {   // (its settings menu started it again: the same lobby)
                 _ours = id;
                 if (_entering is { } e) _entering = e with { Game = id };
@@ -289,6 +300,7 @@ namespace OpenSmash.FriendsCore
                 game.Exited += (s, e) => _home.Post(async _ =>
                 {
                     if (_game != game) return;
+                    HowItEnded(game);
                     if (int.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_SLOW"), out int slow)) await Task.Delay(slow);   // (tests: Windows' word of the end comes late)
                     await LookAtProof(game);
                     if (_game != game) return;
@@ -331,6 +343,7 @@ namespace OpenSmash.FriendsCore
             ReadLogs();
             if (_private && _ours != null && _agreed) RollbackAgreed();
             _agreed = false;
+            LeaveVoice(); _voiceRoom = _voiceId = "";
             _private = false;
             _ours = null;
             _entering = null;
@@ -370,6 +383,8 @@ namespace OpenSmash.FriendsCore
         }
 
         /// <summary>every 10 s: presence, and invites that waited for a game to end</summary>
+        readonly Arrivals _arrivals = new();
+
         public void Tick()
         {
             if (_disposed) return;
@@ -391,7 +406,7 @@ namespace OpenSmash.FriendsCore
             if (!playing || _portsHeld) _ = OpenPorts();   // (beside a game only the renewal: some routers grant a few minutes, and a session can outlast two hours)
             if (!playing) { Mirror(); _ = FirstTune(); }
             else { LookIn(); PauseUpdate(); }
-            if (!Data.Online) { _presence?.Dispose(); _presence = Talk.Line = null; }
+            if (!Data.Online) { LeaveVoice(); _presence?.Dispose(); _presence = Talk.Line = null; _arrivals.Clear(); }
             else
             {
                 if (_presence == null)
@@ -399,7 +414,7 @@ namespace OpenSmash.FriendsCore
                     {
                         _presence = new Presence(_port, ip => _ips.Contains(ip.ToString())) { Unsure = ip => _unsure.Contains(ip.ToString()) };
                         _presence.Invited += r => _home.Post(_ => GotInvite(r), null);
-                        _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
+                        _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (w.Kind is "ask" or "rep") Reported(w); else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
                         Talk.Line = _presence;
                     }
                     catch (SocketException) { Message = "Online status is unavailable: UDP port " + _port + " is in use. Copied invites still work."; }
@@ -407,16 +422,20 @@ namespace OpenSmash.FriendsCore
                 {
                     _presence.State = !playing ? "idle" : _running.Length > 0 ? "hosting" : "playing";
                     _presence.Away = !playing && _shell.Away();
+                    _presence.Port = PortSays();
                     bool gone = false;
                     foreach (var f in friends)
-                        if (AddressOf(f.Code, _port) is { } at && _presence.SeenAt(at.Address) is { } seen && (f.Seen is not { } was || seen - was > TimeSpan.FromMinutes(5) || !_presence.Online(at.Address) && seen > was)) { f.Seen = seen; gone = true; }
+                        if (AddressOf(f.Code, _port) is { } at && _presence.SeenAt(at.Address) is { } seen && (f.Seen is not { } was || seen - was > TimeSpan.FromMinutes(5) || !_presence.Online(at.Address) && seen > was)) { if (f.Seen == null && f.By.Length == 0 && !playing) Message = "You and " + f.Name + " are on each other's friends list now."; f.Seen = seen; gone = true; }
                     if (gone && !playing) Save();
+                    foreach (var f in friends)   // (who comes during a match is seen on the page after it)
+                        if (AddressOf(f.Code, _port) is { } at && _arrivals.Came(f.Code, _presence.Online(at.Address), DateTime.UtcNow) && !playing && Data.OnlineNotes) _shell.CameOnline(f.Name);
                     if (!playing || _ticks % 3 == 0)   // (in a game: a third as often)
                         foreach (var f in friends)
-                            if (AddressOf(f.Code, _port) is { } to) { _presence.Ping(to); if (!playing && f.By.Length == 0) { Greet(f, to); Reveal(f, to); ShowPicture(f, to); } }
+                            if (AddressOf(f.Code, _port) is { } to) { _presence.Ping(to); if (!playing && f.By.Length == 0) { Greet(f, to); Reveal(f, to); ShowPicture(f, to); AskReport(f, to); } }
                     if (!playing) Introduce();
                 }
             }
+            VoicePulse(true);
             Talk.Tick();
             _ticks++;
             foreach (var old in _invites.Where(i => i.Expires < DateTime.UtcNow).ToList()) Drop(old);
@@ -702,6 +721,9 @@ namespace OpenSmash.FriendsCore
                     return Say(why.Length > 0 ? why : "The game closed as soon as it started. What it said is in build\\play.log.");
                 }
                 _ours = id;
+                LeaveVoice();
+                _voiceRoom = Friends.IsSecret(room) ? room : "";
+                _voiceId = _voiceRoom.Length == 0 ? "" : Guid.NewGuid().ToString("N");
                 _private = true;
                 _running = host ? "private" : "";
                 if (host) Data.KeyGame = id;
@@ -977,6 +999,7 @@ namespace OpenSmash.FriendsCore
             if (!await IsThem(whom, c.Op is "say" or "call" or "answercall" && Playing(), front)) { Changed(); return; }
             switch (c.Op)
             {
+                case "groupjoin": case "groupleave": case "groupmute": VoiceCommand(c); break;
                 case "tune": case "tunebest": case "tunescan": await DoTune(c); break;
                 case "enter": ReadTune(); if (_steam == null || c.Yes) ReadSteam(); if (!Playing()) ReadLogs(); _ = AskHosting(); break;
                 case "save": SaveFriend(c); break;
@@ -987,8 +1010,18 @@ namespace OpenSmash.FriendsCore
                     Message = card.Length == 0 ? "Your address is not known yet: press TEST PORTS, or host a lobby once." : Copy(Friends.Card(MyName(), card, _self.Id)) ? "Your friend code is copied. It holds your IP address: give it to friends only. Who adds you is asked about here." : "The clipboard is busy: try again.";
                     break;
                 case "picture": ChoosePicture(c.Pixels); break;
+                case "reports":
+                    if (friend == null) break;
+                    if (c.Yes && (friend.By.Length > 0 || c.Code != friend.Code)) Message = "The address of " + friend.Name + " changed just now: no reports go to them. REPORTS on their row turns it on.";   // (a yes is for the one who was asked about)
+                    else Sends(friend, c.Yes);
+                    break;
+                case "report": if (friend != null) await ShowReport(friend, front); break;
+                case "reportcopy": await CopyReport(); break;
+                case "voice": if (Playing()) Message = "After the game: a call goes on as it is."; else _shell.OpenVoice(); break;
+                case "voiceset": Data.Microphone = c.Name; Data.Speakers = c.Old; Data.VoiceTune = VoiceTune.Read(c.Note).ToString(); Save(); break;
+                case "collect": SwitchCollect(); Tick(); break;
                 case "favorite": if (friend != null) { friend.Favorite = !friend.Favorite; Save(); } break;
-                case "remove": if (friend != null) { NotAgain(friend); Talk.Forget(friend.Name); _shell.CloseChat(friend.Name); Data.List.Remove(friend); _coming.Remove(friend); Release(friend.Code); TidyPictures(); Save(); Save(); Tick(); } break;
+                case "remove": if (friend != null) { NotAgain(friend); Talk.Forget(friend.Name); _shell.CloseChat(friend.Name); _shell.EndReport(friend.Name); Data.List.Remove(friend); _coming.Remove(friend); TidyReports(); Release(friend.Code); TidyPictures(); Save(); Save(); Tick(); } break;
                 case "block":
                     if (c.Name.Length == 0) break;
                     if (friend != null) NotAgain(friend);
@@ -996,6 +1029,7 @@ namespace OpenSmash.FriendsCore
                     _shell.CloseChat(friend?.Name ?? c.Name);
                     Data.Block(c.Name, Data.History.FirstOrDefault(h => h.Name == c.Name)?.Code ?? "");   // (and the friend's address, when that is another)
                     foreach (var i in _invites.Where(i => i.Name == c.Name || Data.BlockedAddress(i.Code)).ToList()) Drop(i);
+                    TidyReports();
                     Save(); Save();   // (twice: nor does .bak keep what the block took away)
                     Tick();
                     if (Playing() && _running == "private") Message = c.Name + " is blocked, but whoever has the running lobby's invite can still join it. Host a new one to keep them out.";
@@ -1004,6 +1038,7 @@ namespace OpenSmash.FriendsCore
                 case "forget": Data.History.RemoveAll(h => h.Name == c.Name); Save(); break;
                 case "online": Data.Online = !Data.Online; Save(); Tick(); break;
                 case "ports": Data.Ports = !Data.Ports; Save(); await OpenPorts(true); Message = Data.Ports ? PortsSay() : "The ports opened by Friends are closed again. Your router's own rules are untouched."; break;
+                case "onlinenotes": Data.OnlineNotes = !Data.OnlineNotes; Save(); Message = Data.OnlineNotes ? "You are told when a friend comes online." : "You are not told when a friend comes online."; break;
                 case "sound": Data.Sound = !Data.Sound; Save(); Message = Data.Sound ? "Notifications play a sound (never during a match)." : "Notifications are silent."; break;
                 case "gamechat": Data.GameChat = !Data.GameChat; Save(); Message = Data.GameChat ? "Messages show over the game. Ctrl+Alt+M writes one, Ctrl+Alt+V answers a call or mutes you." : "During a match messages wait until it is over."; break;
                 case "chat": if (friend != null) _shell.OpenChat(friend.Name); break;
@@ -1096,7 +1131,7 @@ namespace OpenSmash.FriendsCore
             if (f.SteamId != 0 && !(f.Claimed && called == name)) f.Named = SteamName(f.SteamId) is { Length: > 0 } steam ? steam != name : f.Named || called.Length > 0 && called != name;   // (another name than Steam's stays)
             if (called.Length > 0 && called != name) { if (f.Plays.Length == 0) f.Plays = called; Renamed(called, name); }
             f.Code = Friends.CodeOf(c.Code);
-            if (f.Code != before) { f.By = ""; f.Theirs = ""; f.KnownAs = ""; if (f.Claimed) { f.SteamId = 0; f.Claimed = false; } Release(before); }
+            if (f.Code != before) { f.By = ""; f.Theirs = ""; f.KnownAs = ""; if (f.Claimed) { f.SteamId = 0; f.Claimed = false; } Release(before); NoReports(f); }
             if (c.Claim && Link(f, c.SteamId, false)) f.Named = SteamName(f.SteamId) is { Length: > 0 } card && card != name;   // (a friend code's account: asked about when their PC says it too)
             if (c.Id.Length > 0 && _askers.Values.FirstOrDefault(a => a.Id == c.Id && a.Code == f.Code && a.Kind == "new") is { Steam: not 0 } q && Link(f, q.Steam, false)) Data.NoAuto.Remove(q.Steam);   // (ADD FRIEND on somebody who asked: with the account they name, which is asked about by itself when their PC says it too)
             if (f.Code.Length > 0) { Data.Refused.Remove(f.Code); _shell.EndAsk(f.Code); }
@@ -1131,6 +1166,7 @@ namespace OpenSmash.FriendsCore
 
         public void Dispose()
         {
+            LeaveVoice();
             Talk.Hang();
             _disposed = true;
             _net?.Cancel();

@@ -16,6 +16,72 @@ using OpenSmash.FriendsCore;
 
 namespace OpenSmash.Launcher
 {
+    // Text that fits: a name is cut with "..." where its room ends, and its emojis are drawn with the font that has them
+    // (GDI+ shows boxes for them in any other).
+    static class FriendWords
+    {
+        static readonly Dictionary<float, Font> Emojis = new();
+
+        static Font Emoji(float px)
+        {
+            if (!Emojis.TryGetValue(px, out var f)) Emojis[px] = f = new Font("Segoe UI Emoji", px, FontStyle.Regular, GraphicsUnit.Pixel);
+            return f;
+        }
+
+        static bool IsEmoji(string element) => char.IsSurrogate(element[0]) || element[0] is >= '\u2600' and <= '\u27bf' && element[0] != '\u2605';
+
+        static IEnumerable<string> Elements(string text)
+        {
+            var e = System.Globalization.StringInfo.GetTextElementEnumerator(text);
+            while (e.MoveNext()) yield return e.GetTextElement();
+        }
+
+        /// <summary>without emojis, for where they cannot be drawn</summary>
+        public static string Plain(string text) => string.Join(" ", string.Concat(Elements(text).Where(e => !IsEmoji(e))).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+        static List<(string Text, bool Emoji)> Runs(string text)
+        {
+            var runs = new List<(string Text, bool Emoji)>();
+            foreach (var element in Elements(text))
+            {
+                bool emoji = IsEmoji(element);
+                string shown = emoji ? element.Replace("\u200d", "").Replace("\ufe0f", "") : element;
+                if (runs.Count > 0 && runs[^1].Emoji == emoji) runs[^1] = (runs[^1].Text + shown, emoji);
+                else runs.Add((shown, emoji));
+            }
+            return runs;
+        }
+
+        public static float Width(Graphics g, string text, Font f, float spacing = 0) =>
+            Runs(text).Sum(r => r.Emoji ? g.MeasureString(r.Text, Emoji(f.Size), 100000, Theme.Typo).Width : Theme.TextWidth(g, r.Text, f, spacing));
+
+        public static string Fit(Graphics g, string text, Font f, float room, float spacing = 0)
+        {
+            if (Width(g, text, f, spacing) <= room) return text;
+            var elements = Elements(text).ToList();
+            int low = 0, high = elements.Count;
+            while (low < high)
+            {
+                int half = (low + high + 1) / 2;
+                if (Width(g, string.Concat(elements.Take(half)) + "\u2026", f, spacing) <= room) low = half; else high = half - 1;
+            }
+            return string.Concat(elements.Take(low)).TrimEnd() + "\u2026";
+        }
+
+        /// <summary>as Theme.Label, in no more than the room</summary>
+        public static void Label(Graphics g, string text, Font f, Color color, float x, float y, float h, float room)
+        {
+            foreach (var (run, emoji) in Runs(Fit(g, text, f, room)))
+            {
+                if (!emoji) { x += Theme.Label(g, run, f, color, x, y, h); continue; }
+                var (cap, top) = Theme.Caps(f);
+                using var ink = new SolidBrush(color);
+                g.DrawString(run, Emoji(f.Size), ink, x, y + (h - cap) / 2 - top, Theme.Typo);
+                x += g.MeasureString(run, Emoji(f.Size), 100000, Theme.Typo).Width;
+            }
+        }
+    }
+
     static class Avatar
     {
         const string Pack = "opensmash-fighter-icons.zip";
@@ -103,15 +169,17 @@ namespace OpenSmash.Launcher
             }
             else
             {
-                string first = name.Trim() is { Length: > 0 } n ? System.Globalization.StringInfo.GetNextTextElement(n).ToUpperInvariant() : "?";
+                // (the first letter or number; a name of emojis alone shows its first one)
+                string first = name.FirstOrDefault(char.IsLetterOrDigit) is var c && c != 0 ? char.ToUpperInvariant(c).ToString() : name.Trim() is { Length: > 0 } n ? System.Globalization.StringInfo.GetNextTextElement(n) : "?";
+                using var sign = new Font("Segoe UI Emoji", letter.Size, FontStyle.Regular, GraphicsUnit.Pixel);
                 using var ink = new SolidBrush(a(there ? Theme.Text : Theme.Dim));
                 using var middle = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
-                g.DrawString(first, letter, ink, new RectangleF(x, y, size, size), middle);
+                g.DrawString(first, char.IsLetterOrDigit(first, 0) ? letter : sign, ink, new RectangleF(x, y, size, size), middle);
             }
             g.Restore(state);
             state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var pen = new Pen(a(line), Math.Max(1, size / 32))) g.DrawPath(pen, shape);
+            using (var pen = new Pen(a(line), Math.Max(1, size / 26))) g.DrawPath(pen, shape);
             g.Restore(state);
         }
     }
@@ -181,6 +249,8 @@ namespace OpenSmash.Launcher
             Add("fighter", "USE MY FIGHTER", Theme.Bg3).Click += (_, _) => { Pixels = ""; DialogResult = DialogResult.OK; };
             _save = Add("save", "SAVE", Theme.Accent2);
             _save.Enabled = false;
+            _save.EnabledChanged += (_, _) => _save.Visible = _save.Enabled;
+            _save.Visible = false;   // (nothing chosen yet: a dead button's words cannot be read)
             _save.Click += (_, _) => { Pixels = Convert.ToBase64String(Result()); DialogResult = DialogResult.OK; };
             Controls.Add(rows);
             KeyPreview = true;

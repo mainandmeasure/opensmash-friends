@@ -213,6 +213,38 @@ int main(void) {
     begin("host", "TitleScene"); run(1); end("one"); end("two"); Check(removes == 2 && !SAID("two"), "ending twice is ending once");
     begin("host", "TitleScene"); run(3); remove_says = 0; end("x"); found(1, HOST_ADDRESS, 9); scanning_then = -1; scan();
     Check(SAID("only passes on") && scanning_then == 0 && read1(0x49) == 0x49 && !rooms.count, "a callback that cannot be turned off is said, and passes everything on unchanged");
+
+    /* proximity voice: two made-up fighters */
+    {
+        uint8_t *m = VirtualAlloc(NULL, 0x40000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        uint64_t b = (uint64_t)(uintptr_t)m, mgr = b + 0x100, impl = b + 0x200, table = b + 0x400, pos = b + 0x500;
+        #define P8(at, v) (*(uint64_t *)(uintptr_t)(at) = (v))
+        uint32_t *code = (uint32_t *)(uintptr_t)pos;
+        fighters = b; P8(b, mgr); P8(mgr, impl); P8(table + 0x60, pos); code[0] = 0x9100c000; code[1] = 0xd65f03c0;   /* add x0, x0, #0x30; ret */
+        Spatial snap;
+        Check(sizeof(Near) == 80 && offsetof(Near, frame) == 8 && offsetof(Spatial, xy) == 8, "OSN2 shared layout");
+        near_sample(&snap); Check(!snap.present, "distance: no fight, nothing said");
+        m[0x200 + 0xd2] = 1;
+        for (int i = 0; i < 2; i++) {
+            uint64_t e = b + 0x1000 + 0x8000 * i, o = b + 0x700 + 0x100 * i, boma = b + 0x900 + 0x100 * i, posture = b + 0xb00 + 0x100 * i;
+            P8(impl + 0x20 + 8 * (i ? 5 : 0), e); P8(e + 0x4150, 1); P8(e + 0x4160, o); P8(o + 0x20, boma); P8(boma + 0x38, posture); P8(posture, table);
+            ((float *)(uintptr_t)(posture + 0x30))[0] = i ? 30.0f : -90.0f; ((float *)(uintptr_t)(posture + 0x30))[1] = i ? 160.0f : 0.0f;
+        }
+        near_sample(&snap);
+        Check(snap.present == 33 && snap.positioned == 33 && snap.xy[0][0] == -90 && snap.xy[5][0] == 30 && snap.xy[5][1] == 160, "sparse fighter slots and signed positions");
+        P8(b + 0x900 + 0x40, b + 0x36000); P8(b + 0x1000 + 0xf8, b + 0x37000);
+        m[0x36098] = 0xb5; m[0x370d8] = 2; near_sample(&snap);
+        Check(snap.dead == 1 && !snap.out, "stock lost, waiting to respawn");
+        m[0x36098] = 0xd6; m[0x36099] = 1; near_sample(&snap);
+        Check(snap.dead == 1 && !snap.out, "silence continues through the standby frames before rebirth");
+        m[0x36099] = 0; m[0x36098] = 0xb6; near_sample(&snap); Check(!snap.dead && !snap.out, "respawn");
+        m[0x370d8] = 0; near_sample(&snap); Check(snap.out == 1, "final stock");
+        P8(b + 0x1000 + 0x8000 + 0x4160, 0); near_sample(&snap); Check(snap.positioned == 1, "missing body has no position"); P8(b + 0x1000 + 0x8000 + 0x4160, b + 0x800);
+        code[0] = 0xf9400000; near_sample(&snap); Check(!snap.positioned, "a place kept in another way is not guessed"); code[0] = 0x9100c000;
+        P8(impl + 0x20 + 8, b + 0x1000); near_sample(&snap); Check(snap.present == 35, "a third fighter is tracked"); P8(impl + 0x20 + 8, 0);
+        P8(b, 0x10); near_sample(&snap); Check(!snap.present, "a stale pointer is a failed read, not a fault");
+        fighters = 0; VirtualFree(m, 0, MEM_RELEASE);
+    }
     printf(bad ? "%d FAILED\n" : "ALL PASS\n", bad);
     return bad != 0;
 }

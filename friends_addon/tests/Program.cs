@@ -10,6 +10,7 @@ using OpenSmash.FriendsCore;
 
 Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STEAM", "off");
 if (!args.Contains("ota")) Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_UPDATE", "off");   // (nor is the real Steam list read)
+if (args.Contains("group")) return LobbyTests.Run();
 if (args.Contains("talk")) return await TalkTests.Run();
 Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_ROUTER", "off");   // (the real router is not asked for anything)
 string real = args[0], app = args[1], fake = args[2];
@@ -18,6 +19,8 @@ void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + 
 if (GameStart.Running()) { Console.WriteLine("a game is running: not tested"); return 3; }
 if (args.Contains("ota")) return await Otas.Run(real, app, fake);
 if (args.Contains("steam")) return await Steams.Run(app, fake);
+if (args.Contains("reports")) return ReportTests.Run();
+if (args.Contains("sounds")) return SoundTests.Run(args[0], app);   // (a real OpenSmash folder, the add-on's folder)
 if (args.Contains("tune")) return await Tunes.Run(app, args[0]);
 if (args.Contains("starts")) return await Starts.Run(app, fake, args[^1] == "starts" ? "" : args[^1]);   // (a part's name after it: only that)
 string box = Path.Combine(Path.GetTempPath(), "friends test " + Guid.NewGuid().ToString("N")[..6]), root = Path.Combine(box, "Open Smash"), data = Path.Combine(box, "data");
@@ -255,6 +258,8 @@ try
     Check(await Until(() => tab.View.Recent.Where(x => x.Code == CodeAt(4) && x.Ask.Length > 0).ToList() is [{ Name: "Zed2" }]) && !tab.View.Recent.Any(x => x.Name == "Zed") && tab.View.Friends.All(x => x.Unread == 0) && strangerHeard == 0, "another name from there: one question, in the place of the first; and nothing else of a stranger is taken or answered");
     Word(stranger, "add", "Zed"); await Until(() => tab.View.Recent.Any(x => x.Name == "Zed" && x.Ask.Length > 0));
     Do("befriend", "Zed", id: tab.View.Recent.First(x => x.Code == CodeAt(4)).Ask, code: CodeAt(4)); Check(await Until(() => Row("Zed")?.Code == CodeAt(4)) && await Until(() => strangerHeard > 0), "ADD: they are a friend with their address, and hear from me");
+    Check(Row("Zed")!.Detail.Contains("waits for their ACCEPT"), "until their PC answers it is a request that waits");
+    Say(stranger, "ping idle"); Check(await Until(() => !Row("Zed")!.Detail.Contains("waits for") && tab.View.Message.Contains("each other's friends list")), "their PC answers only friends of its own: now both have each other");
     Do("remove", "Zed"); await Until(() => Row("Zed") == null);
     using (var other = new UdpClient(new IPEndPoint(IPAddress.Parse("127.0.0.5"), port)))
     {

@@ -26,6 +26,12 @@ namespace OpenSmash.FriendsCore
         readonly ConcurrentDictionary<string, (DateTime Since, int Count)> _rate = new();
         readonly ConcurrentDictionary<string, string> _state = new();
         volatile bool _closed;
+        internal volatile LobbyVoice? Group;
+        internal void SendGroup(IPEndPoint to, byte[] packet)
+        {
+            try { if (!_closed) _udp.Send(packet, packet.Length, to); }
+            catch (Exception e) when (e is SocketException or ObjectDisposedException) { }
+        }
 
         /// <summary>what this launcher says it is doing: idle, hosting or playing</summary>
         public volatile string State = "idle";
@@ -33,6 +39,10 @@ namespace OpenSmash.FriendsCore
         public volatile bool Away;
         readonly ConcurrentDictionary<string, bool> _away = new();
         public bool AwayOf(IPAddress ip) => Online(ip) && _away.TryGetValue(ip.ToString(), out bool a) && a;
+        /// <summary>this PC's port for a lobby: open, shut, or - (not known)</summary>
+        public volatile string Port = "-";
+        readonly ConcurrentDictionary<string, string> _doors = new();
+        public string PortOf(IPAddress ip) => Online(ip) && _doors.TryGetValue(ip.ToString(), out var d) ? d : "-";
         public DateTime? SeenAt(IPAddress ip) => _seen.TryGetValue(ip.ToString(), out var t) ? t : null;
 
         public string StateOf(IPAddress ip) => Online(ip) && _state.TryGetValue(ip.ToString(), out var s) ? s : "";
@@ -59,7 +69,7 @@ namespace OpenSmash.FriendsCore
         public Func<IPAddress, bool> Unsure { get; init; } = _ => false;
         string Says(IPAddress ip) => Unsure(ip) ? "idle" : State;
 
-        public void Ping(IPEndPoint to) { Send(to, "ping " + Says(to.Address)); if (!Unsure(to.Address)) Send(to, Away ? "away" : "here", 3); }
+        public void Ping(IPEndPoint to) { Send(to, "ping " + Says(to.Address)); if (Unsure(to.Address)) return; Send(to, Away ? "away" : "here", 3); Send(to, "port " + Port, 3); }
 
         /// <summary>sends an invite, a few times over, for as long as still() is so; the friend's answer to this one, "" when
         /// none came</summary>
@@ -82,7 +92,7 @@ namespace OpenSmash.FriendsCore
 
         // ---- messages and calls (OSF3). Each has an id of its own and is answered with "got <id> <what>", like an invite.
 
-        /// <summary>kind: msg (a text), call (a new call's number), yes, no, bye (that call's number); add, key, in, move: Meet.cs; who, know, meet: Steam.cs; pic, bit: Pictures.cs</summary>
+        /// <summary>kind: msg (a text), call (a new call's number), yes, no, bye (that call's number); add, key, in, move: Meet.cs; who, know, meet: Steam.cs; pic, bit: Pictures.cs; ask, rep: Reports.cs</summary>
         public sealed record Word(IPEndPoint From, string Kind, string Id, string Text);
         public event Action<Word>? Heard;
         public const int TextMax = 800;   // (bytes: with its frame it stays in one packet)
@@ -155,6 +165,11 @@ namespace OpenSmash.FriendsCore
                     if (got.Buffer.Length <= 400 && got.Buffer.AsSpan().StartsWith("OSF3 "u8) && !TooMany("", 40)) Hear(from, Encoding.UTF8.GetString(got.Buffer).Split(' '), false);
                     continue;
                 }
+                if (got.Buffer.AsSpan().StartsWith("OSFG"u8))
+                {
+                    Group?.Receive(from, got.Buffer);
+                    continue;
+                }
                 if (got.Buffer.Length > 12 && got.Buffer[3] == 'V' && got.Buffer[0] == 'O')
                 {   // (only the one running call's, from its friend)
                     if (_call is { } c && c.To.Address.Equals(from.Address) && got.Buffer.Length <= 12 + VoiceCodec.PacketMax && got.Buffer.AsSpan(0, 12).SequenceEqual(c.Head)) c.Sound(got.Buffer[12..]);
@@ -169,6 +184,7 @@ namespace OpenSmash.FriendsCore
                 if (words[0] == "OSF3")
                 {
                     if (words.Length == 2 && words[1] is "away" or "here") _away[ip] = words[1] == "away";
+                    else if (words.Length == 3 && words[1] == "port") { if (words[2] is "open" or "shut" or "-") _doors[ip] = words[2]; }
                     else Hear(from, words, true);
                 }
                 else if (words[0] == "OSF1")
@@ -188,7 +204,7 @@ namespace OpenSmash.FriendsCore
             if (words.Length != 4 || !Regex.IsMatch(words[2], "^[0-9A-F]{16}\\z")) return;
             if (words[1] == "got") { if (_sent.TryGetValue(words[2], out var said) && said.Ip.Equals(from.Address)) said.Answer.TrySetResult(words[3]); return; }
             bool meet = words[1] is "add" or "in" or "move" || friend && (words[1] is "key" or "who" or "know" or "meet");
-            bool picture = friend && (words[1] is "pic" or "bit");
+            bool picture = friend && (words[1] is "pic" or "bit" or "ask" or "rep");
             if (!meet && !picture && !(friend && words[1] is "msg" or "call" or "yes" or "no" or "bye")) return;
             string text;
             try { text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(words[3])); } catch (Exception e) when (e is FormatException or ArgumentException) { return; }

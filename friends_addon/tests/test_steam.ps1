@@ -115,7 +115,7 @@ try {
     $t = Get-Text; $lock = [IO.File]::Open($list, 'Open', 'Read', 'Read'); Run -Account $user -Remove; $lock.Dispose(); Check ($code -eq 1 -and (Get-Text) -ceq $t -and (Test-Path "$data\steam-made.txt")) 'Restore cannot write the list: it says so, and a later one still knows what is ours'
     # the helper is changed but cannot be put in place
     Set-Content "$a\steam\built.txt" 'older'; $h0 = (Get-FileHash $exe).Hash; $null = New-Item -ItemType Directory "$exe.old\x" -Force; $lock = [IO.File]::Open($exe, 'Open', 'Read', 'Read'); Run -Account $user; $lock.Dispose()
-    Check ($code -eq 1 -and (Get-FileHash $exe).Hash -eq $h0) 'a new helper that cannot be put in place: the one before stays'
+    Check ($code -eq 1 -and $said -match 'folder occupies' -and (Test-Path -LiteralPath "$exe.old\x" -PathType Container) -and (Get-FileHash $exe).Hash -eq $h0) 'a new helper that cannot be put in place: the one before stays'
     Remove-Item "$exe.old" -Recurse -Force -ErrorAction SilentlyContinue; Run -Account $user; Check ($code -eq 0 -and (Get-Content "$a\steam\built.txt" -TotalCount 1) -ne 'older') 'and the next time it goes in'; Run -Account $user -Remove
     # which account
     Remove-Item $list; Run -Account 0; Check ($code -eq 1 -and $said -match 'signed in' -and -not (Test-Path $list)) 'nobody signed in yet: said, nothing made'

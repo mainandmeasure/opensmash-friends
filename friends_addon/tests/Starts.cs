@@ -239,12 +239,20 @@ static class Starts
 
                 // ---- the invite's end holds for JOIN LOBBY and REJOIN too
                 tab.Dispose(); procs.Last().Kill(); procs.Last().WaitForExit();
-                Put(Path.Combine(data, "friends.json"), "{\"Version\":2,\"Tray\":true,\"List\":[{\"Name\":\"Alex\",\"Code\":\"" + alex + "\",\"Room\":\"den\"}],\"LastHost\":false,\"LastCode\":\"" + alex + "\",\"LastRoom\":\"" + Secret('R') + "\",\"LastUntil\":\"" + DateTime.UtcNow.AddSeconds(25).ToString("o") + "\",\"LastAt\":\"" + DateTime.UtcNow.ToString("o") + "\"}");
-                Companion(); tab = Tab(); await Until(() => tab.Connected && tab.View.Friends.Count == 1, 20); bool can = tab.View.CanAgain;
-                hold = true; Do("again", note: "rejoin"); await Until(() => tab.View.Ask != null, 10); await Until(() => !tab.View.CanAgain, 40);   // (its question stays open over the end)
-                bool dropped = await Until(() => !Saved().Contains("p-"), 5); hold = false; if (tab.View.Ask is { } ask) Do("nothing"); if (tab.View.Ask is { } q) tab.Send(new FriendsCommand { Op = "answer", Id = q.Id.ToString(), Yes = true });
-                await Task.Delay(2500);
-                Check(can && dropped && !GameStart.Running(), "REJOIN: offered until the invite's end, not after it, and the secret leaves the list and its backup: " + tab.View.Message);
+                Put(Path.Combine(data, "friends.json"), "{\"Version\":2,\"Tray\":true,\"List\":[{\"Name\":\"Alex\",\"Code\":\"" + alex + "\",\"Room\":\"den\"}],\"LastHost\":false,\"LastCode\":\"" + alex + "\",\"LastRoom\":\"" + Secret('R') + "\",\"LastUntil\":\"" + DateTime.UtcNow.AddSeconds(90).ToString("o") + "\",\"LastAt\":\"" + DateTime.UtcNow.ToString("o") + "\"}");
+                Companion(); tab = Tab();
+                bool ready = await Until(() => tab.Connected && tab.View.Friends.Count == 1 && tab.View.NetState != FriendsState.Checking, 60);
+                bool can = ready && tab.View.CanAgain;
+                hold = true; Do("again", note: "rejoin");
+                bool askedBeforeEnd = await Until(() => tab.View.Ask != null, 10) && tab.View.CanAgain;
+                var question = tab.View.Ask;
+                bool expired = await Until(() => !tab.View.CanAgain, 100);   // (the same question stays open across the real end)
+                bool dropped = await Until(() => !Saved().Contains("p-"), 5);
+                bool held = question != null && tab.View.Ask?.Id == question.Id;
+                if (question != null) tab.Send(new FriendsCommand { Op = "answer", Id = question.Id.ToString(), Yes = true });
+                bool refused = await Until(() => tab.View.Ask == null && tab.View.Message.Contains("expired"), 10);
+                hold = false;
+                Check(can && askedBeforeEnd && expired && dropped && held && refused && !GameStart.Running(), "REJOIN: offered until the invite's end, not after it, and the secret leaves the list and its backup: " + tab.View.Message);
                 Do("again"); await Task.Delay(500); Check(!GameStart.Running(), "a late press on it starts nothing");
                 Do("join", "Alex"); await Until(() => GameStart.Running(), 15); await Until(() => Env("SSBU_NET_ROOM").Length > 0);
                 Check(Env("SSBU_NET_ROOM") == "den" && Env("OSF_ROUTE") == "menus", "JOIN LOBBY after it: the friend's own room name, and the player picks the room");

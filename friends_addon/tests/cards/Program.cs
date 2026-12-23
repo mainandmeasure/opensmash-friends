@@ -56,6 +56,9 @@ static class P
             new() { Name = "Alex", Picture = "mario", Code = "0FW00-28KKW", State = "ONLINE", Up = true, Unread = 2, Favorite = true, Detail = "0FW00-28KKW  ·  played 22 Dec 15:06  ·  3 days together" },
             new() { Name = "Bo", Picture = "link", Code = "0FW00-28KKX", State = "AWAY  ·  Zzz", Up = true, Away = true, Detail = "0FW00-28KKX" }, new() { Name = "Cy", Picture = "kirby", State = "", Detail = "no address yet" },
         } } };
+        (link.View.Friends[0].Report, link.View.Friends[0].ReportOpens, link.View.Friends[0].ReportBad, link.View.Friends[0].Sends, link.View.Friends[0].AddSteam) = ("2 PROBLEMS", true, true, "yes", true);
+        (link.View.Friends[1].Report, link.View.Friends[1].ReportOpens) = ("ALL GOOD", true); link.View.Friends[1].SteamAsk = "q1"; link.View.Friends[1].SteamName = "Bo B"; link.View.Friends[2].Report = "ASKED FOR REPORTS"; link.View.SteamHow = "AUTO-ADD is on: a Steam friend of yours who is also a friend of Alex is added by itself. Everybody else: ADD FRIEND.";
+        link.View.Steam = new() { new() { Name = "Alex", SteamId = 1, Detail = "in your friends", State = "FRIEND", Up = true }, new() { Name = "Dora", SteamId = 2, Detail = "waits for their code: they paste yours, or send you theirs", State = "WAITING" }, new() { Name = "Emil", SteamId = 3, Detail = "not added yet" } }; link.View.Collect = true; link.View.Version = "3.1.0"; link.View.LastMatch = "Last match: rollback active  ·  input delay 2  ·  ping 31 ms";
         var page = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.FriendsWindow", true)!, link, folder, SystemIcons.Application, (Action)(() => { }))!;
         using (var bmp = new Bitmap(page.ClientSize.Width, page.ClientSize.Height)) { using (var g = Graphics.FromImage(bmp)) for (int i = 0; i < 2; i++) page.GetType().GetMethod("OnPaint", All)!.Invoke(page, new object[] { new PaintEventArgs(g, page.ClientRectangle) }); bmp.Save(Path.Combine(folder, "page.png"), ImageFormat.Png); }
         TuneRow T(string key, string label, string shown, string why, bool graphics = false, string best = "") => new() { Key = key, Label = label, Now = "a", Shown = shown, Next = "b", Best = best.Length > 0 ? "c" : "a", BestShown = best, Why = why, Graphics = graphics };
@@ -66,9 +69,30 @@ static class P
             T("pacing", "G-SYNC / FREESYNC SCREEN", "FOLLOWS THE SCREEN", "YES only if the screen has it and it is on.", true), T("window", "WINDOW", "BORDERLESS", "F11 changes it in the game too.", true) };
         var its = page.GetType().GetProperty("Page")!.GetValue(page)!; var click = its.GetType().GetMethod("Click")!; click.Invoke(its, new object[] { "fr:tab:4" });
         using (var bmp = new Bitmap(page.ClientSize.Width, page.ClientSize.Height)) { using (var g = Graphics.FromImage(bmp)) for (int i = 0; i < 2; i++) page.GetType().GetMethod("OnPaint", All)!.Invoke(page, new object[] { new PaintEventArgs(g, page.ClientRectangle) }); bmp.Save(Path.Combine(folder, "setup.png"), ImageFormat.Png); }
+        void Look(string name) { using var bmp = new Bitmap(page.ClientSize.Width, page.ClientSize.Height); using (var g = Graphics.FromImage(bmp)) for (int i = 0; i < 2; i++) page.GetType().GetMethod("OnPaint", All)!.Invoke(page, new object[] { new PaintEventArgs(g, page.ClientRectangle) }); bmp.Save(Path.Combine(folder, name), ImageFormat.Png); }
+        click.Invoke(its, new object[] { "fr:tab:3" }); Look("steam.png");
+        click.Invoke(its, new object[] { "fr:tab:0" }); foreach (string more in new[] { "Dora", "Emil", "Fay" }) link.View.Friends.Add(new() { Name = more, Code = "0FW00-28KKZ", State = "OFFLINE OR UNREACHABLE", Detail = "0FW00-28KKZ" });
+        Look("many.png"); string alex = "\u001f" + "Alex" + "\u001f" + "0FW00-28KKW";
+        foreach (var id in new[] { "fr:report" + alex, "fr:reports:yes" + alex, "fr:reports:no" + alex, "fr:reportcopy" }) click.Invoke(its, new object[] { id });
+        check(link.Sent.Select(c => c.Op + "/" + c.Name + "/" + c.Yes).SequenceEqual(new[] { "enter//False", "report/Alex/False", "reports/Alex/False", "reports/Alex/True", "reportcopy//False" }), "reports: a click shows a friend's, REPORTS turns one's own off and on, COPY REPORT copies it");
+        link.Sent.RemoveRange(1, link.Sent.Count - 1); click.Invoke(its, new object[] { "fr:tab:4" }); link.Sent.RemoveAt(0);
         foreach (var id in new[] { "fr:tune:rollback:a", "fr:tunebest:net:delay=2>auto", "fr:tunebest:graphics:", "fr:tunescan" }) click.Invoke(its, new object[] { id });
         check(link.Sent.Select(c => c.Op + "/" + c.Name + "/" + c.Note).SequenceEqual(new[] { "enter//", "tune/rollback/a", "tunebest/net/delay=2>auto", "tunebest/graphics/", "tunescan//" }), "BEST SETUP is drawn, and its buttons say which setting they were drawn for");
         page.Dispose();
+        // the microphone window: this PC's devices are only counted and named, none is opened
+        var voiceType = app.GetType("OpenSmash.Launcher.Voice", true)!; var chosen = new List<string>(); bool heard = false;
+        var sound = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.VoiceForm", true)!, SystemIcons.Application, "gone", "", 1f, Delegate.CreateDelegate(typeof(Func<>).MakeGenericType(voiceType), typeof(P).GetMethod("NoVoice", All)!.MakeGenericMethod(voiceType)), (Action<string, string>)((m, o) => chosen.Add(m + "/" + o)), (Action<bool>)(on => heard = on), (Action)(() => { }), (Action<string>)(_ => { }))!;
+        T Its<T>(string name) where T : Control => (T)sound.Controls.Find(name, true)[0];
+        string Tuned() => voiceType.GetField("Tuned", All)!.GetValue(null)!.ToString()!;
+        var mics = Its<ComboBox>("microphone");
+        check(mics.SelectedIndex == mics.Items.Count - 1 && mics.Text.Contains("not plugged in") && Its<ComboBox>("speakers").SelectedIndex == 0 && mics.Items.Cast<object>().All(i => i.ToString()!.Length > 0), "microphone and speakers: this PC's are listed, a chosen one that is away stays chosen");
+        mics.SelectedIndex = 0; Its<TrackBar>("mic-volume").Value = 150; Its<TrackBar>("sense").Value = 80; Its<TrackBar>("out-volume").Value = 60; Its<CheckBox>("hear").Checked = true; Its<CheckBox>("near").Checked = false;
+        void Press(Keys k) { var a = new object[] { new Message(), k }; sound.GetType().GetMethod("ProcessCmdKey", All)!.Invoke(sound, a); }
+        void Ask() => typeof(Button).GetMethod("OnClick", All)!.Invoke(Its<Button>("key"), new object[] { EventArgs.Empty });
+        Ask(); Press(Keys.LWin); Press(Keys.V); string held = Tuned(), says2 = Its<Button>("key").Text; Ask(); Press(Keys.Escape);
+        check(chosen.SequenceEqual(new[] { "/" }) && heard && held == "150,60,80,86,0" && says2.EndsWith("HOLD V") && Tuned() == "150,60,80,0,0", "volumes, sensitivity and a key to hold are taken at once; Escape takes the key away " + held + " " + Tuned());
+        typeof(Control).GetMethod("CreateControl", All, new[] { typeof(bool) })!.Invoke(sound, new object[] { true }); using (var bmp = new Bitmap(sound.Width, sound.Height)) { using (var g = Graphics.FromImage(bmp)) g.Clear(sound.BackColor); foreach (Control c in sound.Controls[0].Controls) c.DrawToBitmap(bmp, c.Bounds); bmp.Save(Path.Combine(folder, "voice.png"), ImageFormat.Png); }
+        sound.Dispose();
         var form = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.PictureForm", true)!, All, null, new object[] { "mario", "Player", folder, 1f }, null)!;
         string tall = Path.Combine(folder, "tall.png");
         using (var bmp = new Bitmap(200, 400)) { using (var g = Graphics.FromImage(bmp)) { g.Clear(Color.Red); g.FillRectangle(Brushes.Lime, 0, 100, 200, 200); g.FillRectangle(Brushes.Blue, 0, 100, 100, 100); } bmp.Save(tall, ImageFormat.Png); }
@@ -81,6 +105,8 @@ static class P
         return 0;
     }
 
+    static T NoVoice<T>() where T : class => null!;
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -90,6 +116,7 @@ static class P
         AssemblyLoadContext.Default.Resolving += (c, n) => File.Exists(Path.Combine(app, n.Name + ".dll")) ? c.LoadFromAssemblyPath(Path.Combine(app, n.Name + ".dll")) : null;
         var type = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(app, "OpenSmash.Friends.dll")).GetType("OpenSmash.Launcher.InviteCard", true)!;
         var before = GetForegroundWindow();
+        if (args.Length > 2 && args[2] == "looks") return Looks.Draw(type.Assembly, args[1]);
         if (args.Length > 2) return Pictures(type.Assembly, args[1], Check);
         int joined = 0;
         Form Card(string who) { var f = (Form)Activator.CreateInstance(type, who, SystemIcons.Application, (Action)(() => joined++))!; f.FormClosed += (s, e) => f.Dispose(); f.Show(); Application.DoEvents(); return f; }
@@ -171,6 +198,25 @@ static class P
         Check(link.Sent.All(x => x.Name != "Cy"), "a row that moved under the mouse is not chosen");
         link.Sent.Clear(); Paint(); press = At("fr:vis"); Down("fr:vis"); link.View.Public = true; Paint(); Up(press); int flipped = link.Sent.Count; press = At("fr:host"); Down("fr:host"); Up(press);
         Check(flipped == 0 && link.Sent.Count == 1 && link.Sent[0] is { Op: "host", Note: "public" }, "MAKE PUBLIC that became MAKE PRIVATE under the mouse does nothing; HOST says which kind was shown");
+        // Group voice is opt-in, and each action belongs to the room and mute state drawn.
+        New(Row("Alex", "A-1")); link.View.VoiceRoom = "room-a"; Paint(); link.Sent.Clear();
+        Check(On("fr:groupjoin") && !On("fr:groupmute") && link.Sent.Count == 0, "group voice offers JOIN without joining automatically");
+        press = At("fr:groupjoin"); Down("fr:groupjoin"); Up(press);
+        Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "groupjoin", Id: "room-a" }, "JOIN voice sends the drawn room identity");
+        link.Sent.Clear(); Down("fr:groupjoin"); link.View.VoiceRoom = "room-b"; Paint(); Up(press);
+        Check(link.Sent.Count == 0, "changed room under a JOIN press does nothing");
+        link.View.GroupOn = true; Paint(); press = At("fr:groupmute"); Down("fr:groupmute"); Up(press);
+        Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "groupmute", Id: "room-b" }, "MUTE sends the drawn room identity");
+        link.Sent.Clear(); Down("fr:groupmute"); link.View.GroupMuted = true; Paint(); Up(press);
+        Check(link.Sent.Count == 0, "changed mute state under a press does nothing");
+        Down("fr:groupmute"); Up(At("fr:groupmute")); Down("fr:groupleave"); Up(At("fr:groupleave"));
+        Check(link.Sent.Select(c => c.Op).SequenceEqual(new[] { "groupmute", "groupleave" }) && link.Sent.All(c => c.Id == "room-b"), "UNMUTE and LEAVE keep the drawn room identity");
+        link.View.VoiceRoom = ""; Paint(); Check(!On("fr:groupjoin") && !On("fr:groupleave"), "no private voice room: no group controls");
+        link.View.Recent = new() { new() { Name = "New friend", Code = "N-1", Ask = "request-1", Detail = "wants to be your friend" } };
+        page.GetType().GetMethod("Click")!.Invoke(page, new object[] { "fr:tab:1" }); Paint(); link.Sent.Clear();
+        Check(On("fr:addrecent") && On("fr:decline"), "friend request exposes ACCEPT and DECLINE actions");
+        Down("fr:decline"); Up(At("fr:decline"));
+        Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "refuse", Name: "New friend", Code: "N-1", Id: "request-1" }, "DECLINE refuses the displayed friend request");
         win.Dispose(); Directory.Delete(root, true);
         Console.WriteLine(bad == 0 ? "ALL PASS" : bad + " FAILED");
         return bad == 0 ? 0 : 1;

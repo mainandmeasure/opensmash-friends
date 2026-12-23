@@ -17,7 +17,10 @@
  * reading of the controller and unchanged for a moment; what the press did is read again before the next one. A screen that is
  * not known gets no press. The title screen says only its name, so a dialog over it would not be seen: it gets ZR, which takes
  * it on like A does but is not the button that answers dialogs. Every kind of press has a limit, and all of it together five minutes. The player's B button ends it, from the first reading on. From the main menu on,
- * the player's other buttons wait until it has ended; at the end, however it came, they are the player's again. */
+ * the player's other buttons wait until it has ended; at the end, however it came, they are the player's again.
+ *
+ * Beside that (near_run, at the end) it tells how far apart two fighters are, for the voice of a friend who flies away. */
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -263,6 +266,79 @@ static void room_scan(Ctx *c, void *user) {
     ReleaseSRWLockExclusive(&lock);
 }
 
+/* OSN2: a read-only snapshot for the companion. No guest state is modified.
+ * Slot indices and stock counters follow hle_rb_core.c ms_info and ms_sample.
+ * Position and status layout: smash-rs app/module_accessors.rs and modules/status.rs. */
+typedef struct Spatial {
+    uint32_t at;
+    uint8_t present, positioned, dead, out;
+    float xy[8][2];
+} Spatial;
+typedef struct Near { char mark[4]; volatile LONG sequence; Spatial frame; } Near;
+static Near *near_out;
+static uint64_t fighters;
+
+/* A fighter's place, from its PostureModule: where its pos() says it is kept, when that is no more than "this + a number". */
+static int place(uint64_t entry, float at[2], int *dead) {
+    uint64_t object = 0, boma = 0, posture = 0, table = 0, pos = 0, count = 0;
+    uint32_t code[2];
+    uint8_t which = 0;
+    if (!peek(entry + 0x4150, &count, 8) || !count || count > 8 || !peek(entry + 0x5918, &which, 1) || which >= count) return 0;
+    if (!peek(entry + 0x4160 + 8 * (uint64_t)which, &object, 8) || !peek(object + 0x20, &boma, 8) || !peek(boma + 0x38, &posture, 8)) return 0;
+    /* 13.0.5 StatusModule, DEAD (one frame) and STANDBY until REBIRTH. Read only; never call guest code on this thread. */
+    uint64_t status = 0;
+    int32_t kind = -1;
+    if (peek(boma + 0x40, &status, 8) && status && peek(status + 0x98, &kind, 4)) *dead = kind == 0xb5 || kind == 0x1d6;
+    if (!peek(posture, &table, 8) || !peek(table + 0x60, &pos, 8) || !peek(pos, code, 8)) return 0;
+    if ((code[0] & 0xffc003ff) != 0x91000000 || code[1] != 0xd65f03c0) return 0;   /* add x0, x0, #n; ret */
+    if (!peek(posture + ((code[0] >> 10) & 0xfff), at, 8)) return 0;
+    return at[0] > -5000 && at[0] < 5000 && at[1] > -5000 && at[1] < 5000;
+}
+
+static void near_sample(Spatial *s) {
+    uint64_t manager = 0, impl = 0, entry[8];
+    uint8_t fight = 0;
+    memset(s, 0, sizeof *s);
+    if (!peek(fighters, &manager, 8) || !peek(manager, &impl, 8) ||
+        !peek(impl + 0xd2, &fight, 1) || !fight || !peek(impl + 0x20, entry, sizeof entry)) return;
+    for (int i = 0; i < 8; i++) if (entry[i]) {
+        int dead = 0;
+        uint64_t info = 0;
+        uint32_t stocks = 100;
+        s->present |= (uint8_t)(1u << i);
+        if (place(entry[i], s->xy[i], &dead)) s->positioned |= (uint8_t)(1u << i);
+        if (dead) s->dead |= (uint8_t)(1u << i);
+        if (peek(entry[i] + 0xf8, &info, 8) && info && peek(info + 0xd8, &stocks, 4) && !stocks)
+            s->out |= (uint8_t)(1u << i);
+    }
+}
+
+static DWORD WINAPI near_run(void *unused) {
+    (void)unused;
+    for (;;) {
+        Spatial frame;
+        near_sample(&frame);
+        frame.at = (uint32_t)GetTickCount64();
+        InterlockedIncrement(&near_out->sequence);
+        near_out->frame = frame;
+        InterlockedIncrement(&near_out->sequence);
+        Sleep(50);
+    }
+}
+
+static void near_start(void) {
+    char name[40];
+    HANDLE t, m;
+    fighters = api->address("_ZN3lib9SingletonIN3app14FighterManagerEE9instance_E");
+    if (!fighters) return;
+    snprintf(name, sizeof name, "Local\\osf_near_%lu", GetCurrentProcessId());
+    m = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Near), name);
+    if (!m || GetLastError() == ERROR_ALREADY_EXISTS || !(near_out = MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, sizeof(Near)))) return;
+    memcpy(near_out->mark, "OSN2", 4);
+    t = CreateThread(NULL, 0, near_run, NULL, 0, NULL);
+    if (t) CloseHandle(t);
+}
+
 static int same_code(uint64_t a, const uint32_t code[4]) { uint32_t now[4]; return peek(a, now, sizeof now) && !memcmp(now, code, sizeof now); }
 
 __declspec(dllexport) void mod_init(const HookApi *a) {
@@ -281,6 +357,7 @@ __declspec(dllexport) void mod_init(const HookApi *a) {
     int same = ldn_state != 0;
     for (size_t i = 0; i < sizeof CODE / sizeof *CODE; i++) same = same && same_code(CODE[i].at, CODE[i].code);
     if (!same) { say("another game version: the menus are the player's", ""); return; }
+    near_start();
     scan_id = api->install(ROOM_SCAN, room_scan, NULL, &scan_orig);
     pad_id = scan_id ? api->install(PAD_SET, pad_set, NULL, &pad_orig) : 0;
     if (!pad_id) { say("no hook: ", api->error()); end("nothing is walked"); return; }

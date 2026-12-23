@@ -37,8 +37,24 @@ static class TalkTests
             if (n > 1) for (int i = 0; i < pcm.Length; i++) { noise += Math.Pow(pcm[i] - back![i], 2); all += Math.Pow(pcm[i], 2); }
         }
         double db = 10 * Math.Log10(all / noise);
+        Check(new VoiceTune().Near == 1 && VoiceTune.Read(null).Near == 1 && VoiceTune.Read("100,100,50,0,0").Near == 0,
+              "proximity defaults on and remembers an explicit opt-out");
+        var tune = VoiceTune.Read("150,60,80,86,0"); var loud = new short[] { 20000, -20000, 100 }; VoiceTune.Louder(loud, 300); var soft = new short[] { 1000 }; VoiceTune.Louder(soft, 60);
+        Check(tune == new VoiceTune(150, 60, 80, 86, 0) && VoiceTune.Read(tune.ToString()) == tune && new[] { "", "1,2,3", "a,b,c,d,e", "-5,1,1,1,1" }.All(t => VoiceTune.Read(t) == new VoiceTune()) && VoiceTune.Read("9999,9999,9999,1,9") == new VoiceTune(300, 300, 100, 0), "volumes, sensitivity and the key to hold: kept, and nonsense is the usual setting");
+        long Told(int kind, float apart) => (long)kind << 32 | (uint)BitConverter.SingleToInt32Bits(apart); double fade = 1; var voice = Enumerable.Repeat((short)10000, 320).ToArray(); VoiceTune.Fade(voice, ref fade, .05); double after1 = fade; for (int k = 0; k < 40; k++) VoiceTune.Fade(new short[320], ref fade, .05);
+        Check(VoiceTune.Loudness(0) == 1 && VoiceTune.Loudness(80) == 1 && VoiceTune.Loudness(150) is > .4 and < .45 && VoiceTune.Loudness(190) is > .15 and < .2 && VoiceTune.Loudness(400) == .05 && VoiceTune.Loudness(double.NaN) == 1 && voice[0] == 10000 && voice[319] < 8200 && voice.Zip(voice.Skip(1)).All(p => p.First - p.Second is >= 0 and < 20) && after1 < .82 && fade == .05, "proximity voice: beside each other as always, quieter with the distance, without a click");
+        Check(Near.Of(0x314e534f, 5000, Told(1, 50), 5100) == 1 && Near.Of(0x314e534f, 5000, Told(1, 400), 5100) == .05 && Near.Of(0x314e534f, 5000, Told(2, 400), 5100) == 1 && Near.Of(0x314e534f, 5000, Told(0, 400), 5100) == 1 && Near.Of(0x314e534f, 5000, Told(1, 400), 9000) == 1 && Near.Of(1, 5000, Told(1, 400), 5100) == 1, "no fight of two, or a game that says nothing more: as loud as always");
+        Check(loud.SequenceEqual(new short[] { 32767, -32768, 300 }) && soft[0] == 600 && new VoiceTune().Gate(200) == 500 && new VoiceTune(Sense: 80).Gate(200) < 250 && new VoiceTune(Sense: 10).Gate(200) > 1000 && new VoiceTune(Sense: 100).Gate(200) < 0, "louder never overflows; more sensitive sends quieter speech");
         Check(db > 18, $"a voice comes back clearly ({db:0} dB above its noise) in {VoiceCodec.PacketMax} bytes for 20 ms");
         Check(!VoiceCodec.Unpack(new byte[7], out _, out _) && !VoiceCodec.Unpack(new byte[] { 0, 0, 0, 0, 200 }.Concat(new byte[160]).ToArray(), out _, out _) && VoiceCodec.Unpack(VoiceCodec.Quiet(9), out ushort q, out var none) && q == 9 && none == null, "broken packets are refused");
+        string lobby = Path.GetTempFileName(); var crowd = new LobbyLog(); int then;
+        void Log(string s) => File.AppendAllText(lobby, s + "\n");
+        Log("[net] relay: Me joined room p-x as 10.13.0.2"); Check(crowd.Read(lobby, 7, true) && !crowd.Two, "alone in the lobby");
+        Log("[net] relay: Bo joined room p-x as 10.13.0.3"); crowd.Read(lobby, 7, true); then = crowd.Changes; Check(crowd.Two, "two in the lobby");
+        Log("[net] relay: Bo left room p-x"); Log("[net] relay: Cy joined room p-x as 10.13.0.4"); crowd.Read(lobby, 7, true); Check(crowd.Two && crowd.Changes != then, "another two: it is seen that it is not the same friend any more");
+        Log("[net] relay: Di joined room p-x as 10.13.0.5"); crowd.Read(lobby, 7, true); Check(!crowd.Two, "three in the lobby");
+        Log("[net] joined room p-y on (x) as 10.13.0.3 (2 players)"); crowd.Read(lobby, 7, true); Check(crowd.Two, "the next lobby has two");
+        crowd.Read(lobby, 8, true); Check(!crowd.Read(lobby + ".none", 8, true) && !crowd.Read(lobby + ".none", 8), "no log: nothing is known"); File.Delete(lobby);
         var line = new VoiceQueue();
         short[] Mark(int v) => Enumerable.Repeat((short)v, VoiceCodec.Samples).ToArray();
         foreach (int n in new[] { 65534, 0, 65535, 1, 3 }) line.Put((ushort)n, Mark(n == 65534 ? 1 : n == 65535 ? 2 : n + 3));
@@ -46,6 +62,53 @@ static class TalkTests
         Check(got[0]![9] == 1 && got[1]![9] == 2 && got[2]![9] == 3 && got[3]![9] == 4 && got[4]![0] == 4 && got[4]![^1] == 0 && got[5]![9] == 6, "packets out of order are put right, also over the number's end; a lost one fades");
         for (int n = 100; n < 160; n++) line.Put((ushort)n, Mark(n));
         Check(line.Take()![0] >= 149, "after a hold-up it catches up: never more than a fifth of a second late");
+
+        // ---- OSN2: eight fighter coordinates and independent presence/death bits.
+        float[] xy = new float[16]; xy[2] = 50; xy[4] = -150;
+        var scene = new Near.Scene(0, 7, 7, 0, xy);
+        var rightVoice = scene.Mix(1); var leftVoice = scene.Mix(2);
+        Check(rightVoice.Gain == 1 && rightVoice.Pan == .5f && leftVoice.Gain is > .4f and < .45f && leftVoice.Pan == -1,
+            "OSN2: signed relative fighter positions pan right/left and distance fades each peer independently");
+        Check((scene with { Silent = 1 }).Mix(1) == (1f, 0f) && (scene with { Silent = 2 }).Mix(1) == (0f, 0f)
+            && (scene with { Silent = 2, Spatial = false }).Mix(1) == (0f, 0f),
+            "a dead local fighter still hears; a dead peer is silent even with proximity disabled");
+        Check((scene with { Positioned = 1 }).Mix(1) == (1f, 0f) && (scene with { Local = -1 }).Mix(1) == (1f, 0f)
+            && (scene with { Spatial = false }).Mix(2) == (1f, 0f), "unknown positions or local slot fall back to ordinary centered voice");
+        var balanceR = new VoiceTune.Balance(); var balanceL = new VoiceTune.Balance();
+        var signal = Enumerable.Repeat((short)10000, 320).ToArray(); int[] stereoR = new int[640], stereoL = new int[640];
+        for (int n = 0; n < 35; n++) { Array.Clear(stereoR); Array.Clear(stereoL); balanceR.Add(signal, stereoR, 1, 1); balanceL.Add(signal, stereoL, .5f, -1); }
+        Check(stereoR[638] < 100 && stereoR[639] == 10000 && stereoL[638] is >= 4900 and <= 5100 && stereoL[639] < 100,
+            "stereo balance sends positive pan right, negative pan left, and preserves relative gain");
+        Array.Clear(stereoR); balanceR.Add(signal, stereoR, 0, 0); Check(stereoR.All(v => v == 0), "dead-peer gain stops sound immediately without a smoothing tail");
+        string fightLog = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(fightLog, "[rb] net mode: 3 players, this game player 2; rollback enabled\n[rb] mastery: a match's first fight: stage 1, 3 stocks each, ready\n");
+            var fight = new LobbyLog(); fight.Read(fightLog, 91, true);
+            Check(fight.Local == 1 && fight.Players == 3 && fight.Stocks, "fight log identifies local zero-based slot and stock rules");
+            File.AppendAllText(fightLog, "[rb] mastery: a match's first fight: stage 1, timed match, ready\n"); fight.Read(fightLog, 91, true);
+            Check(!fight.Stocks, "a timed match clears the previous stock rule");
+        }
+        finally { File.Delete(fightLog); }
+        if (OperatingSystem.IsWindows())
+        {
+            int fakeProcess = int.MaxValue - Random.Shared.Next(1, 1000000);
+            using var mapping = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew("Local\\osf_near_" + fakeProcess, 80);
+            using var metadata = mapping.CreateViewAccessor(0, 80);
+            void Frame(uint tick, int sequence = 2)
+            {
+                metadata.Write(0, 0x324e534fu); metadata.Write(4, sequence); metadata.Write(8, tick);
+                metadata.Write(12, (byte)7); metadata.Write(13, (byte)7); metadata.Write(14, (byte)2); metadata.Write(15, (byte)4);
+                metadata.WriteArray(16, xy, 0, 16);
+            }
+            Frame((uint)Environment.TickCount64);
+            using var near2 = new Near(); var captured = near2.Capture(fakeProcess, 0, 3, true, true);
+            Check(captured.Present == 7 && captured.Positioned == 7 && captured.Silent == 6 && captured.XY.Length == 16 && captured.XY[4] == -150 && captured.Mix(2).Gain == 0,
+                "80-byte OSN2 layout reads masks at 12-15 and all sixteen coordinates at 16-79; stock-outs are silent");
+            Check(near2.Capture(fakeProcess, 0, 3, false, true).Silent == 2, "stock-out bit is ignored in time rules, while KO bit stays silent");
+            Frame(unchecked((uint)Environment.TickCount64 - 5000)); Check(near2.Capture(fakeProcess, 0, 3, true, true) == Near.Scene.None, "stale OSN2 metadata is discarded");
+            Frame((uint)Environment.TickCount64, 3); Check(near2.Capture(fakeProcess, 0, 3, true, true) == Near.Scene.None, "an unfinished OSN2 write is discarded");
+        }
 
         // ---- messages
         Check(Talk.Clean(" a\r\nb\u0007\u202ec ") == "a bc" && Encoding.UTF8.GetByteCount(Talk.Clean(string.Concat(Enumerable.Repeat("👩‍🚒", 400)))) is <= Presence.TextMax and > 700 && Talk.Clean(string.Concat(Enumerable.Repeat("👩‍🚒", 400))).EndsWith("👩‍🚒"), "a message is one line, and a long one ends with a whole emoji");
@@ -101,6 +164,10 @@ static class TalkTests
         // ---- away
         a.State = "idle"; a.Away = true; a.Ping(new IPEndPoint(IPAddress.Loopback, pb)); Check(await Until(() => b.AwayOf(IPAddress.Loopback) && b.StateOf(IPAddress.Loopback) == "idle"), "nobody at the PC: away");
         a.Away = false; a.Ping(new IPEndPoint(IPAddress.Loopback, pb)); Check(await Until(() => !b.AwayOf(IPAddress.Loopback)), "back again");
+        a.Port = "open"; a.Ping(new IPEndPoint(IPAddress.Loopback, pb)); Check(await Until(() => b.PortOf(IPAddress.Loopback) == "open"), "a friend's port: open");
+        a.Port = "shut"; a.Ping(new IPEndPoint(IPAddress.Loopback, pb)); Check(await Until(() => b.PortOf(IPAddress.Loopback) == "shut") && b.PortOf(IPAddress.Parse("9.9.9.9")) == "-", "then shut; of nobody else anything");
+        Check(PortMark.Of("open", "open") == 1 && PortMark.Of("open", "shut") == 2 && PortMark.Of("shut", "-") == 2 && PortMark.Of("open", "-") == 0 && PortMark.Of("-", "-") == 0, "the mark: open only when both are, shut when one is, else not known");
+        Check(Near.Fights(0x314e534f, 1000, 1L << 32, 1100) && !Near.Fights(0x314e534f, 1000, 0, 1100) && Near.Fights(0x314e534f, 1000, 0, 9000) && Near.Fights(0, 0, 0, 0), "it is never said in a fight, nor when that is not known");
 
         // ---- by OpenSmash folder: what was decided about updates; and what Steam's own entry starts
         var minds = new Friends { UpdateFailed = "3.1.0", UpdateTries = 2 }; minds.UpdatesOf(@"C:\A\friends_addon"); bool kept = minds.UpdateFailed == "3.1.0" && minds.UpdateFor.StartsWith(@"C:\A");

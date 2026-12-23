@@ -72,6 +72,13 @@ namespace OpenSmash.Launcher
             catch (Exception e) when (e is COMException or IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException or InvalidCastException or NotSupportedException or ExternalException or ArgumentException) { _no = true; return false; }
         }
 
+        /// <summary>they are not turned off in Windows</summary>
+        public static bool Works(Icon icon)
+        {
+            int setting;
+            return Ready(icon) && ((delegate* unmanaged[Stdcall]<nint, int*, int>)Slot(_notifier, 8))(_notifier, &setting) >= 0 && setting == 0;
+        }
+
         /// <summary>false: Windows does not show it. act gets the pressed button's word ("" or the first word for the notification
         /// itself), on another thread. Not popup: it only waits in the notification center.</summary>
         public static bool Show(Icon icon, string id, string title, string text, (string Label, string Word)[] buttons, string word, bool popup, bool call, Action<string> act)

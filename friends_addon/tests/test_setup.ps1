@@ -6,6 +6,7 @@ $env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot
 $box = Join-Path ([IO.Path]::GetTempPath()) "friends setup $Part $PID"
 $src = Split-Path $PSScriptRoot; $r = "$box\Open Smash"; $a = "$r\friends_addon"; $script:bad = 0
 $env:OPENSMASH_FRIENDS_DIR = "$box\data"; $env:OPENSMASH_FRIENDS_ROUTER = 'off'; $env:OPENSMASH_FRIENDS_STEAM = 'off'; $env:OPENSMASH_FRIENDS_UPDATE = 'off'; $env:OPENSMASH_FRIENDS_QUIET = '1'
+$env:OPENSMASH_FRIENDS_PORT = "$(43000 + $PID % 2000)"
 function Check($ok, $what) { if ($ok) { "PASS $what" } else { "FAIL $what"; $script:bad++ } }
 function Hash($f) { if (Test-Path $f) { (Get-FileHash $f).Hash } else { '' } }
 function Run { $script:t = [Diagnostics.Stopwatch]::StartNew(); $script:said = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$a\friends.ps1" -NoStart @args) -join ' '; $script:code = $LASTEXITCODE; $script:t.Stop() }
@@ -18,7 +19,7 @@ try {
     Copy-Item "$Root\OpenSmash.Avalonia\Core\ThemePresets.cs" "$r\OpenSmash.Avalonia\Core"
     Copy-Item "$Root\tools\install_opensmash.ps1", "$Root\tools\source_version.txt" "$r\tools"
     foreach ($d in 'core', 'ui', 'companion', 'route', 'integration', 'patcher') { robocopy "$src\$d" "$a\$d" /E /XD bin obj /NFL /NDL /NJH /NJS /NP | Out-Null }
-    Copy-Item "$src\friends.ps1", "$src\restore.ps1", "$src\update.ps1", "$src\steam.ps1", "$src\Install.cmd", "$src\version.txt", "$src\update_source.json", "$src\test_private_lobby.py" $a
+    Copy-Item "$src\friends.ps1", "$src\restore.ps1", "$src\update.ps1", "$src\steam.ps1", "$src\Install.cmd", "$src\report.ps1", "$src\version.txt", "$src\update_source.json", "$src\test_private_lobby.py" $a
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$a\update.ps1" -List | Out-Null
     Copy-Item $Official "$r\OpenSmash.exe"
     $tab = "$r\OpenSmash.Launcher\bin\Release\OpenSmash.exe"; $off = Hash $Official; $form = "$r\OpenSmash.Launcher\LauncherForm.cs"
@@ -57,7 +58,7 @@ try {
         if ($code -eq 6) {   # (else it would go on to the shortcut on this PC's desktop)
             New-Item -ItemType Directory "$a\previous-00000000" | Out-Null; Set-Content "$a\previous-00000000\undo.txt" '+nothing'
             $env:OSF_SETUP = $a; $said = (cmd /c "`"$a\Install.cmd`" placed <nul") -join ' '; $env:OSF_SETUP = $null   # (as update.ps1 calls it)
-            Check ($LASTEXITCODE -eq 1 -and $said -match 'NOT put in place' -and $said -notmatch 'Friends works' -and (Test-Path "$a\previous-00000000\undo.txt")) 'Install.cmd says so, ends with 1 and keeps the way back'
+            Check ($LASTEXITCODE -eq 1 -and $said -match 'NOT put in place' -and $said -notmatch 'Friends works' -and (Test-Path "$a\previous-00000000\undo.txt") -and (Test-Path "$a\Friends-report.txt")) 'Install.cmd reports failure, ends with 1 and keeps the way back'
             Remove-Item "$a\previous-00000000" -Recurse -Force
         }
         [IO.File]::WriteAllText("$a\companion\Program.cs", $eng.Replace('? 0 : 4;', '? 4 : 4;'))

@@ -85,17 +85,25 @@ static class Steams
         void Do(string op, string name = "", string id = "", string code = "") => tab.Send(new FriendsCommand { Op = op, Name = name, Id = id, Code = code });
         string[] Calls() { try { return File.ReadAllLines(P("calls.txt")); } catch (IOException) { return Array.Empty<string>(); } }
         void NoCalls() => File.Delete(P("calls.txt"));
+        bool Restored()
+        {
+            try { return File.ReadAllText(P("mods", "mods.json")).Trim() == "{\"hdr_only\": null}"; }
+            catch (IOException) { return false; } // the stand-in tool may still be writing
+        }
         string Room() { try { using var s = new StreamReader(new FileStream(P("build", "play.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite)); return s.ReadToEnd().Split('\n').FirstOrDefault(l => l.StartsWith("ENV SSBU_NET_ROOM="))?[18..].Trim() ?? ""; } catch (IOException) { return ""; } }
         async Task End() { Put(P("stop"), ""); await Until(() => !GameStart.Running()); await Task.Delay(300); File.Delete(P("stop")); await Until(() => !tab.View.Playing); }
         async Task<bool> Starts() => await Until(() => GameStart.Running() && tab.View.Playing && Room().Length > 0, 20);
         async Task<string> Bring(string room)
         {
+            // A failed join leaves its invite available for retry. Only accept the next room's new ID.
+            string previous = tab.View.InviteId;
             for (int i = 0; i < 40; i++)
             {   // (another lobby within 30 s of the last is held back)
                 peers[2].Send(Encoding.UTF8.GetBytes("OSF2 invite " + (0xB000 + ++ids).ToString("X16") + " " + room + " " + DateTimeOffset.UtcNow.AddMinutes(20).ToUnixTimeSeconds()), me);
-                if (await Until(() => tab.View.InviteId.Length > 0, 1)) return tab.View.InviteId;
+                string arrived = "";
+                if (await Until(() => (arrived = tab.View.InviteId).Length > 0 && arrived != previous, 1)) return arrived;
             }
-            return "";
+            throw new TimeoutException("The next distinct Steam test invite did not arrive.");
         }
         try
         {
@@ -118,9 +126,11 @@ static class Steams
             Check(await Until(() => Got(w)) && await Until(() => Asks(Code(2), "their Steam account?") is { Ask.Length: > 0 }) && Row("Alex") is { SteamId: Base + 2001, AddSteam: false }, "a friend's PC names an account of this player's Steam list: that is its word, so it is asked about and nothing else changes");
             Do("steamfind"); await Until(() => tab.View.SteamAsked && tab.View.SteamFind); await Task.Delay(2500); Word(2, "meet", Is(2003) + "\n" + Code(5)); await Task.Delay(500);
             Check(Heard(2, "know").Length == 0 && Row("Cy") == null, "until the yes: this player's Steam list is not told, and they introduce nobody");
+            Check(Row("Alex") is { SteamName: "Alex S" } questioned && questioned.SteamAsk == Asks(Code(2), "their Steam account?")!.Ask && tab.View.SteamHow.Contains("confirm which Steam account is Alex's"), "the same question is on the friend's own row, and the Steam page says that finding friends waits for it");
             Do("befriend", "Alex", Guid.NewGuid().ToString("N"), Code(2)); await Until(() => tab.View.Message.Contains("changed just now")); Check(Row("Alex S") == null && Asks(Code(2), "their Steam account?") != null, "a yes to a question that is not open any more does nothing");
             Do("steamfind"); await Until(() => !tab.View.SteamFind); Do("befriend", "Alex", Asks(Code(2), "their Steam account?")!.Ask, Code(2));
             Check(await Until(() => Row("Alex S") is { SteamId: Base + 2001, AddSteam: false }), "yes: they are called what Steam calls them here");
+            Check(Row("Alex S")!.SteamAsk == "" && tab.View.SteamHow.Contains("is off") && tab.View.Steam.First(f => f.SteamId == Base + 2001) is { State: "FRIEND", Up: true } && tab.View.Steam.Any(f => f.State == ""), "after the yes nothing is asked any more, and the Steam list shows who is a friend already");
             await Task.Delay(2500); Check(Heard(2, "know").Length == 0, "and with finding Steam friends off the list still goes nowhere"); Do("steamfind"); await Until(() => tab.View.SteamFind);
             // (an account that a friend's PC names stays a claim: editing something else does not confirm it, and each no counts)
             Word(3, "who", Is(2004) + "\nDan\nx"); await Until(() => Asks(Code(3), "their Steam account?") is { Ask.Length: > 0 });
@@ -204,9 +214,9 @@ static class Steams
             Check(ran && Calls().SequenceEqual(new[] { "hdr-only off" }) && await Until(() => Heard(2, "in").Contains(p + "|Marky Steam")), "their next one without: off again, and once the players met the host is told who came"); await End();
             Put(P("mods", "mods.json"), "{ half"); NoCalls(); Do("host"); Check(await Until(() => tab.View.Message.Contains("mods.json) cannot be read")) && !GameStart.Running() && Calls().Length == 0, "a list of mods that cannot be read: no lobby starts with fighters that nobody knows");
             Put(P("mods", "mods.json"), "{\"hdr_only\": null}"); Put(P("dump", "hdr", "installed.json"), "{}"); Put(P("fail"), ""); NoCalls(); Do("accept", id: await Bring("h-" + new string('E', 20)));
-            Check(await Until(() => Calls().LastOrDefault() == "hdr-only off", 40) && Calls().Contains("hdr-only on") && !GameStart.Running(), "a start that comes to nothing: the player's own fighters are back");
+            Check(await Until(() => Calls().LastOrDefault() == "hdr-only off" && Restored(), 40) && Calls().Contains("hdr-only on") && !GameStart.Running(), "a start that comes to nothing: the player's own fighters are back");
             Put(P("failoff"), ""); NoCalls(); Do("accept", id: await Bring("h-" + new string('F', 20))); Check(await Until(() => tab.View.Message.Contains("could not be put back"), 40), "they cannot be put back: that is said");
-            File.Delete(P("failoff")); Check(await Until(() => Calls().Count(c => c == "hdr-only off") > 1 && File.ReadAllText(P("mods", "mods.json")).Contains("null"), 80), "and it is tried again by itself until they are"); File.Delete(P("fail"));
+            File.Delete(P("failoff")); Check(await Until(() => Calls().Count(c => c == "hdr-only off") > 1 && Restored(), 80), "and it is tried again by itself until they are"); File.Delete(P("fail"));
             Put(P("failmods"), ""); Do("accept", id: await Bring("h-" + new string('D', 20))); Check(await Until(() => tab.View.Message.Contains("the disk is full")) && !GameStart.Running(), "the tool fails: no game starts, and the reason is shown");
 
         // ---- somebody else's Steam account on this PC

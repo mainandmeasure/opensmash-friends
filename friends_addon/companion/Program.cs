@@ -42,7 +42,10 @@ namespace OpenSmash.Launcher
             string root = Arg("--root");
             if (!File.Exists(Path.Combine(root, "OpenSmash.exe"))) return 2;
             ApplicationConfiguration.Initialize();
-            using var app = new Companion(root, Arg("--addon"), Arg("--no-tab"));
+            Companion? up1 = null;
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => { if (e.ExceptionObject is Exception x) up1?.Broke(x, "Friends stopped"); };
+            Application.ThreadException += (s, e) => up1?.Broke(e.Exception, "Friends");
+            using var app = up1 = new Companion(root, Arg("--addon"), Arg("--no-tab"));
             if (args.Contains("--show")) app.ShowFriends();
             Application.Run(app);
             return 0;
@@ -94,6 +97,9 @@ namespace OpenSmash.Launcher
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open OpenSmash", null, (s, e) => OpenLauncher());
             menu.Items.Add("Friends", null, (s, e) => ShowFriends());
+            var told = new ToolStripMenuItem("Tell me when friends come online", null, (s, e) => Send(new FriendsCommand { Op = "onlinenotes" }));
+            menu.Items.Add(told);
+            menu.Opening += (s, e) => told.Checked = View.OnlineNotes;
             menu.Items.Add("Quit Friends", null, (s, e) => ExitThread());
             _tray = new NotifyIcon { Icon = _icon, Text = "OpenSmash Friends", ContextMenuStrip = menu, Visible = true };
             _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) { if (_engine.NoTab.Length > 0 && LauncherRuns()) ShowFriends(); else OpenLauncher(); } };
@@ -104,11 +110,20 @@ namespace OpenSmash.Launcher
             if (!_hooks.HotkeyOk) _engine.Standing = "Ctrl+Alt+J is taken by another program: use JOIN COPIED INVITE.";
             View = _engine.View();
             if (int.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_TICK"), out int ms)) _timer.Interval = ms;   // (tests)
-            _ring.Tick += (s, e) => { _engine.Talk.Tick(); if (_voice is { MicrophoneLost: true } v && !_micTold) { _micTold = true; _engine.Message = "The microphone stopped: you hear them, they do not hear you. Plug it in and call again."; if (GameChat.Smash() != 0) Over.Line("", "🎤 Your microphone stopped"); Changed(); } if (_engine.Talk.State == CallState.Ringing && ++_rings % 3 == 0) Sound(); };
+            _ring.Tick += (s, e) => { _engine.Talk.Tick(); if (_voice is { MicrophoneLost: true } v && !_micTold) { _micTold = true; _engine.Message = "The microphone stopped: you hear them, they do not hear you. Plug it in and call again."; if (GameChat.Smash() != 0) Over.Line("", "🎤 Your microphone stopped"); Changed(); } if (_engine.Talk.State == CallState.Ringing && ++_rings % 4 == 0) Sound(Sounds.Call); };
+            Voice.Tuned = VoiceTune.Read(_engine.Data.VoiceTune);
+            _nearby.Tick += (s, e) =>
+            {
+                _engine.VoicePulse();
+                if (_voice is not { } v) return;
+                v.Scene = CurrentScene();
+                if (_engine.Group is { } group && v.Muted != group.Muted) v.Muted = group.Muted;
+            };
             _timer.Tick += (s, e) => Tick();
             _timer.Start();
             _engine.Tick();
             Run(Check());
+            Run(MakeSounds());
             // (for the setup of an update: this build runs, with its window thread, its pipe and the list)
             string built = Path.Combine(AppContext.BaseDirectory, "built.txt");
             SynchronizationContext.Current!.Post(_ => { try { File.WriteAllText(Path.Combine(FriendsPlace.Folder, "started.txt"), File.Exists(built) ? File.ReadLines(built).FirstOrDefault() ?? "" : "tests"); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }, null);
@@ -129,12 +144,23 @@ namespace OpenSmash.Launcher
         async void Run(Task work)
         {
             try { await work; }
-            catch (Exception e) when (e is not OutOfMemoryException) { _engine.Message = "Something went wrong: " + e.Message; Changed(); }
+            catch (Exception e) when (e is not OutOfMemoryException) { Broke(e, "Friends"); }
+        }
+
+        /// <summary>said, and kept for the report: what went wrong and in which of its parts</summary>
+        public void Broke(Exception e, string who)
+        {
+            _engine.Message = "Something went wrong: " + e.Message;
+            var at = new StackTrace(e).GetFrames().Select(f => f.GetMethod()).FirstOrDefault(m => m?.DeclaringType?.Namespace?.StartsWith("OpenSmash") == true);
+            _engine.Fault(who + ": " + e.GetType().Name + ": " + e.Message + (at != null ? " (" + at.DeclaringType!.Name + "." + at.Name + ")" : ""));
+            if (who == "Friends") Changed();
         }
 
         void Tick()
         {
             _engine.Tick();
+            TellPort();
+            if (!_engine.Data.Sound || GameChat.Smash() != 0) Chime.Stop();
             if (_tidy && _window == null) { _tidy = false; GC.Collect(2, GCCollectionMode.Aggressive, true, true); }   // (Steam's and the game's files were read: their memory goes back)
             if (_engine.Net.Result == "checking" && !_checking) Run(Check());
             // TRAY off: Friends closes with the launcher
@@ -298,7 +324,7 @@ namespace OpenSmash.Launcher
             icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) Join(); };
             if (Quiet) return;
             bool welcome = InviteCard.Welcome();
-            if (welcome) Sound();
+            if (welcome) Sound(Sounds.Invite);
             if (Toasts.Show(_icon, invite.Id, invite.Name + " invites you to play Smash", Friends.Modded(invite.Room) ? "With HewDraw Remix's fighters: JOIN turns them on, opens the game and takes you into the lobby." : "JOIN opens the game and takes you into the lobby.", new[] { ("JOIN", "join"), ("NOT NOW", "no") }, "join", welcome, false,
                 word => Home(() => { if (word != "no") Join(); }))) return;
             if (welcome && InviteCard.Fits())
@@ -318,7 +344,7 @@ namespace OpenSmash.Launcher
 
         readonly SynchronizationContext _home = SynchronizationContext.Current as WindowsFormsSynchronizationContext ?? new WindowsFormsSynchronizationContext();
         void Home(Action what) => _home.Post(_ => what(), null);
-        void Sound() { if (_engine.Data.Sound && !Quiet && !View.Playing && GameChat.Smash() == 0 && InviteCard.Welcome()) Chime.Play(); }   // (never while Smash runs, in a window or not)
+        void Sound(string what) { if (_engine.Data.Sound && !Quiet && !View.Playing && GameChat.Smash() == 0 && InviteCard.Welcome()) Chime.Play(what); }   // (never while Smash runs, in a window or not)
         void Say(string friend, string text) => Send(new FriendsCommand { Op = "say", Name = friend, Note = text });
         void Call(string friend, string what, string number) => Send(new FriendsCommand { Op = what, Name = friend, Id = number });
         List<string> Reachable() => _engine.View().Friends.Where(f => f.Up).Select(f => f.Name).ToList();
@@ -358,6 +384,7 @@ namespace OpenSmash.Launcher
         {
             if (_voice == null) return null;
             _voice.Muted = !_voice.Muted;
+            if (_engine.Group is { } group) { group.Muted = _voice.Muted; Changed(); }
             foreach (var w in _chats.Values) w.Muted(_voice.Muted);
             return _voice.Muted;
         }
@@ -365,9 +392,99 @@ namespace OpenSmash.Launcher
         public void Asks(string slot, string id, string name, string code, string title, string text, string yes)
         {
             if (Quiet || GameChat.Smash() != 0) return;   // (after the game: on RECENT PLAYERS)
-            Sound();
+            Sound(Sounds.Request);
             Toasts.Show(_icon, "ask " + slot, title, text, new[] { (yes, "yes"), ("NO", "no") }, "open", InviteCard.Welcome(), false,
                 word => Home(() => { if (word == "open") ShowFriends(); else Send(new FriendsCommand { Op = word == "yes" ? "befriend" : "refuse", Name = name, Code = code, Id = id }); }));
+        }
+        public void AsksReport(string friend, string code)
+        {
+            if (Quiet || GameChat.Smash() != 0) return;   // (the page asks too)
+            Sound(Sounds.Info);
+            Toasts.Show(_icon, "report " + friend, "Send reports to " + friend + "?", "A short report when something goes wrong with Friends or the game. No messages, names or addresses.", new[] { ("YES", "yes"), ("NO", "no") }, "open", InviteCard.Welcome(), false,
+                word => Home(() => { if (word == "open") ShowFriends(); else Send(new FriendsCommand { Op = "reports", Name = friend, Code = code, Yes = word == "yes" }); }));
+        }
+        public void EndReport(string friend) => Toasts.Hide("report " + friend);
+        public (string, bool, bool) Health()
+        {
+            var all = SoundDevice.All(true);
+            string chosen = _engine.Data.Microphone;
+            return (all.Count == 0 ? "none" : all.Count + " found, " + (chosen.Length == 0 ? "Windows' default is used" : all.Any(d => d.Id == chosen) ? "one was chosen" : "the chosen one is not plugged in"), SoundDevice.Blocked(), Toasts.Works(_icon));
+        }
+
+        // ---- which microphone and which speakers
+
+        VoiceForm? _voiceForm;
+        readonly Near _near = new();   // proximity voice
+        (int Game, int Mark) _portTold;
+        // (once per opponent and answer, as a message of the chat over the game; nothing new appears when a fight is on)
+        void TellPort()
+        {
+            var now = _engine.OpenPort();
+            if (now == _portTold || now.Game != 0 && (!_engine.Data.GameChat || GameChat.Smash() == 0 || _near.Fights(now.Game))) return;
+            _portTold = now;
+            if (now.Game != 0) Over.Line("", now.Mark switch { 1 => "Open Port ✅", 2 => "Open Port ❌", _ => "Open Port: not known" });
+        }
+        readonly System.Windows.Forms.Timer _nearby = new() { Interval = 50 };   // (only during a call)
+        volatile bool _hearMe;
+        volatile Voice? _trial;   // the microphone of that window, while there is no call
+
+        public void OpenVoice()
+        {
+            if (Quiet || GameChat.Smash() != 0) return;
+            if (_voiceForm == null)
+            {
+                Try();
+                var f = _voiceForm = new VoiceForm(_icon, _engine.Data.Microphone, _engine.Data.Speakers, Theme.MonitorScale(Screen.FromPoint(Cursor.Position)), () => _voice ?? _trial, (mic, speakers) =>
+                {
+                    bool others = mic != _engine.Data.Microphone || speakers != _engine.Data.Speakers;
+                    Send(new FriendsCommand { Op = "voiceset", Name = mic, Old = speakers, Note = Voice.Tuned.ToString() });
+                    foreach (var w in _chats.Values) w.Invalidate();
+                    if (!others) return;
+                    if (_sendSound != null) Again(); else Try();
+                }, on => _hearMe = on, TestSound, Open);
+                f.FormClosed += (s, e) => { _voiceForm = null; _hearMe = false; EndTrial(); f.Dispose(); };
+                f.Show();
+            }
+            _voiceForm.Activate();
+            SetForegroundWindow(_voiceForm.Handle);
+        }
+
+        void Try() { EndTrial(); if (_sendSound == null) _trial = Voice.Open(p => { if (_hearMe) _trial?.Test(p); }, Quiet, _engine.Data.Microphone, _engine.Data.Speakers); }
+        void EndTrial() { _trial?.Dispose(); _trial = null; }
+
+        // The call goes on, on the devices that were chosen just now.
+        void Again()
+        {
+            if ((_voice ?? _still) is not { } old || _sendSound is not { } send) return;
+            bool muted = _voice?.Muted ?? _wasMuted;
+            ushort next = (ushort)(old.Next + 5);
+            old.Dispose();
+            _still = null;
+            _voice = Voice.Open(send, Quiet, _engine.Data.Microphone, _engine.Data.Speakers, next, muted, CurrentScene(), _engine.Group);
+            _micTold = false;
+            _wasMuted = muted;
+            if (_voice == null)
+            {   // (the call stays up without a sound, until devices that open are chosen)
+                _still = Voice.Open(send, true, from: next, muted: true);
+                _engine.Message = "These devices do not open: choose others."; Changed(); }
+        }
+
+        Voice? _still;   // in place of _voice while no device opens: it only says that this side is still there
+        bool _wasMuted;
+
+        void TestSound()
+        {
+            if ((_voice ?? _trial) is not { } v) return;
+            int index = 0; double at = 0; var pcm = new short[VoiceCodec.Samples]; ushort n = (ushort)Random.Shared.Next(65536);
+            var all = new List<byte[]>();
+            for (int k = 0; k < 40; k++)
+            {
+                double hz = k < 20 ? 523 : 784;
+                for (int i = 0; i < pcm.Length; i++) pcm[i] = (short)(5000 * Math.Min(1, Math.Min(k * pcm.Length + i, (40 - k) * pcm.Length - i) / 800.0) * Math.Sin(at += 2 * Math.PI * hz / VoiceCodec.Rate));
+                all.Add(VoiceCodec.Pack(n++, pcm, ref index));
+            }
+            Play();
+            async void Play() { foreach (var chunk in all.Chunk(5)) { foreach (var p in chunk) v.Test(p); await Task.Delay(95); } }
         }
         public void EndAsk(string slot) => Toasts.Hide("ask " + slot);
         public void CloseChat(string friend) { Toasts.Hide("chat " + friend); if (_chats.TryGetValue(friend, out var w)) w.Close(); _gameChat?.Forget(friend); }
@@ -377,6 +494,7 @@ namespace OpenSmash.Launcher
         {
             if (Quiet || GameChat.Smash() != 0) return;   // (the page shows it too)
             string first = notes.Split('\n')[0]; if (first.Length > 120) first = first[..120] + "...";
+            Sound(Sounds.Info);
             Toasts.Show(_icon, "update", "Friends " + version + " is there", (first.Length > 0 ? first + "\n" : "") + (auto ? "It goes in by itself when OpenSmash is closed." : "UPDATE NOW closes OpenSmash for a minute or two."),
                 new[] { ("UPDATE NOW", "yes"), ("LATER", "no") }, "open", InviteCard.Welcome(), false, word => Home(() => { if (word == "open") ShowFriends(); else Send(new FriendsCommand { Op = word == "yes" ? "updatenow" : "updatelater", Id = hash }); }));
         }
@@ -387,15 +505,36 @@ namespace OpenSmash.Launcher
             if (_chats.Remove(before, out var w)) { w.Rename(name); _chats[name] = w; }
         }
 
+        public void CameOnline(string friend)
+        {
+            if (Quiet || GameChat.Smash() != 0) return;
+            Sound(Sounds.Online);
+            Toasts.Show(_icon, "online " + friend, friend + " is online", "", new[] { ("MESSAGE", "chat") }, "open", InviteCard.Welcome(), false,
+                word => Home(() => { if (word == "chat") OpenChat(friend); else ShowFriends(); }));
+        }
+
+        // The sounds from the player's own games: once, and not while Smash runs.
+        async Task MakeSounds()
+        {
+            if (Quiet) return;
+            await Task.Delay(TimeSpan.FromSeconds(20));
+            for (bool stopped = true; stopped;)
+            {
+                while (GameChat.Smash() != 0 || View.Playing) await Task.Delay(TimeSpan.FromSeconds(30));
+                stopped = false;
+                await Task.Run(() => Sounds.Make(_root, _addon, FriendsPlace.Folder, Sounds.Zelda(), () => stopped = GameChat.Smash() != 0));   // (a game that starts meanwhile has the PC for itself)
+            }
+        }
+
         public void ChatChanged() { foreach (var w in _chats.Values.ToList()) w.News(); Changed(); }
 
         public void Said(string friend, ChatLine line)
         {
             ChatChanged();
             if (Quiet) return;
-            if (_chats.TryGetValue(friend, out var w) && Form.ActiveForm == w) { Sound(); return; }
+            if (_chats.TryGetValue(friend, out var w) && Form.ActiveForm == w) { Sound(Sounds.Message); return; }
             if (GameChat.Smash() != 0) { if (_engine.Data.GameChat) Over.Line(friend, line.Text); return; }   // (no sound, no notification during a match)
-            Sound();
+            Sound(Sounds.Message);
             Toasts.Show(_icon, "chat " + friend, friend, line.Text, new[] { ("REPLY", "reply") }, "reply", InviteCard.Welcome(), false, _ => Home(() => OpenChat(friend)));
         }
 
@@ -413,7 +552,7 @@ namespace OpenSmash.Launcher
                     if (game) Over.Line("", "📞 " + friend + " is calling: Ctrl+Alt+V answers");
                     else
                     {
-                        Sound();
+                        Sound(Sounds.Call);
                         if (!Toasts.Show(_icon, "call", friend + " is calling you", "Voice chat in OpenSmash. A headset is best.", new[] { ("ANSWER", "yes"), ("NO", "no") }, "open", InviteCard.Welcome(), true,
                             word => Home(() => { if (word is "yes" or "no") Call(friend, word == "yes" ? "answercall" : "hang", number); else OpenChat(friend); })))
                             _tray.ShowBalloonTip(10000, "OpenSmash", friend + " is calling you: Ctrl+Alt+V answers.", ToolTipIcon.None);   // (no window comes up by itself)
@@ -426,16 +565,30 @@ namespace OpenSmash.Launcher
             ChatChanged();
         }
 
+        Near.Scene CurrentScene()
+        {
+            var scene = _engine.SoundScene(_near, Voice.Tuned.Near != 0);
+            if (_engine.Group is { } group) group.Scene = scene;
+            Voice.Distance = _engine.Group == null && scene.Local < 0 && Voice.Tuned.Near != 0
+                ? (float)_near.Loudness(_engine.PlaysWith(_engine.Talk.With)) : 1;
+            return scene;
+        }
+
+        Action<byte[]>? _sendSound;
         public Action<byte[]>? OpenSound(Action<byte[]> send)
         {
             CloseSound();
+            EndTrial();
+            var out_ = send;
+            _sendSound = send = p => { if (_hearMe) _voice?.Test(p); out_(p); };   // ("hear myself" in a call too)
+            _nearby.Start();
             _micTold = false;
-            _voice = Voice.Open(send, Quiet);
-            if (_voice is { } v) { foreach (var w in _chats.Values) w.Muted(false); if (!Quiet && !v.HasMicrophone) _engine.Message = "No microphone was found: you hear them, they do not hear you."; return v.Heard; }
+            _voice = Voice.Open(send, Quiet, _engine.Data.Microphone, _engine.Data.Speakers, scene: CurrentScene(), group: _engine.Group);
+            if (_voice is { } v) { foreach (var w in _chats.Values) w.Muted(false); if (!Quiet && !v.HasMicrophone) _engine.Message = "No microphone was found: you hear them, they do not hear you. MICROPHONE + SPEAKERS chooses one."; return p => _voice?.Heard(p); }
             return null;
         }
 
-        public void CloseSound() { _voice?.Dispose(); _voice = null; }
+        public void CloseSound() { _voice?.Dispose(); _still?.Dispose(); _voice = _still = null; _sendSound = null; _nearby.Stop(); _near.Dispose(); Voice.Distance = 1; if (_voiceForm != null) _home.Post(_ => { if (_voiceForm != null && _voice == null && _trial == null) Try(); }, null); }
 
         static string Short(string text) => text.Length > 63 ? text[..63] : text;
 
@@ -483,7 +636,9 @@ namespace OpenSmash.Launcher
                 _engine.Dispose();
                 foreach (var w in _chats.Values.ToList()) w.Close();
                 _gameChat?.Dispose();
+                _voiceForm?.Close();
                 CloseSound();
+                EndTrial();
                 Toasts.End();
             }
             base.Dispose(disposing);

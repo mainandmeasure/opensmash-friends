@@ -101,6 +101,20 @@ namespace OpenSmash.FriendsCore
         /// <summary>a friend whose account this player confirmed, who is on the Steam list, and whose PC names that account now too (another person can sit there)</summary>
         bool Known(Friend f) => !f.Claimed && OnSteam(f.SteamId) && _says.GetValueOrDefault(f.Code) == f.SteamId;
 
+        /// <summary>the open question whether the account that a friend's PC names is theirs</summary>
+        Asker? SteamAsked(Friend f) => _askers.Values.FirstOrDefault(a => a.Kind == "steam" && a.Friend == f && a.Id.Length > 0 && a.Steam == f.SteamId && f.Claimed);
+
+        /// <summary>adding by itself, in a sentence: there is no server that knows who has this add-on, so somebody has to be the first</summary>
+        string SteamHow()
+        {
+            if (_steam is not { Count: > 0 }) return "";
+            if (!Finds) return "AUTO-ADD is off: press it to have friends of your friends added by themselves.";
+            if (Data.List.FirstOrDefault(f => SteamAsked(f) != null) is { } open) return "AUTO-ADD waits for you: on the FRIENDS tab, confirm which Steam account is " + open.Name + "'s.";
+            var sure = Data.List.Where(f => !f.Claimed && f.Code.Length > 0 && OnSteam(f.SteamId)).Select(f => f.Name).ToList();
+            return sure.Count == 0 ? "AUTO-ADD needs a first friend: pick somebody, press ADD FRIEND. From then on their friends and yours find each other."
+                : "AUTO-ADD is on: a Steam friend of yours who is also a friend of " + (sure.Count == 1 ? sure[0] : "one of your " + sure.Count + " friends here") + " is added by itself. Everybody else: ADD FRIEND.";
+        }
+
         /// <summary>whether something personal may go to a friend: asked before each packet, also of a repetition</summary>
         bool MayTell(Presence line, Friend f, string code) => !_disposed && _presence == line && Data.List.Contains(f) && f.Code == code && f.By.Length == 0 && !Data.IsBlocked(f.Name) && !Data.BlockedAddress(code);
 

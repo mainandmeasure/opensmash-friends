@@ -243,7 +243,7 @@ namespace OpenSmash.FriendsCore
             bool off = Line(root, Rollback).StartsWith("off", StringComparison.OrdinalIgnoreCase);
             bool open = lobby is "auto" or "", mine = !open && lobby is not ("lan" or "off");
             if (region.Length == 0) region = "auto";
-            if (delay.Length == 0 || !char.IsAsciiDigit(delay[0])) delay = "auto";
+            delay = Regex.Match(delay, @"^\d{1,3}(?!\d)") is { Success: true } d ? d.Value : "auto";   // (whatever else is on that line is shown and reported nowhere)
             all.Add(new() { Key = "rollback", Label = "ROLLBACK", Shown = off ? "OFF" : "ON", Now = off ? "off" : "on", Next = off ? "on" : "off", Best = "on", Why = "1v1 matches answer your presses at once, private and public. Both players need it." });
             all.Add(new() { Key = "lobby", Label = "SMASH'S ONLINE MENU", Now = open ? "auto" : lobby, Next = mine ? "" : Next(Lobbies, open ? "auto" : lobby), Best = "auto",
                 Shown = open ? "PUBLIC LOBBY" : lobby == "lan" ? "HOME NETWORK ONLY" : lobby == "off" ? "OFFLINE" : "YOUR OWN LOBBY", Fine = mine || lobby == "off",

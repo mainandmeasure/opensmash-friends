@@ -45,6 +45,7 @@ namespace OpenSmash.FriendsCore
         readonly Dictionary<string, int> _unread = new(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, (DateTime At, string What)> _told = new();
         public Presence? Line { get; set; }
+        public bool GroupActive { get; set; }
         public bool Closed { get; set; }   // no calls now: this Friends is being replaced
 
         public CallState State { get; private set; }
@@ -148,7 +149,7 @@ namespace OpenSmash.FriendsCore
                         if (string.CompareOrdinal(w.Text, _number) < 0) _number = w.Text;
                         Connect();
                     }
-                    else if (State != CallState.None || Closed) what = "busy";
+                    else if (State != CallState.None || Closed || GroupActive) what = "busy";
                     else { With = friend; _to = _address(friend); _number = w.Text; Turn(CallState.Ringing); }
                     break;
                 case "yes": if (State == CallState.Calling && w.Text == _number && With == friend) Connect(); break;
@@ -166,6 +167,7 @@ namespace OpenSmash.FriendsCore
         public async Task Call(string friend)
         {
             Message = "";
+            if (GroupActive) { Message = "Leave lobby voice before calling one friend."; return; }
             if (Closed) { Message = "Friends is being updated: call in a minute."; return; }
             if (State != CallState.None) { Message = "You are in a call with " + With + "."; return; }
             if (Line is not { } line || _address(friend) is not { } to) { Message = friend + " cannot be reached: ONLINE is off, or they have no address here."; return; }

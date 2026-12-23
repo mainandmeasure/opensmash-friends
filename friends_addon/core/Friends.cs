@@ -35,6 +35,11 @@ namespace OpenSmash.FriendsCore
         public string By { get; set; } = "";        // whose PC gave the address, until this player said that it is them (Steam.cs)
         public bool Claimed { get; set; }           // the Steam account is their PC's word only: this player has not said that it is theirs
         public List<ulong> NotTheirs { get; set; } = new();   // ... or has said that these are not
+        public string Sends { get; set; } = "";     // whether this PC's reports go to them (Reports.cs): "", asked, yes, no
+        public string ReportSays { get; set; } = "";   // ... and theirs here: "", wait, yes, no
+        public string Report { get; set; } = "";    // the file of the last one
+        public int ReportBad { get; set; }          // how many problems are in it
+        public DateTime? ReportAt { get; set; }
         public bool Named { get; set; }             // this player chose the name: it does not follow Steam's
         [JsonExtensionData] public Dictionary<string, JsonElement>? More { get; set; }   // (a newer version's fields are kept)
     }
@@ -73,7 +78,12 @@ namespace OpenSmash.FriendsCore
         public bool SmartInvitesAsked { get; set; }
         public bool Ports { get; set; } = true;   // open the two ports in the router
         public bool Sound { get; set; } = true;   // for notifications
+        public bool OnlineNotes { get; set; } = true;   // a notification when a friend comes online
         public bool GameChat { get; set; } = true;   // messages show over a running Smash
+        public string Microphone { get; set; } = "";   // for calls; "": Windows' default
+        public string Speakers { get; set; } = "";
+        public string VoiceTune { get; set; } = "";   // core\VoiceTune.cs
+        public bool Collect { get; set; }   // friends are asked for reports (Reports.cs)
         public bool Online { get; set; } = true;   // green dots and invites
         public bool Tray { get; set; } = true;   // the X button leaves the launcher in the notification area
         public Dictionary<string, int> TunedIn { get; set; } = new();   // by OpenSmash folder: its settings were put right once: 1 online, 2 the graphics too (Tune.cs)
@@ -108,12 +118,12 @@ namespace OpenSmash.FriendsCore
             f.List ??= new(); f.History ??= new(); f.Blocked ??= new(); f.BlockedCodes ??= new(); f.BlockedBy ??= new(); f.Refused ??= new(); f.NoAuto ??= new(); f.TunedIn ??= new(); f.Fighters ??= new(); f.Counted ??= new(); f.LastFighter ??= ""; if (f.Picture is null || !Pictures.IsOwn(f.Picture)) f.Picture = "";
             f.List.RemoveAll(x => x == null || string.IsNullOrWhiteSpace(x.Name));
             foreach (var x in f.List) if (x.More != null && x.More.Remove("NotSteam", out var no) && no.ValueKind == JsonValueKind.Number && no.TryGetUInt64(out ulong not) && not != 0) (x.NotTheirs ??= new()).Add(not);   // (one number, in a version before)
-            foreach (var x in f.List) { x.Code ??= ""; x.Note ??= ""; x.Room ??= ""; x.Mine ??= ""; x.Theirs ??= ""; x.KnownAs ??= ""; x.Plays ??= ""; x.By ??= ""; x.NotTheirs ??= new(); if (x.Picture is null || !Pictures.Valid(x.Picture)) x.Picture = ""; if (IsSecret(x.Room)) x.Room = ""; }   // (versions before 2.1 kept invites' rooms here)
+            foreach (var x in f.List) { x.Code ??= ""; x.Note ??= ""; x.Room ??= ""; x.Mine ??= ""; x.Theirs ??= ""; x.KnownAs ??= ""; x.Plays ??= ""; x.By ??= ""; x.Sends ??= ""; x.ReportSays ??= ""; x.Report ??= ""; x.NotTheirs ??= new(); if (x.Picture is null || !Pictures.Valid(x.Picture)) x.Picture = ""; if (IsSecret(x.Room)) x.Room = ""; }   // (versions before 2.1 kept invites' rooms here)
             f.History.RemoveAll(x => x == null || string.IsNullOrWhiteSpace(x.Name));
             foreach (var x in f.History) { x.Code ??= ""; x.How ??= ""; }
             f.Blocked.RemoveAll(string.IsNullOrWhiteSpace);
             f.BlockedCodes.RemoveAll(string.IsNullOrWhiteSpace);
-            f.Key ??= ""; f.Room ??= "smash"; f.LastCode ??= ""; f.LastRoom ??= "";
+            f.Microphone ??= ""; f.Speakers ??= ""; f.VoiceTune ??= ""; f.Key ??= ""; f.Room ??= "smash"; f.LastCode ??= ""; f.LastRoom ??= "";
             return f;
         }
 

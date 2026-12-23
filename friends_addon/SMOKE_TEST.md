@@ -1,4 +1,6 @@
-# Two-PC test
+# OpenSmash Friends 3.1.0 smoke test
+
+Use isolated QA copies with permission for any installation. The group checks need three or more players. Record each PC, game version, audio device, result and reproduction steps. Keep private invites and personal logs out of shared reports.
 
 Before: same OpenSmash version, game 13.0.5 and mods; both have this add-on (same version) and added each other (FRIENDS > ADD FRIEND).
 Two different internet connections. After EVERY match copy `build\play.log` from BOTH PCs, and any new `reports\rollback_*.txt`: the next start replaces the log.
@@ -10,10 +12,17 @@ Two different internet connections. After EVERY match copy `build\play.log` from
 | 1 | Clean install: the friend puts `friends_addon` next to `OpenSmash.exe` and runs `Install.cmd` (from any folder: it finds OpenSmash). | It ends with "ready"; the shortcut opens OpenSmash with the FRIENDS tab. |
 | 1b | During step 1, answer Y to the Steam question. Then Steam > Library > "Super Smash Bros Ultimate" > Play; the other player looks at the Steam friends list. Close OpenSmash. | Steam closes and opens once. Icon and banner are there, all other games too. The friends list shows Smash until OpenSmash is closed. |
 | 1c | Host: TEST PORTS. Friend: the same. | "UDP 39420 and 39421 are open", or what is in the way. |
-| 1d | The friend is not in the host's list yet and adds the host (COPY MY CODE there, ADD FRIEND here). | The host gets a notification "... wants to be your friend"; ADD puts them in the list with their address. Both see each other online. |
+| 1d | The friend is not in the host's list yet and adds the host (COPY MY CODE there, ADD FRIEND here). | The host gets a notification "... wants to be your friend"; ACCEPT adds each player to the other list. Repeat with a different request and verify DECLINE adds neither player. |
 | 1e | Nobody touches one PC for 5 minutes, then someone does. | Zzz at the other one, then online again. |
 | 1f | MESSAGE both ways with emojis, windows closed and open. CALL, ANSWER, talk, mute, HANG UP; then a call that is not taken. | Notification with sound and REPLY. Both hear each other clearly; nothing is heard while muted or after the end. |
 | 1g | The same during a match: Ctrl+Alt+M, type `:fire`, Tab, Enter; Ctrl+Alt+V to answer and to mute. Use the controller meanwhile. | The message shows over the game. The game keeps its focus and controller, gets none of the typed keys, and does not stutter. |
+| 1g2 | Both: MICROPHONE + SPEAKERS: choose the headset, speak, "Hear myself", test sound. Change the microphone during a call. Then a push-to-talk key. | The bar moves; the call goes on with the other microphone; with a key set, only while it is held. |
+| 1g3 | Start a direct call in a private 1v1. Use headphones. Cross sides, separate and launch a fighter offstage. Turn proximity off, restart, then re-enable it. | On by default. Voice moves toward the other fighter relative to you, fades during launch and centers at normal volume with proximity off. The setting persists. |
+| 1g3a | With at least three confirmed friends on 3.1.0, try both teams and free-for-all. Each player selects JOIN VOICE / USE MIC in the same private lobby. Have two people speak while moving independently. | No automatic microphone sharing. Everyone hears each active speaker from the correct side. An unjoined player hears nothing from the group. |
+| 1g3b | Lose a stock, respawn, then lose the last stock while two other fighters remain. Repeat while manually muted. | The KO silences the player until respawn. A player out of stocks hears everyone still playing and stays silent. Respawn never overrides manual mute. The next match resets the stock restriction. |
+| 1g3c | Leave voice, rejoin, block a peer, then exit the game. Try a direct call with a 3.0.1 friend. | Departed or blocked peers stop receiving voice. Leaving ends the group. The direct call works independently. |
+| 1g4 | The friend quits Friends for 5 minutes and starts it. Then an invite, a message, a call, each outside the game. | "... is online"; every one with its own Smash sound. Nothing sounds during a match. |
+| 1g5 | FRIENDS' REPORTS: ON at one, YES at the other. | COPY REPORT has the other PC's state, without names, addresses or messages. |
 | 1h | The friend's router gets a new address (restart it), both stay online for some minutes. | The host's list has the new address by itself. |
 | 1i | Run `Install.cmd` of a newer ZIP from the Downloads folder with OpenSmash open. | OpenSmash closes, is set up and opens again; friends and settings are there. |
 | 1j | Only when the owner has set up releases: with 3.0.0 on the friend's PC, the owner publishes 3.0.1. The friend closes OpenSmash and the Friends window and leaves the PC on; the owner presses UPDATE NOW in the notification. | Both have 3.0.1 (VERSION on the page), friends and settings as before. During a match nothing happens. |

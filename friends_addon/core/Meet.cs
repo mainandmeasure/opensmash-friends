@@ -101,6 +101,7 @@ namespace OpenSmash.FriendsCore
             if (_presence is not { } line || !Friends.IsSecret(room) || AddressOf(code, _port) is not { } to) return;
             string got = await line.TellAsync(to, "in", room + "|" + MyName(), () => _presence == line && Inside(e));
             if (_disposed || got.Length == 0 || Data.BlockedAddress(code)) return;
+            Beside(code);
             string name;
             try { name = ShortName(new UTF8Encoding(false, true).GetString(Convert.FromBase64String(got))); } catch (Exception x) when (x is FormatException or ArgumentException) { return; }
             if (name.Length == 0 || Data.IsBlocked(name) || Data.List.Any(f => f.Code == code)) return;
@@ -149,6 +150,7 @@ namespace OpenSmash.FriendsCore
                     int bar = w.Text.IndexOf('|');
                     if (bar < 0 || !Data.KeyUsed || Data.Key.Length == 0 || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(w.Text[..bar]), Encoding.UTF8.GetBytes(Data.Key))) break;
                     _presence.Answer(w, Convert.ToBase64String(Encoding.UTF8.GetBytes(MyName() is { Length: > 0 } mine ? mine : " ")));
+                    Beside(code);
                     string guest = ShortName(w.Text[(bar + 1)..]);
                     if (at.Count == 0 && guest.Length > 0 && !Data.IsBlocked(guest)) Together(guest, code, "joined your lobby");
                     break;
@@ -226,7 +228,7 @@ namespace OpenSmash.FriendsCore
                 "address" => (name + " has a new address?", "Someone with that name writes from another address than you have. UPDATE only if you know it is them." + steam, "UPDATE", name + " writes from an address you do not have: see RECENT PLAYERS."),
                 "steam" => ("Is " + name + " " + SteamName(account) + " on Steam?", "Their PC says so. YES only if you know it: then friends of both of you can be added by themselves.", "YES", name + "'s PC says they are " + SteamName(account) + " on Steam: see RECENT PLAYERS."),
                 "them" => ("Is it really " + name + "?", $"Something came for you from the address that {mine!.By}'s PC gave for {name}. YES only if you know that it is them: then their messages, calls and invites arrive.", "YES", "Is it really " + name + " who writes to you? See RECENT PLAYERS."),
-                _ => (name + " wants to be your friend", "ADD puts them in your friends, with their address." + steam, "ADD", name + " wants to be your friend: ADD FRIEND on RECENT PLAYERS."),
+                _ => (name + " wants to be your friend", "ACCEPT puts you on each other's friends list." + steam, "ACCEPT", name + " wants to be your friend: ACCEPT on RECENT PLAYERS."),
             };
             Message = said;
             if (!quiet) _shell.Asks(slot, ask.Id, name, code, title, text, yes);
@@ -292,7 +294,7 @@ namespace OpenSmash.FriendsCore
             f.Code = code; f.By = ""; f.Theirs = q?.Key ?? ""; f.KnownAs = ""; f.Moved = 0;   // (what was agreed with the PC before does not count for this one)
             _keyed.RemoveWhere(k => k.StartsWith(f.Name + "|"));
             if (q is { Steam: not 0 } && Link(f, q.Steam, false)) Data.NoAuto.Remove(q.Steam);
-            if (before != code) Release(before);
+            if (before != code) { Release(before); NoReports(f); }
             Asked(code, "added", false);
             Data.Refused.Remove(code);
             if (q != null) Close(q); else _shell.EndAsk(code);

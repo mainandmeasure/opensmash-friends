@@ -157,6 +157,10 @@ if (-not $Remove) {
     $source = Join-Path $here 'OpenSmash-Steam.cs'; $stamp = Join-Path $here 'built.txt'
     $hash = (Get-FileHash $source).Hash
     if (-not (Test-Path $exe) -or -not (Test-Path $stamp) -or (Get-Content $stamp -TotalCount 1) -ne $hash) {
+        # A directory in a helper slot must never prompt for recursive deletion or become a move destination.
+        foreach ($slot in $exe, "$exe.new", "$exe.old") {
+            if (Test-Path -LiteralPath $slot -PathType Container) { Stop-Here "a folder occupies the helper path $slot. Nothing was changed." }
+        }
         $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
         if (-not (Test-Path $csc)) { Stop-Here 'Windows'' own compiler is missing. Nothing was changed.' }
         $said = & $csc /nologo /target:winexe /optimize+ "/out:$exe.new" "/win32icon:$here\smash.ico" $source 2>&1

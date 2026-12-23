@@ -57,36 +57,41 @@ namespace OpenSmash.Launcher
 
         void Button(string id, string label, float x, float y, float w, float h, bool primary = false)
         {
-            _paper.Fill(new RectangleF(x, y, w, h), primary ? Theme.Accent : _hover == id ? Mix(Theme.Text, 50) : Mix(Theme.Text, 26), 6 * _s);
+            _paper.Fill(new RectangleF(x, y, w, h), primary ? _hover == id ? Theme.Accent2 : Theme.Accent : _hover == id ? Mix(Theme.Text, 60) : Mix(Theme.Text, 30), 6 * _s);
             float px = 13 * _s;
             _paper.Text(label, px, true, Theme.Text, new RectangleF(x, y + (h - px * 1.36f) / 2, w, h), 2);
             _hits.Add((id, new RectangleF(x, y, w, h)));
         }
 
+        const float Head = 106;
+
         void Draw()
         {
-            float s = _s, W = ClientSize.Width, H = ClientSize.Height, head = 64 * s, pad = 16 * s;
+            float s = _s, W = ClientSize.Width, H = ClientSize.Height, head = Head * s, pad = 16 * s;
             _hits.Clear();
             _paper.Clear(Theme.Bg);
             _paper.Fill(new RectangleF(0, 0, W, head), Theme.Bg3);
             _paper.Fill(new RectangleF(0, 0, 4 * s, head), Theme.Accent);
-            _paper.Text(Friend, 18 * s, true, Theme.Text, new RectangleF(pad, 10 * s, W - 230 * s, 28 * s));
+            _paper.Text(Friend, 18 * s, true, Theme.Text, new RectangleF(pad, 10 * s, W - 76 * s, 28 * s));
             bool mine = _talk.With.Equals(Friend, StringComparison.OrdinalIgnoreCase);
-            string state = mine ? _talk.State switch { CallState.On => _muted ? "in a call, you are muted" : "in a call", CallState.Calling => "calling...", CallState.Ringing => "is calling you", _ => _state(Friend) } : _state(Friend);
-            _paper.Text(state, 12 * s, false, Theme.Muted, new RectangleF(pad, 36 * s, W - 230 * s, 20 * s));
-            float bx = W - 52 * s, by = 15 * s, bh = 34 * s;
-            Button("close", "✕", bx, by, 36 * s, bh);
+            string state = mine ? _talk.State switch { CallState.On => _muted ? "in a call, you are muted" : Voice.Tuned.Key != 0 ? "in a call: hold " + VoiceForm.Key(Voice.Tuned.Key) + " to talk" : "in a call", CallState.Calling => "calling...", CallState.Ringing => "is calling you", _ => _state(Friend) } : _state(Friend);
+            _paper.Text(state, 12 * s, false, Theme.Muted, new RectangleF(pad, 36 * s, W - 76 * s, 20 * s));
+            Button("close", "✕", W - 52 * s, 12 * s, 36 * s, 34 * s);
+            // a row of its own for the call, with words on the buttons
+            float by = 62 * s, bh = 32 * s, gap = 8 * s, devices = 200 * s, left = W - 2 * pad - devices - gap, half = (left - gap) / 2;
             _number = mine ? _talk.Number : "";
-            if (!mine || _talk.State == CallState.None) Button("call", "📞  CALL", bx - 104 * s, by, 96 * s, bh);
-            else if (_talk.State == CallState.Ringing) { Button("hang", "NO", bx - 60 * s, by, 52 * s, bh); Button("answer", "ANSWER", bx - 148 * s, by, 80 * s, bh, true); }
-            else { Button("hang", "HANG UP", bx - 98 * s, by, 90 * s, bh, true); if (_talk.State == CallState.On) Button("mute", _muted ? "🔇" : "🎤", bx - 142 * s, by, 36 * s, bh); }
+            if (!mine || _talk.State == CallState.None) Button("call", "📞  CALL", pad, by, left, bh, true);
+            else if (_talk.State == CallState.Ringing) { Button("answer", "ANSWER", pad, by, half, bh, true); Button("hang", "DECLINE", pad + half + gap, by, half, bh); }
+            else if (_talk.State == CallState.On) { Button("hang", "HANG UP", pad, by, half, bh, true); Button("mute", _muted ? "🔇 UNMUTE" : "🎤 MUTE", pad + half + gap, by, half, bh); }
+            else Button("hang", "HANG UP", pad, by, left, bh, true);
+            Button("voice", "🎧  MIC + SPEAKERS", W - pad - devices, by, devices, bh);
 
             // the line to type in
             float ih = Math.Min(110 * s, Math.Max(26 * s, _paper.Text(_typing.Text + "|", 15 * s, false, Theme.Text, new RectangleF(0, 0, W - 2 * pad - 84 * s, 1000), wrap: true, draw: false).Height)) + 18 * s;
             float iy = H - pad - ih;
             _paper.Fill(new RectangleF(pad, iy, W - 2 * pad, ih), Theme.Bg3, 8 * s);
             var line = new RectangleF(pad + 12 * s, iy + 9 * s, W - 2 * pad - 84 * s, ih - 18 * s);
-            if (_typing.Text.Length == 0) _paper.Text("Message " + Friend + "   ( : for emojis )", 15 * s, false, Theme.Dim, line);
+            if (_typing.Text.Length == 0) _paper.Text("Write a message  ( : for emojis )", 15 * s, false, Theme.Dim, line);
             else
             {
                 float full = _paper.Text(_typing.Text + "|", 15 * s, false, Theme.Text, new RectangleF(0, 0, line.Width, 1000), wrap: true, draw: false).Height;
@@ -94,6 +99,7 @@ namespace OpenSmash.Launcher
                 _paper.Text(_typing.Text + "|", 15 * s, false, Theme.Text, new RectangleF(line.X, line.Bottom - Math.Max(full, line.Height), line.Width, full + 10), wrap: true);
                 _paper.Unclip();
             }
+            if (_hover == "pick" || _picker) _paper.Fill(new RectangleF(W - pad - 44 * s, iy + ih - 40 * s, 40 * s, 36 * s), Mix(Theme.Text, 45), 6 * s);
             _paper.Text("😀", 20 * s, false, Theme.Text, new RectangleF(W - pad - 40 * s, iy + ih - 36 * s, 32 * s, 30 * s), 2);
             _hits.Add(("pick", new RectangleF(W - pad - 44 * s, iy + ih - 40 * s, 40 * s, 36 * s)));
             float bottom = iy - 8 * s;
@@ -175,10 +181,11 @@ namespace OpenSmash.Launcher
         {
             if (e.Button != MouseButtons.Left) return;
             string id = At(e.Location);
-            if (id.Length == 0) { if (e.Y < 64 * _s) { ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); } return; }
+            if (id.Length == 0) { if (e.Y < Head * _s) { ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); } return; }
             if (id == "close") { Close(); return; }
             if (id == "pick") _picker = !_picker;
             else if (id is "call" or "answer" or "hang") _call(Friend, id == "answer" ? "answercall" : id, _number);
+            else if (id == "voice") _call(Friend, "voice", "");
             else if (id == "mute") _muted = _mute() == true;
             else if (id.StartsWith("offer:")) _typing.Take(int.Parse(id[6..]));
             else if (id.StartsWith("emoji:")) _typing.Add(Emoji.All[int.Parse(id[6..])].Sign);
@@ -193,6 +200,8 @@ namespace OpenSmash.Launcher
             {
                 case Keys.Escape: if (_picker) _picker = false; else { Close(); return true; } break;
                 case Keys.Tab: if (!_typing.Take()) _picker = !_picker; break;
+                case Keys.PageUp: _scroll += ClientSize.Height / 2f; break;
+                case Keys.PageDown: _scroll = Math.Max(0, _scroll - ClientSize.Height / 2f); break;
                 case Keys.Left: _typing.Move(-1); break;
                 case Keys.Right: _typing.Move(1); break;
                 case Keys.Control | Keys.V: try { if (Clipboard.ContainsText()) _typing.Add(Clipboard.GetText()); } catch (ExternalException) { } break;

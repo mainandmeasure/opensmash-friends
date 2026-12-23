@@ -109,7 +109,7 @@ namespace OpenSmash.Launcher
             float w = Width - 40 * _s;
             using var big = Theme.Body(20 * _s, true);
             using var small = Theme.Body(15 * _s);
-            Theme.DrawText(g, _who, big, Theme.Text, 20 * _s, 14 * _s, w, 28 * _s);
+            FriendWords.Label(g, _who, big, Theme.Text, 20 * _s, 14 * _s, 28 * _s, w);
             Theme.DrawText(g, "invites you to play Smash", small, Theme.Muted, 20 * _s, 44 * _s, w, 24 * _s);
             Theme.Button(g, "JOIN", _yes.X, _yes.Y, _yes.Width, _yes.Height, _s, true, _hot == 1);
             Theme.Button(g, "NOT NOW", _no.X, _no.Y, _no.Width, _no.Height, _s, false, _hot == 2);

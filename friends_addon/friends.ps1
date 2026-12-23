@@ -129,13 +129,18 @@ function Build-Route($to) {
     if (-not (Test-Path $clang)) { Write-Log 'no compiler in deps\llvm: the menus stay with the player'; return }
     New-Item -ItemType Directory $to -Force | Out-Null
     $code = 0
-    foreach ($part in 'route', 'menu') {   # (menu: friends in the game's own menus)
-        $flags = @('/nologo', '/O2', '/MT', '/W3', '/LD', '-D_CRT_SECURE_NO_WARNINGS') + $(if (Test-Path $sdk) { '/winsysroot', $sdk }) + @((Join-Path $addon "route\$part.c"), "/Fo$to\$part.obj", "/Fe$to\osf_$part.dll", '-fuse-ld=lld', '/link', '/incremental:no') + $(if (Test-Path $sdk) { "/winsysroot:$sdk" })
+    foreach ($part in 'route', 'menu', 'lobby') {
+        $units = @($part)
+        if ($part -eq 'lobby') { $units += 'tunnel', 'nex\net_nex_core', 'nex\net_nex_match', 'nex\net_nex_ranked' }
+        $sources = @($units | ForEach-Object { Join-Path $addon "route\$_.c" })
+        $flags = @('/nologo', '/O2', '/MT', '/W3', '/LD', '-D_CRT_SECURE_NO_WARNINGS=') + $(if (Test-Path $sdk) { '/winsysroot', $sdk }) + $sources + @("/Fo$to/", "/Fe$to\osf_$part.dll", '-fuse-ld=lld', '/link', '/incremental:no') + $(if (Test-Path $sdk) { "/winsysroot:$sdk" })
+        if ($part -eq 'lobby') { $flags += 'ws2_32.lib', 'ole32.lib', 'oleaut32.lib', 'iphlpapi.lib', 'bcrypt.lib' }
         try { $code = [Math]::Max($code, [Math]::Abs((Invoke-Dotnet "the $part" $flags $clang -Any).Code)) } catch { if ("$_" -match 'a game started') { throw }; Write-Log "$_"; $code = 1 }
-        Remove-Item "$to\$part.obj", "$to\osf_$part.lib" -Force -ErrorAction SilentlyContinue
+        foreach ($unit in $units) { Remove-Item -LiteralPath "$to\$(Split-Path $unit -Leaf).obj" -Force -ErrorAction SilentlyContinue }
+        Remove-Item -LiteralPath "$to\osf_$part.lib" -Force -ErrorAction SilentlyContinue
     }
     Copy-Item (Join-Path $addon 'route\menu.lua') $to -Force
-    if ($code -ne 0 -or -not (Test-Path "$to\osf_route.dll") -or -not (Test-Path "$to\osf_menu.dll")) {
+    if ($code -ne 0 -or -not (Test-Path "$to\osf_route.dll") -or -not (Test-Path "$to\osf_menu.dll") -or -not (Test-Path "$to\osf_lobby.dll")) {
         Remove-Item $to -Recurse -Force -ErrorAction SilentlyContinue
         Set-Content (Join-Path $addon 'route.failed') (Get-RouteKey)
         Write-Log 'the route did not build: the menus stay with the player'
@@ -147,7 +152,7 @@ function Build-Route($to) {
 function Add-Route($folder) {
     $list = Join-Path $folder 'built.txt'
     $lines = @(Get-Content $list)
-    if ($lines -match ' route\\osf_route\.dll$') { return }
+    if ($lines -match ' route\\osf_route\.dll$' -and $lines -match ' route\\osf_lobby\.dll$') { return }
     if (-not (Test-Path (Join-Path $root 'deps\llvm\bin\clang-cl.exe'))) { return }
     $failed = Join-Path $addon 'route.failed'
     if ((Test-Path $failed) -and (Get-Content $failed -TotalCount 1) -eq (Get-RouteKey)) { return }
@@ -158,8 +163,8 @@ function Add-Route($folder) {
         Build-Route $stage
         $dll = Join-Path $stage 'osf_route.dll'
         if (-not (Test-Path $dll)) { return }
-        $made = foreach ($f in 'menu.lua', 'osf_menu.dll', 'osf_route.dll') { Install-File (Join-Path $stage $f) (Join-Path $folder "route\$f"); (Get-Hash (Join-Path $stage $f)) + " route\$f" }
-        Set-Content "$list.new" (@($lines[0..($lines.Count - 2)]) + $made + 'whole') -Encoding UTF8
+        $made = foreach ($f in 'menu.lua', 'osf_menu.dll', 'osf_lobby.dll', 'osf_route.dll') { Install-File (Join-Path $stage $f) (Join-Path $folder "route\$f"); (Get-Hash (Join-Path $stage $f)) + " route\$f" }
+        Set-Content "$list.new" (@($lines[0..($lines.Count - 2)] | Where-Object { $_ -notmatch ' route\\' }) + $made + 'whole') -Encoding UTF8
         Move-Item "$list.new" $list -Force
         Write-Log 'the route was built: the compiler is there now'
     }

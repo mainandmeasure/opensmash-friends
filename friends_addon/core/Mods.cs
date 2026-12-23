@@ -143,7 +143,8 @@ namespace OpenSmash.FriendsCore
     public sealed partial class Friends
     {
         /// <summary>a private lobby that is played with HewDraw Remix</summary>
-        public static bool Modded(string room) => IsSecret(room) && room[0] == 'h';
+        public static bool Modded(string room) => IsSecret(room) && room[0] is 'h' or 'm';
+        public static bool Arena(string room) => IsSecret(room) && room[0] is 'a' or 'm';
 
         /// <summary>"always do that" was ticked where Friends asks before it turns the mods off for a lobby without them</summary>
         public bool ModsOffAlone { get; set; }

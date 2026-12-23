@@ -19,7 +19,7 @@ namespace OpenSmash.FriendsCore
         public static readonly string[] Cleared =
         {
             "SSBU_NET_BACKEND", "SSBU_DATA_ROOT", "SSBU_INPUT", "SSBU_NET_HOST", "SSBU_NET_RELAY", "SSBU_NET_BIND",
-            "SSBU_PRIVATE_PLAY", "SSBU_NET_PORT", "SSBU_NET_LAN", "SSBU_NET_DIRECT", "SSBU_RB", "SSBU_RB_NET", "OSF_ROUTE",
+            "SSBU_PRIVATE_PLAY", "SSBU_NET_PORT", "SSBU_NET_LAN", "SSBU_NET_DIRECT", "SSBU_RB", "SSBU_RB_NET", "OSF_ROUTE", "OSF_LOBBY", "OSF_MAPPED_ADDRESS", "OSF_ARENA_MENU",
         };
 
         // How far the add-in (route\route.c) goes through the game's own menus: to an open room of one's own; into the one room
@@ -72,7 +72,7 @@ namespace OpenSmash.FriendsCore
 
         /// <summary>the start of one private game (public ones are the official launcher's own start). route: the folder of
         /// the add-in that walks the menus, "" for none; way: how far it goes</summary>
-        public static ProcessStartInfo Prepare(string root, bool host, string relay, string room, string route = "", string way = "")
+        public static ProcessStartInfo Prepare(string root, bool host, string relay, string room, string route = "", string way = "", string mappedAddress = "")
         {
             // (tests: a PC on which the game comes up only after some seconds)
             string late = int.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_LATE"), out int s) && s is > 0 and < 60 ? "ping -n " + (s + 1) + " 127.0.0.1 >nul & " : "";
@@ -91,7 +91,28 @@ namespace OpenSmash.FriendsCore
                 psi.Environment["SSBU_NET_LAN"] = "0";   // (the LAN announcement would name the private room)
             }
             else psi.Environment["SSBU_NET_RELAY"] = relay;
-            if (Walks(route))
+            if (Friends.Arena(room))
+            {
+                if (!SupportsArena(route)) throw new InvalidOperationException("Battle Arenas need the Friends add-in. Use a Classic Lobby instead.");
+                string target;
+                if (host)
+                {
+                    psi.Environment.Remove("SSBU_NET_HOST");
+                    target = System.Net.IPAddress.Loopback + ":" + PrivatePlay.Port;
+                    if (PrivatePlay.Reachable(mappedAddress)) psi.Environment["OSF_MAPPED_ADDRESS"] = mappedAddress;
+                }
+                else if (PrivatePlay.ReadRoomCode(relay, out var address, out var port)) target = address + ":" + port;
+                else throw new ArgumentException("Invalid Battle Arena address.", nameof(relay));
+                psi.Environment.Remove("SSBU_NEX_LOCAL");
+                psi.Environment.Remove("SSBU_ONLINE_SERVER");
+                psi.Environment["SSBU_RESULTS_LOBBY"] = "off";
+                psi.Environment["SSBU_NET_RELAY"] = target;
+                psi.Environment["SSBU_MODS"] = route;
+                psi.Environment["OSF_ROUTE"] = "near";
+                psi.Environment["OSF_LOBBY"] = host ? "host" : "join";
+                psi.Environment["OSF_ARENA_MENU"] = "1";
+            }
+            else if (Walks(route))
             {
                 psi.Environment["SSBU_MODS"] = route;
                 psi.Environment["OSF_ROUTE"] = way.Length > 0 ? way : host ? HostRoute : MenusRoute;
@@ -100,6 +121,9 @@ namespace OpenSmash.FriendsCore
         }
 
         /// <summary>whether a game started now would walk its menus by itself (a player's own native mods folder is left alone)</summary>
+        public static bool SupportsArena(string route) => Walks(route)
+            && new[] { "osf_lobby.dll", "osf_menu.dll", "menu.lua" }.All(f => File.Exists(Path.Combine(route, f)));
+
         public static bool Walks(string route) => RouteWhole(route)
             && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SSBU_MODS")) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SSBU_CHARACTERS"));
 

@@ -10,6 +10,13 @@ using OpenSmash.FriendsCore;
 
 Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STEAM", "off");
 if (!args.Contains("ota")) Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_UPDATE", "off");   // (nor is the real Steam list read)
+if (args.Contains("cups"))
+{
+    int failures = 0, count = 0;
+    CupTests.Run((ok, label) => { ++count; if (!ok) { ++failures; Console.WriteLine("FAIL " + label); } });
+    Console.WriteLine($"Cups: {count} checks, {failures} failed");
+    return failures == 0 ? 0 : 1;
+}
 if (args.Contains("group")) return LobbyTests.Run();
 if (args.Contains("news")) { bool plays = !args.Contains("whole") && GameStart.Running(); if (plays && !args.Contains("sound")) Console.WriteLine("a game is running: only the sound and the proofs are tested"); return NewsTests.Run(plays || args.Contains("sound")); }
 if (args.Contains("talk")) return await TalkTests.Run();
@@ -150,6 +157,34 @@ try
     Environment.SetEnvironmentVariable("SSBU_MODS", "mine");
     Check(More(false).Length == 0 && Start(false, way).Contains("SSBU_MODS=mine"), "a player's own native mods folder is left alone");
     Environment.SetEnvironmentVariable("SSBU_MODS", null); Environment.SetEnvironmentVariable("OSF_ROUTE", null);
+
+    var rooms = new Friends();
+    string regular = rooms.LobbyKey(false), arenaRoom = rooms.LobbyKey(false, arena: true);
+    string withMods = rooms.LobbyKey(false, mods: true, arena: true);
+    Check(!Friends.Arena(regular) && Friends.Arena(arenaRoom) && !Friends.Modded(arenaRoom)
+        && Friends.Arena(withMods) && Friends.Modded(withMods) && !Friends.Blank(withMods).Contains(withMods)
+        && Friends.ReadInvite(Friends.Invite(friendCode, arenaRoom, soon)).Room == arenaRoom,
+        "arena and classic invites are distinct, private and carry the fighter choice");
+    Check(!GameStart.SupportsArena(way), "the classic route alone cannot start an arena");
+    foreach (string component in new[] { "menu.lua", "osf_menu.dll", "osf_lobby.dll" })
+    {
+        Put(Path.Combine(way, component), "x");
+        File.AppendAllText(Path.Combine(box, "built.txt"), Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("x"u8)) + " way\\" + component + "\n");
+    }
+    var ah = GameStart.Prepare(root, true, "", arenaRoom, way);
+    var aj = GameStart.Prepare(root, false, friendCode, arenaRoom, way);
+    Check(ah.Environment["OSF_LOBBY"] == "host" && !ah.Environment.ContainsKey("SSBU_NET_HOST")
+        && ah.Environment["SSBU_NET_RELAY"] == IPAddress.Loopback + ":" + PrivatePlay.Port
+        && aj.Environment["OSF_LOBBY"] == "join" && aj.Environment["OSF_ROUTE"] == "near"
+        && PrivatePlay.ReadRoomCode(friendCode, out var relayAddress, out var relayPort)
+        && aj.Environment["SSBU_NET_RELAY"] == relayAddress + ":" + relayPort
+        && ah.Arguments == aj.Arguments && ah.Arguments == GameStart.Prepare(root, true, "", regular, way).Arguments,
+        "arena relay endpoints and roles leave the game start command intact");
+    Put(Path.Combine(way, "osf_lobby.dll"), "changed");
+    bool refusedArena = false;
+    try { GameStart.Prepare(root, false, friendCode, arenaRoom, way); } catch (InvalidOperationException) { refusedArena = true; }
+    Check(refusedArena && !GameStart.SupportsArena(way) && Start(true, way).Contains("SSBU_NET_HOST=1"),
+        "a changed lobby DLL cannot receive an arena invite, classic hosting remains available");
 
     // ---- the router is only looked at
     var maps = new FakeMaps();

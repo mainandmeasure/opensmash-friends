@@ -300,7 +300,7 @@ namespace OpenSmash.FriendsCore
 
         /// <summary>the list as text; addresses and notes only when asked for, private room names and addresses that this player has not confirmed never</summary>
         public string Export(bool withPrivate) => JsonSerializer.Serialize(List.Select(f => new Friend { Name = f.Name, Code = withPrivate && f.By.Length == 0 ? f.Code : "",
-            Note = withPrivate ? f.Note : "", Room = f.Room.StartsWith("p-") || f.Room.StartsWith("h-") ? "" : f.Room, Favorite = f.Favorite }));
+            Note = withPrivate ? f.Note : "", Room = IsSecret(f.Room) || f.Room.StartsWith("p-") || f.Room.StartsWith("h-") ? "" : f.Room, Favorite = f.Favorite }));
 
         /// <summary>what a game's log says about its last match's netcode, "" when it played none</summary>
         public static string MatchSummary(IEnumerable<string> log)
@@ -391,7 +391,7 @@ namespace OpenSmash.FriendsCore
             return new string(c, 0, 5) + "-" + new string(c, 5, 5);
         }
 
-        const string Secret = "[ph]-[0-9A-HJKMNP-TV-Z]{20}";
+        const string Secret = "[pham]-[0-9A-HJKMNP-TV-Z]{20}";
         /// <summary>a private lobby's room name, as LobbyKey makes them</summary>
         public static bool IsSecret(string room) => Regex.IsMatch(room, "^" + Secret + "\\z");
         public static string Blank(string text) => Regex.Replace(text, Secret, "p-(private)");
@@ -457,15 +457,16 @@ namespace OpenSmash.FriendsCore
         public static string Invite(string code, string room, DateTime expires) =>
             InviteStart + " Room code: " + code + "  Room name: " + room +
             "\nValid until: " + expires.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) + " UTC" +
-            "\nTo join: copy this message, then press Ctrl+Alt+J. (No friends add-on? Run launchers\\Join SSBU Netplay.bat with this code and name.)";
+            (Arena(room) ? "\nOpenSmash Friends 3.4 required. Copy this invite and choose My Lobby > Copied Invite. In Battle Arenas, choose Join Arena > Public Arenas inside this private lobby."
+                         : "\nTo join: copy this message, then press Ctrl+Alt+J. (No friends add-on? Run launchers\\Join SSBU Netplay.bat with this code and name.)");
 
         /// <summary>the next private lobby's key (100 random bits): kept while its lobby runs, replaced after</summary>
-        public string LobbyKey(bool gameRunning, bool mods = false)
+        public string LobbyKey(bool gameRunning, bool mods = false, bool arena = false)
         {
-            if (Key.Length == 0 || (KeyUsed ? !gameRunning : Modded(Key) != mods))
+            if (Key.Length == 0 || (KeyUsed ? !gameRunning : Modded(Key) != mods || Arena(Key) != arena))
             {
                 const string digits = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-                Key = (mods ? "h-" : "p-") + new string(Enumerable.Range(0, 20).Select(_ => digits[System.Security.Cryptography.RandomNumberGenerator.GetInt32(32)]).ToArray());
+                Key = (arena ? mods ? "m-" : "a-" : mods ? "h-" : "p-") + new string(Enumerable.Range(0, 20).Select(_ => digits[System.Security.Cryptography.RandomNumberGenerator.GetInt32(32)]).ToArray());
                 KeyUsed = false;
                 KeyGame = null;
                 KeyUntil = null;

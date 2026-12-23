@@ -124,6 +124,8 @@ static class P
             Application.DoEvents();
         }
         bool Apart(params Form[] all) => all.SelectMany((a, i) => all.Skip(i + 1).Select(b => (a, b))).All(x => !x.a.Bounds.IntersectsWith(x.b.Bounds));
+        // These checks compare settled positions and immediate disposal. The live card animates both.
+        Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STILL", "1");
         Form a = Card("Alex"), b = Card("Bo"), c = Card("Cy");
         Check(Apart(a, b, c) && a.Bottom > b.Bottom && b.Bottom > c.Bottom, "three invites: three cards, one above the other");
         if (args.Length > 1) { using var bmp = new Bitmap(a.Width, a.Height); a.DrawToBitmap(bmp, new Rectangle(Point.Empty, a.Size)); bmp.Save(args[1], ImageFormat.Png); }
@@ -146,7 +148,8 @@ static class P
         var area = Screen.PrimaryScreen!.WorkingArea;
         Check(many.Count < 50 && Apart(many.ToArray()) && many.All(x => area.Contains(x.Bounds)), "as many as fit (" + many.Count + " here): all of them whole on the screen, and one more is not wanted");
         many[1].Close(); Check(Fits(), "one closed: there is room again"); foreach (var x in many) x.Close();
-        Check(Places(1040, 1f) == 6 && Places(1040, 1.5f) == 4 && Places(1040, 1.75f) == 3 && Places(100, 1f) == 0, "on a 1080 screen: 6 at 100 %, 4 at 150 %, 3 at 175 %");
+        Check(Places(1040, 1f) == 5 && Places(1040, 1.5f) == 3 && Places(1040, 1.75f) == 3 && Places(100, 1f) == 0
+            && Places(187, 1f) == 0 && Places(188, 1f) == 1 && Places(376, 1f) == 2, "172 high and 16 clear: 5 at 100 %, 3 at 150 %, 3 at 175 %, including exact fits");
 
         // ---- the page: a press is for the one it was drawn for
         var link = new Told(); string root = Path.Combine(Path.GetTempPath(), "friends window " + Guid.NewGuid().ToString("N")[..6]); Directory.CreateDirectory(root);
@@ -212,7 +215,9 @@ static class P
         Check(On("fr:addrecent") && On("fr:decline"), "friend request exposes ACCEPT and DECLINE actions");
         Down("fr:decline"); Up(At("fr:decline"));
         Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "refuse", Name: "New friend", Code: "N-1", Id: "request-1" }, "DECLINE refuses the displayed friend request");
-        win.Dispose(); Directory.Delete(root, true);
+        win.Dispose();
+        NativeChecks.Run(type.Assembly, root, Check);
+        Directory.Delete(root, true);
         Console.WriteLine(bad == 0 ? "ALL PASS" : bad + " FAILED");
         return bad == 0 ? 0 : 1;
     }

@@ -48,7 +48,15 @@ end
 
 osf.patch["menu/main/main_menu_footer"] = function(m)
   local update = m.update
-  m.update = function(self, ...) osf.tick() return update(self, ...) end
+  m.update = function(self, ...)
+    osf.tick()
+    if osf.online and osf.get("arena") == "1" and state and SEQUENCE_ONLINE_MELEE_ROOM and STATE_TERM then
+      osf.set("arena", "")
+      root_type = SEQUENCE_ONLINE_MELEE_ROOM
+      state:set(STATE_TERM)
+    end
+    return update(self, ...)
+  end
 end
 
 osf.patch["menu/main/main_menu_layer_online"] = function(m)

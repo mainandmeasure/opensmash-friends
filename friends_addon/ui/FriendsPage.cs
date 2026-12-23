@@ -176,7 +176,11 @@ namespace OpenSmash.Launcher
             var all = Lay(rows);
             float whole = all.Count == 0 ? 0 : all[^1].Y + all[^1].H - Gap, most = Math.Max(0, whole - ListH);
             bool Seen() => rows.Count > 0 && Shown(Of(all, rows[_sel]));
-            if (_drawn != null && _scroll == _scrolled && !Seen()) Reveal(all, rows[_sel]);   // (the list was sorted anew: the page goes along)
+            if (_drawn != null && _scroll == _scrolled && rows.Count > 0 && !Seen())
+            {
+                Reveal(all, rows[_sel]);
+                _cards.Clear();   // The viewport jumped. Draw rows at their new positions before accepting input.
+            }
             _scrolled = _scroll = Math.Clamp(_scroll, 0, most);
             _drawn = Seen() ? rows[_sel] : null;   // (scrolled away: nothing can be done with a row that is not on the screen)
             y = 208 * s;

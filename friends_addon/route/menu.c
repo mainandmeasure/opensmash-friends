@@ -407,9 +407,17 @@ static const char *dev(const char *op, const char *a) {
 }
 static HookOrig pad_o;
 static volatile LONG held;
-static void pad(Ctx *c, void *user) { c->x[1] |= (uint32_t)held; pad_o(c); (void)user; }
+static void pad(Ctx *c, void *user) {
+    uint32_t b = (uint32_t)held;
+    c->x[1] |= b;
+    if (b & (5u << 16)) c->x[2] = (uint32_t)((b & (1u << 16)) ? -32767 : 32767);
+    if (b & (10u << 16)) c->x[3] = (uint32_t)((b & (2u << 16)) ? 32767 : -32767);
+    pad_o(c);
+    (void)user;
+}
 static DWORD WINAPI pads(void *user) {
-    static const char *N[] = {"A", "B", "X", "Y", "LS", "RS", "L", "R", "ZL", "ZR", "PLUS", "MINUS", "LEFT", "UP", "RIGHT", "DOWN"};
+    static const char *N[] = {"A", "B", "X", "Y", "LS", "RS", "L", "R", "ZL", "ZR", "PLUS", "MINUS", "LEFT", "UP", "RIGHT", "DOWN",
+                              "SLEFT", "SUP", "SRIGHT", "SDOWN"};
     char path[MAX_PATH];
     snprintf(path, sizeof path, "%s\\pad.txt", getenv("OSF_DEV_DIR"));
     for (;; Sleep(30)) {
@@ -423,8 +431,11 @@ static DWORD WINAPI pads(void *user) {
             int ms = atoi(w);
             if (ms) { Sleep(ms); continue; }
             LONG b = 0;
-            for (int i = 0; i < 16; i++) if (!strcmp(w, N[i])) b = 1 << i;
-            held = b; Sleep(120); held = 0; Sleep(150);
+            char *duration = strchr(w, ':');
+            if (duration) *duration++ = 0;
+            int hold = duration ? atoi(duration) : 120;
+            for (int i = 0; i < 20; i++) if (!strcmp(w, N[i])) b = 1 << i;
+            held = b; Sleep(hold > 0 && hold <= 5000 ? hold : 120); held = 0; Sleep(150);
         }
     }
     (void)user;
@@ -463,6 +474,10 @@ __declspec(dllexport) void mod_init(const HookApi *a) {
     shared = map ? MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)) : NULL;
     if (!shared) return;
     memcpy(shared->mark, "OSP1", 4);
+    if (getenv("OSF_ARENA_MENU")) {
+        strcpy(kept_at("arena", 1), "1");
+        SetEnvironmentVariableA("OSF_ARENA_MENU", NULL);
+    }
     wanted = CreateEventA(NULL, FALSE, FALSE, NULL);
     CloseHandle(CreateThread(NULL, 0, reader, NULL, 0, NULL));
     int ok = a->install(RUN, run, NULL, &run_o) && a->install(REQUIRE2, require2, NULL, &require_o)

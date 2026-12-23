@@ -623,11 +623,12 @@ namespace OpenSmash.FriendsCore
         /// <summary>true once the game runs. until: the invite's end, needed for a private lobby's secret. still: false when
         /// what was asked for no longer holds (a friend removed or changed). over: the lobby running now, which this one takes
         /// the place of. It is closed last, when nothing is left to ask and nothing is known to stand in the way.</summary>
-        async Task<bool> StartRoom(bool host, string code, string name, string room, IFriendsFront front, DateTime? until = null, Func<bool>? still = null, Replaced? over = null)
+        async Task<bool> StartRoom(bool host, string code, string name, string room, IFriendsFront front, DateTime? until = null, Func<bool>? still = null, Replaced? over = null, bool classic = false)
         {
             if (_starting) return false;
             bool Say(string why) { Message = why; Changed(); return false; }
             bool secret = !host && Friends.IsSecret(room), official = host && Data.Public;
+            bool arena = host ? !official && !classic && GameStart.SupportsArena(Route) : Friends.Arena(room);
             string? No() => over == null && Playing() ? "Close the game first." : host ? null : Data.BlockedAddress(code) ? "That address belongs to someone you blocked."
                 : secret && !(until > DateTime.UtcNow) ? "That invite expired: ask for a new one."
                 : still?.Invoke() == false ? "That friend was changed or removed meanwhile: nothing was started." : DiscordWaits();
@@ -635,6 +636,7 @@ namespace OpenSmash.FriendsCore
             // as a public lobby's game runs, so not with that one still to be closed)
             string? NotNow() => _updating == "installing" ? "Friends is being updated: try again in a minute." : _modsBusy ? Mods.Name + " is still being prepared: try again when it is done." : (LauncherBusy() && !(over != null && (over.Whoever || _running == "public"))) || File.Exists(Path.Combine(_root, "config", "update-game-build.pending")) ? "OpenSmash is busy or its update is not finished. Try again in a moment."
                 : !File.Exists(Path.Combine(_root, "build", "ssbu.exe")) ? "The game isn't built here yet."
+                : arena && !GameStart.SupportsArena(Route) ? "Battle Arenas need the Friends 3.4 add-in. Ask the host to open a Classic Lobby."
                 : host && Data.Public != official ? "Private or public was changed meanwhile: nothing was started."
                 : official ? front.CanPublic ? null : "Public lobbies start from the launcher: press OPEN LAUNCHER and host on its FRIENDS tab, or MAKE PRIVATE."
                 : Net.Result == "checking" && Playing() ? "Friends was started during this game and checks the netplay when it has ended: close the game, then host again."
@@ -736,9 +738,9 @@ namespace OpenSmash.FriendsCore
                     if (host && Data.Mods != mods) return Say("The mods were switched meanwhile: nothing was started.");
                     if (Stop() is { } late4) return Say(late4);
                 }
-                if (host) room = Data.LobbyKey(false, Data.Mods);
+                if (host) room = Data.LobbyKey(false, Data.Mods, arena);
                 bool walks = GameStart.Walks(Route);
-                var psi = GameStart.Prepare(_root, host, code, room, Route, host ? GameStart.HostRoute : secret ? GameStart.JoinRoute : GameStart.MenusRoute);
+                var psi = GameStart.Prepare(_root, host, code, room, Route, host ? GameStart.HostRoute : secret ? GameStart.JoinRoute : GameStart.MenusRoute, _ports.State is PortState.Open or PortState.ByHand ? _ports.Address : "");
                 if (host) { Data.KeyUsed = true; Save(); }   // (whatever happens from here on, no later lobby has this secret)
                 _running = ""; _private = false; _ours = null; _lastMatch = ""; _agreed = false;
                 Message = "Starting the game...";
@@ -770,6 +772,7 @@ namespace OpenSmash.FriendsCore
                 _startCount++;
                 _shell.GameStarted(id.Pid);
                 Message = !wanted ? "That friend was blocked, removed or changed while the game started. It still goes to their lobby: close the game if you don't want that."
+                    : arena ? host ? "Battle Arenas: choose Create Arena. Leave visibility on Public. Only this private lobby sees it." : "Battle Arenas: choose Join Arena, then Public Arenas. Only this private lobby is listed."
                     : walks ? (host ? "Private lobby starting: the game opens its room by itself." : secret ? "Joining: the game goes to their room by itself." : "Joining: the game opens Local Wireless by itself. Pick the room there.") + " Your B button stops that."
                     : host ? "Private lobby starting. In the game: Local Wireless > Create a Room. Then send an invite." : "Joining: Local Wireless > Rooms List. No room? Ask for a new invite.";
                 Changed();
@@ -1101,6 +1104,10 @@ namespace OpenSmash.FriendsCore
                 case "visibility":
                     Data.Public = !Data.Public; Save();
                     if (Playing()) Message = "This applies to your next lobby. To change the running one, close the game and host again (players are disconnected).";
+                    break;
+                case "classic":
+                    if (Data.Public) { Message = "Switch to private before opening a Classic Lobby."; break; }
+                    await StartRoom(true, "", "", "", front, over: Instead("Close this game and open a Classic Lobby?"), classic: true);
                     break;
                 case "host": await StartRoom(true, "", "", "", front, over: _running == "private" ? null : Instead("Close this game and open a private lobby?")); break;
                 case "join": if (friend != null) await JoinFriend(friend, front); break;

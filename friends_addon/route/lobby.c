@@ -20,8 +20,6 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <mstcpip.h>
-#include <natupnp.h>
-#include <oleauto.h>
 #include <bcrypt.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -132,7 +130,7 @@ static void tell_members(void) {
 static void close_streams(u32 ip);
 static void drop_member(int i) {
     u32 ip = lobby.members[i].ip;
-    fprintf(stderr, "[net] relay: %s left room %s\n", lobby.members[i].name, lobby.name);
+    fprintf(stderr, "[net] relay: %s left room private\n", lobby.members[i].name);
     lobby.members[i] = lobby.members[--lobby.count];
     tell_members();
     close_streams(ip);
@@ -192,7 +190,7 @@ static void relay_packet(const u8 *p, int n, const struct sockaddr_in *from) {
                     len += 2 + BUILD_LEN + 5;
                     if (lobby.tail) { memcpy(rej + len, lobby.mods, (size_t)lobby.mods_len); len += lobby.mods_len; }
                 }
-                if (ours) fprintf(stderr, "[net] relay: refused %s in room %s: %s\n", who, want, why);
+                if (ours) fprintf(stderr, "[net] relay: refused %s in room private: %s\n", who, why);
                 send_udp(rej, len, from);
                 return;
             }
@@ -215,7 +213,7 @@ static void relay_packet(const u8 *p, int n, const struct sockaddr_in *from) {
             lobby.members[m].nonce = nonce;
             lobby.members[m].ip = ip;
             snprintf(lobby.members[m].name, sizeof lobby.members[m].name, "%s", who);
-            fprintf(stderr, "[net] relay: %s joined room %s as 10.13.%u.%u\n", who, lobby.name, ip >> 8 & 255, ip & 255);
+            fprintf(stderr, "[net] relay: %s joined room private as 10.13.%u.%u\n", who, ip >> 8 & 255, ip & 255);
             tell_members();
         }
         lobby.members[m].seen = now_ms();
@@ -342,7 +340,7 @@ static int tunnel_packet(const u8 *p, int n, const struct sockaddr_in *from) {  
 /* ---- where friends reach it: UPnP, else what a STUN server sees (runtime/net_relay.c), told in netplay_address.txt */
 
 static volatile LONG stun_got;
-static char stun_ip[64], lan_ip[64], public_ip[64], share[MAX_PATH];
+static char stun_ip[64], lan_ip[64], share[MAX_PATH];
 static u16 stun_port;
 static u8 stun_id[12];
 
@@ -398,39 +396,6 @@ static void lan_address(void) {
     if (s != INVALID_SOCKET && !connect(s, (struct sockaddr *)&a, sizeof a) && !getsockname(s, (struct sockaddr *)&a, &len)) inet_ntop(AF_INET, &a.sin_addr, lan_ip, sizeof lan_ip);   /* (no packet is sent) */
     if (s != INVALID_SOCKET) closesocket(s);
 }
-static const CLSID NAT_CLASS = {0xAE1E00AA, 0x3FD5, 0x403C, {0x8A, 0x27, 0x2B, 0xBD, 0xC3, 0x0C, 0xD0, 0xE1}};
-static const IID NAT_IID = {0xB171C812, 0xCC76, 0x485A, {0x94, 0xD8, 0xB6, 0xB3, 0xA2, 0x79, 0x4E, 0x99}};
-static IStaticPortMappingCollection *mappings;
-static void upnp_close(void) {
-    if (!mappings) return;
-    BSTR udp = SysAllocString(L"UDP");
-    IStaticPortMappingCollection_Remove(mappings, port, udp);
-    SysFreeString(udp);
-}
-static int upnp_add(void) {   /* 1 open, 2 no UPnP router, 3 refused */
-    CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    IUPnPNAT *nat = NULL;
-    int state = 2;
-    if (FAILED(CoCreateInstance(&NAT_CLASS, NULL, CLSCTX_ALL, &NAT_IID, (void **)&nat)) || !nat) return state;
-    IStaticPortMappingCollection *maps = NULL;
-    if (SUCCEEDED(IUPnPNAT_get_StaticPortMappingCollection(nat, &maps)) && maps) {
-        wchar_t client[64];
-        MultiByteToWideChar(CP_UTF8, 0, lan_ip, -1, client, 64);
-        BSTR udp = SysAllocString(L"UDP"), who = SysAllocString(client), named = SysAllocString(L"SSBU netplay relay"), ext = NULL;
-        IStaticPortMapping *map = NULL;
-        IStaticPortMappingCollection_Remove(maps, port, udp);
-        if (SUCCEEDED(IStaticPortMappingCollection_Add(maps, port, udp, port, who, VARIANT_TRUE, named, &map)) && map) {
-            if (SUCCEEDED(IStaticPortMapping_get_ExternalIPAddress(map, &ext)) && ext) { WideCharToMultiByte(CP_UTF8, 0, ext, -1, public_ip, sizeof public_ip, NULL, NULL); SysFreeString(ext); }
-            IStaticPortMapping_Release(map);
-            mappings = maps;
-            atexit(upnp_close);
-            state = 1;
-        } else { state = 3; IStaticPortMappingCollection_Release(maps); }
-        SysFreeString(udp); SysFreeString(who); SysFreeString(named);
-    }
-    IUPnPNAT_Release(nat);
-    return state;
-}
 static int unreachable_address(const char *text) {
     unsigned a, b, c, d;
     if (sscanf(text, "%u.%u.%u.%u", &a, &b, &c, &d) != 4) return 0;
@@ -450,23 +415,21 @@ static int code_of(const char *text, u16 p, char out[12]) {   /* runtime/room_co
 /* The words are the game's own (net_relay.c write_share_file): the launcher and the companion read them. */
 static DWORD WINAPI address_run(void *unused) {
     char code[12], lan_code[12];
-    const char *upnp = getenv("SSBU_NET_UPNP");
-    int state = 3;
+    /* Ports.cs alone owns leases, renewals and cleanup. Never displace a manual rule. */
+    const char *upnp = getenv("SSBU_NET_UPNP"), *mapped = getenv("OSF_MAPPED_ADDRESS");
     (void)unused;
     lan_address();
-    if (!upnp || strcmp(upnp, "0")) {
-        state = upnp_add();
-        if (state == 1 && unreachable_address(public_ip)) state = 4;
-        if (state != 1 && stun_query() && !unreachable_address(stun_ip)) state = 5;
-    }
-    fprintf(stderr, "[net] UPnP: %s\n", state == 1 ? "port opened" : state == 5 ? "no; the address is known through STUN" : state == 4 ? "port opened, but the router is behind another NAT" : state == 2 ? "no UPnP router found" : "the router refused the port");
+    int enabled = !upnp || strcmp(upnp, "0");
+    struct in_addr addr;
+    int ready = enabled && mapped && inet_pton(AF_INET, mapped, &addr) == 1 && !unreachable_address(mapped);
+    int seen = enabled && !ready && stun_query() && !unreachable_address(stun_ip);
+    fprintf(stderr, "[net] UPnP: %s\n", !enabled ? "disabled" : ready ? "managed by Friends" : seen ? "address learned through STUN" : "no public address confirmed");
     FILE *f = fopen(share, "w");
     if (!f) return 0;
     code_of(lan_ip, port, lan_code);
-    if (state == 1 && code_of(public_ip, port, code)) fprintf(f, "Give your friends this room code to join: %s (or the address %s:%u)\n", code, public_ip, port);
-    else if (state == 1) fprintf(f, "Give your friends this address to join: (your public IP):%u\n", port);
-    else if (state == 5 && code_of(stun_ip, stun_port, code)) fprintf(f, "Your router did not open the port, but it shows the relay outside as %s:%u (STUN).\nGive your friends this room code: %s. It works if your router keeps that mapping for everyone\n", stun_ip, stun_port, code);
-    else fprintf(f, "Your router did not open the port.\nFriends on the same network can join %s:%u.\n", lan_ip, port);
+    if (ready && code_of(mapped, port, code)) fprintf(f, "Give your friends this room code to join: %s (or the address %s:%u)\n", code, mapped, port);
+    else if (seen && code_of(stun_ip, stun_port, code)) fprintf(f, "Give your friends this room code: %s. It works if your router keeps that mapping for everyone.\n", code);
+    else fprintf(f, "%s\nFriends on the same network can join %s:%u.\n", enabled ? "No public address confirmed." : "UPnP is disabled.", lan_ip, port);
     if (lan_code[0]) fprintf(f, "Friends on the same network can also use the room code %s.\n", lan_code);
     fprintf(f, "Room: %s\n", lobby.name);
     fclose(f);
@@ -531,7 +494,7 @@ static int host_start(const char *room) {
     if (!t) return 0;
     SetThreadPriority(t, THREAD_PRIORITY_ABOVE_NORMAL);
     CloseHandle(t);
-    fprintf(stderr, "[net] hosting the relay on UDP port %u, room %s\n", port, lobby.name);
+    fprintf(stderr, "[net] hosting the relay on UDP port %u, private room\n", port);
     if ((t = CreateThread(NULL, 0, address_run, NULL, 0, NULL))) CloseHandle(t);
     return 1;
 }
@@ -540,7 +503,29 @@ static int host_start(const char *room) {
 
 typedef int (WSAAPI *Connect)(SOCKET, const struct sockaddr *, int);
 static Connect connect_real;
-typedef struct Pipe { SOCKET listener, udp; struct sockaddr_in to; Tunnel tunnel; } Pipe;
+static HookOrig id_orig, token_orig;
+static int installed;
+static int protected_login(void) { return installed && id_orig && token_orig; }
+static struct sockaddr_in relay_target;
+/* GameStart expands a room code locally. Only the exact numeric relay is eligible. */
+static int relay_endpoint(const char *text, struct sockaddr_in *out) {
+    char ip[INET_ADDRSTRLEN];
+    const char *colon = text ? strchr(text, ':') : NULL;
+    if (!colon || colon == text || colon - text >= sizeof ip) return 0;
+    memcpy(ip, text, colon - text);
+    ip[colon - text] = 0;
+    unsigned value = 0;
+    for (const char *s = colon + 1; *s; ++s) {
+        if (*s < '0' || *s > '9') return 0;
+        value = value * 10 + (*s - '0');
+        if (value > 65535) return 0;
+    }
+    if (!value || inet_pton(AF_INET, ip, &out->sin_addr) != 1) return 0;
+    out->sin_family = AF_INET;
+    out->sin_port = htons((u16)value);
+    return 1;
+}
+typedef struct Pipe { SOCKET listener, udp; struct sockaddr_in to, client; Tunnel tunnel; } Pipe;
 
 static void pipe_out(void *user, const u8 *d, size_t n) { Pipe *p = user; sendto(p->udp, (const char *)d, (int)n, 0, (struct sockaddr *)&p->to, sizeof p->to); }
 
@@ -550,27 +535,29 @@ static DWORD WINAPI pipe_run(void *arg) {
     u64 id = 0;
     SOCKET s = INVALID_SOCKET;
     WSAPOLLFD w = {p->listener, POLLRDNORM, 0};
-    if (WSAPoll(&w, 1, 10000) > 0) s = accept(p->listener, NULL, NULL);
+    struct sockaddr_in peer;
+    int peer_len = sizeof peer;
+    if (WSAPoll(&w, 1, 10000) > 0) s = accept(p->listener, (struct sockaddr *)&peer, &peer_len);
+    if (s != INVALID_SOCKET && !same_addr(&peer, &p->client)) { closesocket(s); s = INVALID_SOCKET; }
     closesocket(p->listener);
     if (s == INVALID_SOCKET) goto end;
     u_long nb = 1;
     int one = 1, ended = 0;
-    ioctlsocket(s, FIONBIO, &nb);
-    ioctlsocket(p->udp, FIONBIO, &nb);
+    if (ioctlsocket(s, FIONBIO, &nb) || ioctlsocket(p->udp, FIONBIO, &nb)) goto end;
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
-    while (!id) BCryptGenRandom(NULL, (u8 *)&id, 8, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (BCryptGenRandom(NULL, (u8 *)&id, 8, BCRYPT_USE_SYSTEM_PREFERRED_RNG) || !id) goto end;
     tun_open(&p->tunnel, id, 0, now_ms(), pipe_out, p);
     u8 held[4096];
     int hold = 0, from = 0;   /* (what the game has not taken yet) */
     for (;;) {
         WSAPOLLFD both[2] = {{p->udp, POLLRDNORM, 0}, {s, (SHORT)((!ended && tun_room(&p->tunnel) >= sizeof buf ? POLLRDNORM : 0) | (hold ? POLLWRNORM : 0)), 0}};
-        WSAPoll(both, both[1].events ? 2 : 1, 10);
+        if (WSAPoll(both, both[1].events ? 2 : 1, 10) == SOCKET_ERROR) break;
         for (int k = 0; k < 64; k++) {
             struct sockaddr_in at;
             int len = sizeof at, n = recvfrom(p->udp, (char *)buf, sizeof buf, 0, (struct sockaddr *)&at, &len);
             if (n <= 0) break;
             u64 whose; int kind; u16 to;
-            if (at.sin_addr.s_addr == p->to.sin_addr.s_addr && tun_peek(buf, (size_t)n, &whose, &kind, &to) && whose == id) tun_input(&p->tunnel, buf, (size_t)n, now_ms());
+            if (same_addr(&at, &p->to) && tun_peek(buf, (size_t)n, &whose, &kind, &to) && whose == id) tun_input(&p->tunnel, buf, (size_t)n, now_ms());
         }
         while (!ended && tun_room(&p->tunnel) >= sizeof buf) {
             int n = recv(s, (char *)buf, sizeof buf, 0);
@@ -590,8 +577,8 @@ static DWORD WINAPI pipe_run(void *arg) {
         if (!hold && tun_state(&p->tunnel) == TUN_CLOSED) break;
     }
     shutdown(s, SD_SEND);
-    closesocket(s);
 end:
+    if (s != INVALID_SOCKET) closesocket(s);
     closesocket(p->udp);
     free(p);
     return 0;
@@ -599,20 +586,28 @@ end:
 
 static int WSAAPI connect_ours(SOCKET s, const struct sockaddr *to, int len) {
     int type = 0, tlen = sizeof type;
-    if (to->sa_family != AF_INET || len < (int)sizeof(struct sockaddr_in) || getsockopt(s, SOL_SOCKET, SO_TYPE, (char *)&type, &tlen) || type != SOCK_STREAM) return connect_real(s, to, len);
+    if (!to || len < (int)sizeof(struct sockaddr_in) || to->sa_family != AF_INET ||
+        !same_addr(&relay_target, (const struct sockaddr_in *)to)) return connect_real(s, to, len);
+    if (getsockopt(s, SOL_SOCKET, SO_TYPE, (char *)&type, &tlen)) return SOCKET_ERROR;
+    if (type != SOCK_STREAM) return connect_real(s, to, len);
+    /* install_name can return a pending id before the game resolves a symbol. */
+    if (!protected_login()) { WSASetLastError(WSAEACCES); return SOCKET_ERROR; }
     Pipe *p = calloc(1, sizeof *p);
     struct sockaddr_in here = {0};
     int hlen = sizeof here;
-    if (!p) return connect_real(s, to, len);
+    if (!p) { WSASetLastError(WSAENOBUFS); return SOCKET_ERROR; }
     p->to = *(const struct sockaddr_in *)to;
     here.sin_family = AF_INET;
     here.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     p->listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     p->udp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     HANDLE t = NULL;
-    if (p->listener != INVALID_SOCKET && p->udp != INVALID_SOCKET && !bind(p->listener, (struct sockaddr *)&here, sizeof here) && !listen(p->listener, 1)
+    int clen = sizeof p->client;
+    if (p->listener != INVALID_SOCKET && p->udp != INVALID_SOCKET &&
+        !bind(s, (struct sockaddr *)&here, sizeof here) && !getsockname(s, (struct sockaddr *)&p->client, &clen) &&
+        !bind(p->listener, (struct sockaddr *)&here, sizeof here) && !listen(p->listener, 1)
         && !getsockname(p->listener, (struct sockaddr *)&here, &hlen)) t = CreateThread(NULL, 0, pipe_run, p, 0, NULL);
-    if (!t) { if (p->listener != INVALID_SOCKET) closesocket(p->listener); if (p->udp != INVALID_SOCKET) closesocket(p->udp); free(p); return connect_real(s, to, len); }
+    if (!t) { if (p->listener != INVALID_SOCKET) closesocket(p->listener); if (p->udp != INVALID_SOCKET) closesocket(p->udp); free(p); WSASetLastError(WSAECONNREFUSED); return SOCKET_ERROR; }
     CloseHandle(t);
     return connect_real(s, (struct sockaddr *)&here, sizeof here);
 }
@@ -638,13 +633,14 @@ static int take_connect(void) {
 
 /* ---- the account number a friend's PC sees */
 
-static HookOrig id_orig, token_orig;
 static u64 masked(u64 id) {
     static const char SALT[] = "OpenSmash Friends private lobby 1";
     u8 text[sizeof SALT + 8], hash[32];
     memcpy(text, SALT, sizeof SALT);
     put64(text + sizeof SALT, id);
-    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, text, sizeof text, hash, sizeof hash)) return 0;
+    NTSTATUS result = BCryptHash(BCRYPT_SHA256_ALG_HANDLE, NULL, 0, text, sizeof text, hash, sizeof hash);
+    SecureZeroMemory(text, sizeof text);
+    if (result) return 0;
     u64 v = get64(hash);
     return v ? v : 1;
 }
@@ -652,17 +648,32 @@ static void account_id(Ctx *c, void *user) {
     u64 *to = (u64 *)(uintptr_t)c->x[0];
     (void)user;
     id_orig(c);
-    if (!(u32)c->x[0]) *to = masked(*to);
+    if (!(u32)c->x[0]) {
+        *to = protected_login() ? masked(*to) : 0;
+        if (!*to) c->x[0] = 1;
+    }
 }
 /* "ssbu-port.1.<16 hex digits>.<name>": anything else is not sent at all */
 static void account_token(Ctx *c, void *user) {
     char *text = (char *)(uintptr_t)c->x[1], hex[17] = "";
     (void)user;
-    token_orig(c);
-    if ((u32)c->x[0]) return;
+    u64 *size = (u64 *)(uintptr_t)c->x[0], capacity = c->x[2];
+    if (protected_login()) token_orig(c);
+    else c->x[0] = 1;
+    if ((u32)c->x[0]) {
+        *size = 0;
+        SecureZeroMemory(text, (size_t)(capacity < 160 ? capacity : 160));
+        return;
+    }
     u64 id = 0;
-    if (!strncmp(text, "ssbu-port.1.", 12) && strlen(text) > 28 && text[28] == '.') { memcpy(hex, text + 12, 16); id = strspn(hex, "0123456789abcdef") == 16 ? masked(_strtoui64(hex, NULL, 16)) : 0; }
-    if (!id) { text[0] = 0; c->x[0] = 1; return; }
+    if (*size > 28 && *size < capacity && *size < 160 && !memcmp(text, "ssbu-port.1.", 12) && text[28] == '.') { memcpy(hex, text + 12, 16); id = strspn(hex, "0123456789abcdef") == 16 ? masked(_strtoui64(hex, NULL, 16)) : 0; }
+    SecureZeroMemory(hex, sizeof hex);
+    if (!id) {
+        SecureZeroMemory(text, (size_t)(capacity < 160 ? capacity : 160));
+        *size = 0;
+        c->x[0] = 1;
+        return;
+    }
     snprintf(hex, sizeof hex, "%016llx", (unsigned long long)id);
     memcpy(text + 12, hex, 16);
 }
@@ -670,14 +681,19 @@ static void account_token(Ctx *c, void *user) {
 __declspec(dllexport) void mod_init(const HookApi *api) {
     char way[16] = "", room[NAME_LEN + 1] = "";
     DWORD n = GetEnvironmentVariableA("OSF_LOBBY", way, sizeof way);
+    SetEnvironmentVariableA("OSF_LOBBY", NULL);
     if (!n || n >= sizeof way || api->version != 1 || api->size < sizeof(HookApi)) return;
     int host = !strcmp(way, "host");
-    if (!host && strcmp(way, "join")) return;
-    /* The account first: without that the game's connection is left alone, and it reaches nobody (no friend's PC listens for it). */
-    if (!api->install_name("_ZN2nn7account26GetNetworkServiceAccountIdEPNS0_23NetworkServiceAccountIdERKNS0_10UserHandleE", account_id, NULL, &id_orig)
-        || !api->install_name("_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_10UserHandleE", account_token, NULL, &token_orig)
-        || !take_connect()) api->log("friends lobby: no Online mode in this lobby");
+    if ((!host && strcmp(way, "join")) || !relay_endpoint(getenv("SSBU_NET_RELAY"), &relay_target)) return;
+    int guarded = take_connect();
+    int token = api->install_name("_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_10UserHandleE", account_token, NULL, &token_orig);
+    int account = api->install_name("_ZN2nn7account26GetNetworkServiceAccountIdEPNS0_23NetworkServiceAccountIdERKNS0_10UserHandleE", account_id, NULL, &id_orig);
+    n = GetEnvironmentVariableA("SSBU_NET_ROOM", room, sizeof room);
+    if (!guarded || !token || !account || !n || n >= sizeof room) {
+        api->log("friends lobby: unavailable, private login disabled");
+        return;
+    }
+    installed = 1;
     if (!host) return;
-    if (!GetEnvironmentVariableA("SSBU_NET_ROOM", room, sizeof room)) return;
     if (host_start(room)) api->log(server ? "friends lobby: open, with arenas" : "friends lobby: open");
 }

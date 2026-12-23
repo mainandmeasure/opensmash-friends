@@ -128,6 +128,11 @@ namespace OpenSmash.Launcher
         readonly IGameMenuHost _host;
         readonly PageLink _link = new();
         readonly TilePictures _pictures;
+        readonly string _cupPath;
+        Cup? _cup;
+        readonly List<string> _seeds = new();
+        CupKind _format;
+        int _bestOf = 1;
         readonly System.Windows.Forms.Timer _poll = new() { Interval = 200 };
         List<(string Page, string Key)> _path = new();
         List<Tile> _tiles = new();
@@ -140,6 +145,18 @@ namespace OpenSmash.Launcher
         {
             _host = host;
             _pictures = new TilePictures(data);
+            _cupPath = Path.Combine(data, "tourney.txt");
+            try
+            {
+                _cupSaved = ReadCup();
+                if (_cupSaved.Length != 0)
+                {
+                    _cup = Cup.Load(_cupSaved);
+                    _cupUnreadable = _cup == null;
+                }
+            }
+            catch (FileNotFoundException) { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _cupUnreadable = true; }
             _poll.Tick += (_, _) => Poll();
             _poll.Start();
         }
@@ -149,6 +166,39 @@ namespace OpenSmash.Launcher
         public int Scene => _link.Scene;
 
         public void News() { if (Open) Show(); }
+
+        bool _cupUnreadable;
+        string? _cupSaved;
+        string ReadCup()
+        {
+            using var file = File.OpenRead(_cupPath);
+            if (file.Length > 32768) throw new IOException();
+            using var reader = new StreamReader(file);
+            return reader.ReadToEnd();
+        }
+        void KeepCup(Cup? next)
+        {
+            try
+            {
+                if (_cupUnreadable) { _said = "The saved bracket could not be read. It has been kept."; return; }
+                string saved = next?.Save() ?? "";
+                string tmp = _cupPath + ".new";
+                using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    if (_cupSaved != null && ReadCup() != _cupSaved)
+                    {
+                        _said = "The bracket changed. Reopen Friends to load it.";
+                        return;
+                    }
+                    stream.Write(Encoding.UTF8.GetBytes(saved));
+                }
+                File.Move(tmp, _cupPath, _cupSaved != null);
+                _cupSaved = saved;
+                _cup = next;
+                _seeds.Clear();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _said = "Could not save the bracket. Your last score is unchanged."; }
+        }
 
         /// <summary>a question of the engine's, on the page that is open</summary>
         public Task<(bool Yes, bool Silence)> Ask(FriendsAsk ask)
@@ -385,7 +435,12 @@ namespace OpenSmash.Launcher
                 case "lobby":
                     _sub = v.Running switch { "private" => "your private lobby is open", "public" => "your public lobby is open", _ => "none is open" };
                     if (v.Running.Length > 0) Add("rehost", "New Lobby", "closes this one", "Everyone in it is disconnected", "\uE72C", () => { _host.Leaving("Opening a new lobby"); Say("rehost"); });
-                    else Add("host", "Open a Lobby", "private", "With rollback, for you and your friends. Your game starts anew", "\uE7F6", () => { _host.Leaving("Opening your lobby"); Say("host"); });
+                    else if (v.Public) Add("private", "Make Private", "", "Switch from the public server to your own lobby", "\uE7F6", () => Say("visibility", "public"));
+                    else
+                    {
+                        Add("host", "Open a Lobby", "Battle Arenas", "Restart in a private lobby. Choose Create Arena, then Public. Only invited players can see it.", "\uE7F6", () => Say("host", "private"));
+                        Add("classic", "Classic Lobby", "Local Wireless", "Use this for friends on 3.3. No spectators.", "\uE7F6", () => Say("classic"));
+                    }
                     if (v.CanAgain && v.Running.Length == 0) Add("again", v.LastHost ? "Host Again" : "Last Lobby", "", "", "\uE81C", () => { _host.Leaving("Back to the lobby"); Say("again"); });
                     Switch("openlobby", "Open Door", "Friends come in without an invite", v.OpenLobby, "\uE785");
                     Add("copyinvite", "Copy an Invite", "", "To paste in Discord or anywhere else", "\uE8C8", () => { Say("copyinvite"); _said = "The invite is copied."; });
@@ -447,9 +502,86 @@ namespace OpenSmash.Launcher
                         ("Talk", "Voice chat starts by itself with friends in your lobby or arena", "\uE720"), ("Write", "ENTER in the game writes a message. On this list: X", "\uE8BD"), ("Mute", "Ctrl+Alt+V, or in Voice Chat", "\uE74F"), ("Watch", "Online, then Spectate: your friends' lobbies", "\uE7B3") }) Add(name, name, "", help, icon);
                     break;
 
+                case "tourney":
+                {
+                    if (_cupUnreadable) { Add("saved", "Saved bracket", "Unreadable", "Your previous bracket is still on disk."); break; }
+                    if (_cup is not { } cup)
+                    {
+                        _sub = "Local bracket · " + _seeds.Count + " of 16 players";
+                        string[] formats = { "Single elimination", "Double elimination", "Round robin", "King of the Hill", "Crew battle" };
+                        Add("format", "Format", formats[(int)_format], "Change how the winner is decided", "\uE7FC",
+                            () => _format = (CupKind)(((int)_format + 1) % formats.Length));
+                        if (_format != CupKind.Crew) Add("set", "Best of", _bestOf.ToString(), "Games per set", "\uE8EF",
+                            () => _bestOf = _bestOf == 5 ? 1 : _bestOf + 2);
+                        void Pick(string name, bool toggle = true)
+                        {
+                            name = name.Trim();
+                            if (!Cup.ValidName(name)) { _said = "Choose a shorter player name."; return; }
+                            if (toggle && _seeds.Remove(name)) return;
+                            if (_seeds.Any(n => n.Equals(name, StringComparison.OrdinalIgnoreCase))) { _said = "That player is already entered."; return; }
+                            if (_seeds.Count == 16) { _said = "All 16 places are taken."; return; }
+                            _seeds.Add(name);
+                        }
+                        Add("begin", "Start Tourney", "Local scores", "Enter results together on this PC. No invites or scores are sent.", "\uE768", () =>
+                        {
+                            if (_seeds.Count < 2) { _said = "Pick at least two players."; return; }
+                            KeepCup(new Cup(_format, _seeds, _format == CupKind.Crew ? 1 : _bestOf));
+                        });
+                        var manual = Add("guest", "Add Player", "Type a name", "Enter a player who is not listed below.", "\uE8FA");
+                        manual.Types = "Player name"; manual.Text = name => Pick(name, false);
+                        int index = 0;
+                        foreach (string name in _seeds.Concat(new[] { v.MyName }).Concat(v.Friends.Select(f => f.Name)).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct())
+                        {
+                            int seed = _seeds.IndexOf(name);
+                            Add("seed" + index++, name, seed < 0 ? "Add" : _format == CupKind.Crew ? "Team " + (seed % 2 + 1) : "Seed " + (seed + 1),
+                                seed < 0 ? "Add to the local bracket" : "Remove this player", "\uE77B", () => Pick(name));
+                        }
+                        break;
+                    }
+                    _sub = cup.Finished ? "Winner · " + cup.Winner : "Local bracket · pick the winner after each game";
+                    if (cup.Now.FirstOrDefault() is { } next)
+                    {
+                        _sub = next.Round + " · " + next.WinsA + " – " + next.WinsB;
+                        foreach (string winner in new[] { next.PlayerA, next.PlayerB })
+                        {
+                            int max = cup.Kind == CupKind.Crew ? (winner == next.PlayerA ? next.StocksA : next.StocksB) : 1;
+                            for (int n = 1; n <= max; n++)
+                            {
+                                int stocks = n;
+                                Add("win" + next.Id + (winner == next.PlayerA ? "a" : "b") + n, winner, cup.Kind == CupKind.Crew ? "Won · " + n + " left" : "Won this game",
+                                    "Record the winner on this PC", "\uE735", () => Sure("Record a win for " + winner + "?", () =>
+                                {
+                                    var copy = Cup.Load(cup.Save());
+                                    string error = next.State == CupMatchState.Ready ? copy.Start(next.Id) : "";
+                                    if (error.Length == 0) error = copy.Report(winner, next.Id, winner, stocks);
+                                    if (error.Length == 0) KeepCup(copy); else _said = error;
+                                }));
+                            }
+                        }
+                    }
+                    if (!cup.Finished && cup.Kind == CupKind.KingOfTheHill && cup.Matches.Any(m => m.State == CupMatchState.Done))
+                        Add("end", "Finish Tourney", "", "Rank by longest winning streak", "\uE735", () => Sure("Finish with the current standings?", () =>
+                        {
+                            var copy = Cup.Load(cup.Save());
+                            if (copy.End()) KeepCup(copy);
+                        }));
+                    Add("undo", "Undo", "Last game", "Take back the last result", "\uE7A7", () =>
+                    {
+                        var copy = Cup.Load(cup.Save());
+                        if (!copy.Undo()) { _said = "No result to undo."; return; }
+                        KeepCup(copy);
+                    });
+                    Add("lobby", "My Lobby", "", "Open or invite from your lobby", "\uE7F6", () => Go("lobby"));
+                    Add("reset", "New Tourney", "", "Clear the local bracket", "\uE74D", () => Sure("Clear this bracket and all its scores?", () => KeepCup(null)));
+                    foreach (var player in cup.Players) Add("place" + tiles.Count, player, cup.Places.TryGetValue(player, out int place) ? "#" + place : cup.Eliminated(player) ? "Out" : "In play", cup.Next(player));
+                    break;
+                }
                 case "hangout":
                     _sub = "watch, talk and cheer";
-                    foreach (var f in v.Friends.Where(f => f.State.StartsWith("HOST"))) Person("w" + f.Name, f, "Watch", "You come into their lobby and sit out: watch and talk", () => Friend("join", f.Name, "watch"));
+                    foreach (var f in v.Friends.Where(f => f.State.StartsWith("HOST"))) Person("w" + f.Name, f, "Join to watch", "In a Battle Arena, move your token to the green Spectator Stands.", () => Friend("join", f.Name, "watch"));
+                    Add("watch", "How to Watch", "Spectator Stands", "Press A on your token. Move it to the green stands and press A again. Move back to the ring to play.", "\uE7B3", () => _said = "Pick up your token with A, move it to the green stands and press A again.");
+                    Add("lobby", "My Lobby", "", "Create a Battle Arena or invite friends", "\uE7F6", () => Go("lobby"));
+                    Add("tourney", "Tourney", "", "Run a bracket and record results on this PC", "\uE735", () => Go("tourney"));
                     Add("voice", "Voice Chat", v.GroupOn ? "with " + v.GroupNames : "", "", "\uE720", () => Go("voice"));
                     break;
             }

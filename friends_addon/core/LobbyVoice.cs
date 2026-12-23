@@ -189,7 +189,7 @@ namespace OpenSmash.FriendsCore
         string _arena = "", _arenaKey = "";
         readonly Dictionary<string, (string Mark, string Key, DateTime At)> _arenas = new();   // by address
         readonly Dictionary<string, DateTime> _arenaTold = new();
-        readonly Dictionary<string, long> _arenaQuiet = new();   // by address: not counted as there until then
+        readonly Dictionary<string, long> _arenaQuiet = new();   // by address: not counted as there until it says so again, after this moment
         readonly Near _doorway = new();
         /// <summary>(tests: which arena a game is in)</summary>
         public Func<int, uint>? ArenaOf { get; set; }
@@ -214,7 +214,7 @@ namespace OpenSmash.FriendsCore
             group.Funny = VoiceTune.Read(Data.VoiceTune).Funny;
             var peers = new Dictionary<IPEndPoint,string>();
             var secrets = _inArena ? new Dictionary<IPEndPoint,string>() : null;
-            if (_inArena) foreach (var (to, met) in group.Gone()) _arenaQuiet[to.Address.ToString()] = Environment.TickCount64 + (met ? 20000 : 120000);   // (the microphone does not wait for a PC that vanished)
+            if (_inArena) foreach (var (to, met) in group.Gone()) _arenaQuiet[to.Address.ToString()] = Environment.TickCount64 + (met ? 0 : 60000);   // (the microphone does not wait for a PC that vanished)
             foreach (var f in Data.List)
                 if (f.By.Length == 0 && f.Seen != null && !Data.IsBlocked(f.Name) && f.Code.Length > 0 &&
                     !Data.BlockedAddress(f.Code) && AddressOf(f.Code, _port) is { } to &&
@@ -291,12 +291,13 @@ namespace OpenSmash.FriendsCore
             bool news = !_arenas.TryGetValue(ip, out var was) || was.Mark != parts[0] || was.Key != parts[1];
             _arenas[ip] = (parts[0], parts[1], DateTime.UtcNow);
             _presence?.Answer(w, "ok");
-            if (news) { _arenaQuiet.Remove(ip); VoicePulse(true); }
+            if (_arenaQuiet.TryGetValue(ip, out long quiet) && (news || Environment.TickCount64 >= quiet)) news = _arenaQuiet.Remove(ip);
+            if (news) VoicePulse(true);
         }
 
         bool Together(IPEndPoint to, Dictionary<IPEndPoint,string> secrets)
         {
-            if (_arenaQuiet.TryGetValue(to.Address.ToString(), out long quiet) && Environment.TickCount64 < quiet) return false;
+            if (_arenaQuiet.ContainsKey(to.Address.ToString())) return false;
             if (_arena.Length == 0 || !_arenas.TryGetValue(to.Address.ToString(), out var they) || they.Mark != _arena || DateTime.UtcNow - they.At > TimeSpan.FromSeconds(100)) return false;
             bool first = string.CompareOrdinal(_arenaKey, they.Key) < 0;
             secrets[to] = _arena + "|" + (first ? _arenaKey + they.Key : they.Key + _arenaKey);

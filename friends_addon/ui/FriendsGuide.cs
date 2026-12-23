@@ -142,7 +142,7 @@ namespace OpenSmash.Launcher
                 foreach (string k in keys)
                 {
                     var font = _h.FB(16 * s, true);
-                    if (k == "or" || k == "+") { Theme.Label(g, k.ToUpperInvariant(), _h.FB(13 * s), _h.A(Theme.Muted), kx, at + 11 * s, 22 * s); kx += Theme.TextWidth(g, k.ToUpperInvariant(), _h.FB(13 * s)) + 9 * s; continue; }
+                    if (k is "or" or "+" or ">") { Theme.Label(g, k.ToUpperInvariant(), _h.FB(13 * s), _h.A(Theme.Muted), kx, at + 11 * s, 22 * s); kx += Theme.TextWidth(g, k.ToUpperInvariant(), _h.FB(13 * s)) + 9 * s; continue; }
                     float kw = Math.Max(44 * s, Theme.TextWidth(g, k, font) + 24 * s);
                     using (var under = Round(kx, at + 4 * s, kw, 40 * s, 8 * s)) using (var b = new SolidBrush(_h.A(Theme.Line))) g.FillPath(b, under);
                     using (var cap = Round(kx, at, kw, 40 * s, 8 * s))
@@ -157,7 +157,7 @@ namespace OpenSmash.Launcher
                 Theme.Label(g, what, _h.FB(15 * s), _h.A(Theme.Muted), x + 262 * s, at + 9 * s, 24 * s);
                 at += row;
             }
-            Keys("Friends, in the game", "BOTH STICKS", "or", "F10");
+            Keys("Friends, in the game", "ONLINE", ">", "FRIENDS");
             Keys("Write a message", "ENTER");
             Keys("Mute yourself, take a call", "CTRL", "+", "ALT", "+", "V");
             Keys("Join a copied invite", "CTRL", "+", "ALT", "+", "J");

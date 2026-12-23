@@ -128,10 +128,14 @@ function Build-Route($to) {
     $sdk = Join-Path $root 'deps\msvc'
     if (-not (Test-Path $clang)) { Write-Log 'no compiler in deps\llvm: the menus stay with the player'; return }
     New-Item -ItemType Directory $to -Force | Out-Null
-    $flags = @('/nologo', '/O2', '/MT', '/W3', '/LD', '-D_CRT_SECURE_NO_WARNINGS') + $(if (Test-Path $sdk) { '/winsysroot', $sdk }) + @((Join-Path $addon 'route\route.c'), "/Fo$to\route.obj", "/Fe$to\osf_route.dll", '-fuse-ld=lld', '/link', '/incremental:no') + $(if (Test-Path $sdk) { "/winsysroot:$sdk" })
-    try { $code = (Invoke-Dotnet 'the route' $flags $clang -Any).Code } catch { if ("$_" -match 'a game started') { throw }; Write-Log "$_"; $code = 1 }
-    Remove-Item "$to\route.obj", "$to\osf_route.lib" -Force -ErrorAction SilentlyContinue
-    if ($code -ne 0 -or -not (Test-Path "$to\osf_route.dll")) {
+    $code = 0
+    foreach ($part in 'route', 'menu') {   # (menu: friends in the game's own menus)
+        $flags = @('/nologo', '/O2', '/MT', '/W3', '/LD', '-D_CRT_SECURE_NO_WARNINGS') + $(if (Test-Path $sdk) { '/winsysroot', $sdk }) + @((Join-Path $addon "route\$part.c"), "/Fo$to\$part.obj", "/Fe$to\osf_$part.dll", '-fuse-ld=lld', '/link', '/incremental:no') + $(if (Test-Path $sdk) { "/winsysroot:$sdk" })
+        try { $code = [Math]::Max($code, [Math]::Abs((Invoke-Dotnet "the $part" $flags $clang -Any).Code)) } catch { if ("$_" -match 'a game started') { throw }; Write-Log "$_"; $code = 1 }
+        Remove-Item "$to\$part.obj", "$to\osf_$part.lib" -Force -ErrorAction SilentlyContinue
+    }
+    Copy-Item (Join-Path $addon 'route\menu.lua') $to -Force
+    if ($code -ne 0 -or -not (Test-Path "$to\osf_route.dll") -or -not (Test-Path "$to\osf_menu.dll")) {
         Remove-Item $to -Recurse -Force -ErrorAction SilentlyContinue
         Set-Content (Join-Path $addon 'route.failed') (Get-RouteKey)
         Write-Log 'the route did not build: the menus stay with the player'
@@ -154,8 +158,8 @@ function Add-Route($folder) {
         Build-Route $stage
         $dll = Join-Path $stage 'osf_route.dll'
         if (-not (Test-Path $dll)) { return }
-        Install-File $dll (Join-Path $folder 'route\osf_route.dll')
-        Set-Content "$list.new" (@($lines[0..($lines.Count - 2)]) + ((Get-Hash $dll) + ' route\osf_route.dll') + 'whole') -Encoding UTF8
+        $made = foreach ($f in 'menu.lua', 'osf_menu.dll', 'osf_route.dll') { Install-File (Join-Path $stage $f) (Join-Path $folder "route\$f"); (Get-Hash (Join-Path $stage $f)) + " route\$f" }
+        Set-Content "$list.new" (@($lines[0..($lines.Count - 2)]) + $made + 'whole') -Encoding UTF8
         Move-Item "$list.new" $list -Force
         Write-Log 'the route was built: the compiler is there now'
     }

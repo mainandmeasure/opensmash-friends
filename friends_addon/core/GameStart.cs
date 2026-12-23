@@ -4,6 +4,7 @@
 #nullable enable
 using System;
 using System.Diagnostics;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -102,18 +103,19 @@ namespace OpenSmash.FriendsCore
         public static bool Walks(string route) => RouteWhole(route)
             && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SSBU_MODS")) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SSBU_CHARACTERS"));
 
-        /// <summary>The game loads every .dll of that folder: it is used only when the setup's own is alone in it, unchanged
+        /// <summary>The game loads every .dll of that folder: it is used only when the setup's own are alone in it, unchanged
         /// since it was built (app\built.txt, friends.ps1). Else the menus are the player's.</summary>
         public static bool RouteWhole(string route)
         {
             try
             {
                 if (route.Length == 0 || !Directory.Exists(route)) return false;
-                string file = Path.Combine(route, RouteFile), list = Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(route)) ?? "", "built.txt");
+                string list = Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(route)) ?? "", "built.txt");
                 var there = Directory.GetFileSystemEntries(route);
-                if (there.Length != 1 || !Path.GetFileName(there[0]).Equals(RouteFile, StringComparison.OrdinalIgnoreCase) || !File.Exists(list)) return false;
-                string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
-                return File.ReadLines(list).Any(l => l.Equals(hash + " " + Path.GetFileName(Path.TrimEndingDirectorySeparator(route)) + "\\" + RouteFile, StringComparison.OrdinalIgnoreCase));
+                if (!there.Any(f => Path.GetFileName(f).Equals(RouteFile, StringComparison.OrdinalIgnoreCase)) || !File.Exists(list)) return false;
+                var known = new HashSet<string>(File.ReadLines(list), StringComparer.OrdinalIgnoreCase);
+                string folder = Path.GetFileName(Path.TrimEndingDirectorySeparator(route));
+                return there.All(f => File.Exists(f) && known.Contains(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(f))) + " " + folder + "\\" + Path.GetFileName(f)));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
         }

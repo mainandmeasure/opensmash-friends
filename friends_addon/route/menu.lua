@@ -128,16 +128,11 @@ local function page_main()
           local big = select(2, t:gsub("[%u%dmw@]", ""))
           return (utf8.len(t) or #t) + big * 0.35
         end
-        local size = math.min(row.line ~= "" and 0.62 or 0.8, 9.3 / math.max(wide(row.name), wide(row.line), 1))
-        text:set_scale(size, size)
-        text:set_size(413 / size, 172 / size)
+        local size = math.min(row.line ~= "" and 0.62 or 0.8, 8.5 / math.max(wide(row.name), wide(row.line), 1))
+        osf.do_("font", tostring(size), text)   -- (a scale would be the tile animation's again at once)
         text:set_text_string(row.line ~= "" and row.name .. "\n" .. row.line or row.name)
         if row.picture ~= "" then waits[#waits + 1] = {icon, row.picture} icon:set_visible(true)
-        else
-          icon:set_visible(row.icon ~= "")
-          icon:restore_texture()
-          osf.do_("tint", ID[i] == selector:get_selected_button_id() and "" or "ff490712", icon)
-        end
+        else icon:set_visible(false) end
       end
     end
   end
@@ -169,7 +164,7 @@ local function page_main()
       local f = split(lines[i], "\31")
       if f[1] == "P" then
         depth, message = tonumber(f[2]) or 1, f[5] or ""
-        ComFrameActor.set_titles(osf.label(f[3]), osf.label(f[4]))
+        ComFrameActor.set_titles(osf.label(f[3]), f[4] ~= "" and osf.label(f[4]) or "")
         if f[6] and f[6] ~= "" then want = f[6] end
         if f[2] == "0" then depth = 0 end
       elseif f[1] == "R" then

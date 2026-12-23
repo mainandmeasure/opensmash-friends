@@ -96,7 +96,7 @@ static class Looks
         v = View(3); v.GuideSeen = false; v.AutoVoice = false; v.Steam = new() { new() { Name = "Alex", SteamId = 1 } }; link.View = v; foreach (int step in new[] { 1, 2, 3, 4 }) { Click("fr:guide:" + step); Page("guide-" + step); } Click("fr:guide:0");
         v = View(3); v.AutoVoice = false; link.View = v; Page("voice-off");
         v = View(3); v.Steam = new() { new() { Name = "Alex", SteamId = 1 } }; v.Router = "Open"; link.View = v; Click("fr:tab:5"); Page("switches"); Page("switches-w960", 960, 720); Click("fr:tab:0");
-        Panel(app, folder);
+
         {   // right click on a name
             _ = page.Handle;
             v = View(3); link.View = v; Page("menu-page"); var f = v.Friends[0]; string id = "fr:row\u001f" + f.Name + "\u001f" + f.Code;

@@ -201,7 +201,7 @@ namespace OpenSmash.FriendsCore
                 Collect = Data.Collect, ReportAsk = asks?.Name ?? "", ReportCode = asks?.Code ?? "",
                 Tune = _tune, Pc = _pc?.ToString() ?? "",
                 Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, OnlineNotes = Data.OnlineNotes, GameChat = Data.GameChat, Router = _ports.State.ToString(),
-                VoiceRoom = _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
+                VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
                 CallWith = Talk.With, CallId = Talk.Number, Call = Talk.State == CallState.None ? "" : Talk.State.ToString(), Clip = Data.SmartInvites, ClipAsked = Data.SmartInvitesAsked,
                 Playing = playing, Running = playing || _starting ? _running : "", CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost,
                 InviteId = invite?.Id ?? "", InviteFrom = invite?.Name ?? "", LastMatch = _lastMatch, MyCode = MyCode(), MyName = MyName(), MyPicture = MyPicture(),

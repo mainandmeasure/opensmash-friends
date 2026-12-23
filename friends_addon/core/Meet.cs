@@ -231,19 +231,18 @@ namespace OpenSmash.FriendsCore
         bool Welcome(string name, string code)
         {
             if (name.Length == 0 || code.Length == 0 || Data.IsBlocked(name) || Data.BlockedAddress(code) || Data.Refused.Contains(code) || Data.List.Any(x => x.Code == code)) return false;
-            var f = Data.Find(name);
-            if (f is { Code.Length: > 0 }) return false;   // (somebody else, or them at another address: a name does not say)
+            if (Data.Find(name) != null) return false;   // (a friend's name does not say that it is them: that is one question)
             _came.RemoveAll(t => DateTime.UtcNow - t > TimeSpan.FromHours(12));
-            if (_came.Count >= CameMax || f == null && Data.List.Count >= 500) return false;
+            if (_came.Count >= CameMax || Data.List.Count >= 500) return false;
             _came.Add(DateTime.UtcNow);
-            bool isNew = f == null;
-            if (f == null) Data.List.Add(f = new Friend { Name = name, Came = true });
+            var f = new Friend { Name = name, Came = true };
+            Data.List.Add(f);
             Settle(f, code);
             if (_claims.TryGetValue(code, out ulong steam) && !Data.NoAuto.Contains(steam)) Link(f, steam, false);
             Data.History.RemoveAll(h => h.Code == code && Questions.Contains(h.How));
             _askers.Remove(code);
             _shell.EndAsk(code);
-            Message = isNew ? f.Name + " added you: you are on each other's friends list now." : f.Name + "'s address is filled in: they added you.";
+            Message = f.Name + " added you: you are on each other's friends list now.";
             Note("added by a friend's word");
             Save();
             _shell.Added(f.Name, code);
@@ -263,12 +262,13 @@ namespace OpenSmash.FriendsCore
             if (before.Length > 0) NoReports(f);
         }
 
-        /// <summary>an address that another friend's PC gave for somebody, and the PC there names that very Steam account by itself: that is them</summary>
+        /// <summary>an address that the PC of a friend whom this player knows gave for somebody, and the PC there names that very Steam
+        /// account by itself: that is them. The word of one who only added this player is not enough</summary>
         void Vouched(Presence.Word w)
         {
             if (w.Kind != "who" || !ulong.TryParse(w.Text.Split('\n')[0], NumberStyles.None, null, out ulong id) || id == 0) return;
             var f = Data.List.FirstOrDefault(x => x.By.Length > 0 && x.SteamId == id && !x.Claimed && AddressOf(x.Code, _port)?.Address.Equals(w.From.Address) == true);
-            if (f == null || Data.IsBlocked(f.Name)) return;
+            if (f == null || Data.IsBlocked(f.Name) || Data.Find(f.By) is not { Came: false, By.Length: 0 }) return;
             f.By = "";
             if (_askers.TryGetValue(f.Code, out var open) && open.Kind == "them") { Asked(f.Code, "added", false); Close(open); }
             Message = f.Name + " is on your list: a friend of yours knows their address, and their PC says the same.";
@@ -307,6 +307,7 @@ namespace OpenSmash.FriendsCore
             var (title, text, yes, said) = kind switch
             {
                 "key" => (name + " set up Friends anew?", "Their PC gives another key than before. YES only if you know that they installed it again, or have another PC.", "YES", name + "'s PC was set up anew? See RECENT PLAYERS."),
+                "address" when mine!.Code.Length == 0 => ("Is it really " + name + "?", name + " added you, and is on your list without an address. YES if it is them: then you can join, message and call each other." + steam, "YES", name + " added you. Is it them? See RECENT PLAYERS."),
                 "address" => (name + " has a new address?", "Someone with that name writes from another address than you have. UPDATE only if you know it is them." + steam, "UPDATE", name + " writes from an address you do not have: see RECENT PLAYERS."),
                 "steam" => ("Is " + name + " " + SteamName(account) + " on Steam?", "Their PC says so. YES only if you know it: then friends of both of you can be added by themselves.", "YES", name + "'s PC says they are " + SteamName(account) + " on Steam: see RECENT PLAYERS."),
                 "them" => ("Is it really " + name + "?", $"Something came for you from the address that {mine!.By}'s PC gave for {name}. YES only if you know that it is them: then their messages, calls and invites arrive.", "YES", "Is it really " + name + " who writes to you? See RECENT PLAYERS."),

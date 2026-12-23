@@ -230,6 +230,7 @@ namespace OpenSmash.FriendsCore
             var voice = arena ? new LobbyVoice(_presence!.SendGroup) : new LobbyVoice(_voiceRoom, _presence!.SendGroup);
             _presence.Group = Group = voice;
             _inArena = arena;
+            if (_voiceId.Length == 0) _voiceId = Guid.NewGuid().ToString("N");   // (MUTE names the voice it was drawn for)
             Talk.GroupActive = true; _pulse = 0;
             if (_shell.OpenSound(voice.Send) == null)
             {
@@ -249,6 +250,9 @@ namespace OpenSmash.FriendsCore
             if (mark != _arena)
             {
                 if (_inArena) LeaveVoice();
+                if (mark.Length == 0 && _presence is { } still)
+                    foreach (string told in _arenaTold.Keys)   // (who was told that this player is there hears that they left)
+                        if (IPEndPoint.TryParse(told, out var to)) _ = still.TellAsync(to, "arena", "-", () => _arena.Length == 0 && Talk_(to), 3);
                 _arena = mark;
                 _arenaKey = mark.Length == 0 ? "" : Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
                 _arenaTold.Clear();
@@ -268,6 +272,7 @@ namespace OpenSmash.FriendsCore
         // a friend's PC says which arena it is in
         void Arena(Presence.Word w)
         {
+            if (w.Text == "-") { _presence?.Answer(w, "ok"); if (_arenas.Remove(w.From.Address.ToString())) VoicePulse(true); return; }
             var parts = w.Text.Split('|');
             if (parts.Length != 2 || parts[0].Length != 16 || parts[1].Length != 32 || !w.Text.All(c => c is '|' or >= '0' and <= '9' or >= 'A' and <= 'F')) return;
             string ip = w.From.Address.ToString();
@@ -280,7 +285,7 @@ namespace OpenSmash.FriendsCore
 
         bool Together(IPEndPoint to, Dictionary<IPEndPoint,string> secrets)
         {
-            if (_arena.Length == 0 || !_arenas.TryGetValue(to.Address.ToString(), out var they) || they.Mark != _arena || DateTime.UtcNow - they.At > TimeSpan.FromSeconds(150)) return false;
+            if (_arena.Length == 0 || !_arenas.TryGetValue(to.Address.ToString(), out var they) || they.Mark != _arena || DateTime.UtcNow - they.At > TimeSpan.FromSeconds(100)) return false;
             bool first = string.CompareOrdinal(_arenaKey, they.Key) < 0;
             secrets[to] = _arena + "|" + (first ? _arenaKey + they.Key : they.Key + _arenaKey);
             return true;

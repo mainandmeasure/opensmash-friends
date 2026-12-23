@@ -91,7 +91,7 @@ namespace OpenSmash.Launcher
         int _sel, _scroll;
         string _key = "";   // the chosen row, whatever place it has now
         float _s = 1;
-        bool _open, _fight;
+        bool _open;
         uint _was;
         long _repeat, _level, _gameMenu;
         (FriendsAsk Ask, TaskCompletionSource<(bool, bool)> Answer, DateTime Until)? _ask;
@@ -117,13 +117,13 @@ namespace OpenSmash.Launcher
         void Begin(string page)
         {
             nint game = GameKeys.Smash();
-            if (game == 0 || !_keys.Take(game)) return;
+            if (game == 0) return;
+            _pad.Attach(GameKeys.Process(game));
+            if (_pad.Fight || !_keys.Take(game)) return;   // (in a fight the keys and buttons are the fight's)
             _open = true;
             _path = new() { (page, "") };
             _key = "";
             _was = 0xFFFF;   // (what is held now is not a press)
-            _pad.Attach(GameKeys.Process(game));
-            _fight = _pad.Fight;
             _pad.Want(true);
             _poll.Interval = 33;
             _host.Do(new FriendsCommand { Op = "enter" });
@@ -178,8 +178,7 @@ namespace OpenSmash.Launcher
                 if (_pad.Opened()) Begin("friends");
                 return;
             }
-            if (_pad.Opened() || _pad.Fight && !_fight) { Shut(); return; }   // (a fight begins: the controller is the game's)
-            _fight = _pad.Fight;
+            if (_pad.Opened() || _pad.Fight) { Shut(); return; }   // (a fight begins: the controller is the game's)
             _pad.Want(true);
             if (_ask is { } q && DateTime.UtcNow > q.Until) { Answer(false); return; }
             uint held = _pad.Held, news = held & ~_was;

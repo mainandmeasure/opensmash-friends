@@ -36,8 +36,11 @@ namespace OpenSmash.Launcher
     sealed class FriendsPage
     {
         // (friends have large rows with their pictures; the other lists are lists)
-        int RowsShown => _tab != 0 ? 7 : 4;
-        const float ListH = 364;
+        // and a higher window shows more of them
+        int RowsShown => (_tab != 0 ? 7 : 4) + (int)(_more / RowH);
+        float RowH => _tab != 0 ? 52 : 91;
+        float ListH => RowsShown * RowH;
+        float _more;   // how much higher than 16:9 the window is, in the page's units
         readonly IFriendsHost _h;
         readonly IFriendsLink _link;
         int _tab, _sel, _scroll;   // tab: 0 friends, 1 recent, 2 blocked, 3 Steam, 4 the game's settings
@@ -45,7 +48,7 @@ namespace OpenSmash.Launcher
         int _answered;
         bool _clipShown, _steamShown;
 
-        public FriendsPage(IFriendsHost host, IFriendsLink link) { _h = host; _link = link; }
+        public FriendsPage(IFriendsHost host, IFriendsLink link) { _h = host; _link = link; _press = Click; }
 
         FriendRow? _drawn;   // the chosen row as it was last on the screen: what ENTER is for. null: it was not on it
         int _scrolled;       // how far the list was scrolled then
@@ -127,6 +130,7 @@ namespace OpenSmash.Launcher
         {
             _s = W / 1280f < _h.S * 0.99f ? W / 1280f : _h.S;
             _dy = _h.HeaderPx * (_h.S - _s);
+            _more = Math.Max(0, (H - _dy) / _s - 722);
             var whole = g.Save();
             g.TranslateTransform(0, _dy);
             Page(g, W);
@@ -248,15 +252,7 @@ namespace OpenSmash.Launcher
             if (rows.Count > 0 && _drawn == null) FriendWords.Label(g, FriendWords.Fit(g, rows[_sel].Name, _h.FB(13 * s), 240 * s) + " is chosen but not on the screen: scroll back, or click another row.", _h.FB(13 * s), _h.A(Theme.Muted), x, y + 8 * s, 20 * s, listW);
             if (_drawn is { } row)
             {
-                (string Id, string Label)[] acts = _tab switch
-                {
-                    0 => new[] { ("fr:join", "JOIN LOBBY"), ("fr:invite", "INVITE"), ("fr:chat", row.Unread > 0 ? $"MESSAGE ({row.Unread})" : "MESSAGE"),
-                        v.Call.Length == 0 || v.CallWith != row.Name ? ("fr:call", "CALL") : v.Call == "Ringing" ? ("fr:answer:" + v.CallId, "ANSWER") : ("fr:hang:" + v.CallId, "HANG UP"), ("fr:edit", "EDIT"), ("fr:fav", row.Favorite ? "UNSTAR" : "STAR"), ("fr:remove", "REMOVE") },
-                    1 when row.Ask.Length > 0 && row.Detail.StartsWith("wants to be your friend") => new[] { ("fr:addrecent", "ACCEPT"), ("fr:block", "BLOCK"), ("fr:decline", "DECLINE") },
-                    1 => new[] { ("fr:addrecent", "ADD FRIEND"), ("fr:block", "BLOCK"), ("fr:forget", "REMOVE") },
-                    3 => new[] { row.State.Length == 0 ? ("fr:sadd", "ADD FRIEND") : ("fr:steamcard", "SEND MY CODE"), ("fr:sinvite", "INVITE"), ("fr:steamfind", v.SteamFind ? "AUTO-ADD: ON" : "AUTO-ADD: OFF") },
-                    _ => new[] { ("fr:unblock", "UNBLOCK") },
-                };
+                var acts = Acts(v, row);
                 float ax = x;
                 foreach (var a in acts)
                 {
@@ -404,6 +400,76 @@ namespace OpenSmash.Launcher
             }
         }
 
+        /// <summary>what can be done with a row: its buttons, and the first part of its menu</summary>
+        (string Id, string Label)[] Acts(FriendsView v, FriendRow row) => _tab switch
+        {
+            0 => new[] { ("fr:join", "JOIN LOBBY"), ("fr:invite", "INVITE"), ("fr:chat", row.Unread > 0 ? $"MESSAGE ({row.Unread})" : "MESSAGE"),
+                v.Call.Length == 0 || v.CallWith != row.Name ? ("fr:call", "CALL") : v.Call == "Ringing" ? ("fr:answer:" + v.CallId, "ANSWER") : ("fr:hang:" + v.CallId, "HANG UP"), ("fr:edit", "EDIT"), ("fr:fav", row.Favorite ? "UNSTAR" : "STAR"), ("fr:remove", "REMOVE") },
+            1 when row.Ask.Length > 0 && row.Detail.StartsWith("wants to be your friend") => new[] { ("fr:addrecent", "ACCEPT"), ("fr:block", "BLOCK"), ("fr:decline", "DECLINE") },
+            1 => new[] { ("fr:addrecent", "ADD FRIEND"), ("fr:block", "BLOCK"), ("fr:forget", "REMOVE") },
+            3 => new[] { row.State.Length == 0 ? ("fr:sadd", "ADD FRIEND") : ("fr:steamcard", "SEND MY CODE"), ("fr:sinvite", "INVITE"), ("fr:steamfind", v.SteamFind ? "AUTO-ADD: ON" : "AUTO-ADD: OFF") },
+            _ => new[] { ("fr:unblock", "UNBLOCK") },
+        };
+
+        // ---- right click on a name: everything that can be done with them
+
+        ContextMenuStrip? _menu;
+        /// <summary>the parts of that menu; "" is a line between two groups. (kept apart for the tests)</summary>
+        internal List<(string Id, string Label)> Choices(FriendRow row)
+        {
+            var v = _link.View;
+            var all = Acts(v, row).Where(a => a.Id != "fr:steamfind").ToList();
+            if (_tab != 0) return all;
+            all.RemoveAll(a => a.Id is "fr:remove" or "fr:edit" or "fr:fav");
+            all.Add(("", ""));
+            all.Add(("fr:fav", row.Favorite ? "UNSTAR" : "STAR"));
+            all.Add(("fr:edit", "EDIT"));
+            if (row.SteamAsk.Length > 0) all.Add(("fr:steamis:" + row.SteamAsk, "CONFIRM STEAM ACCOUNT"));
+            else if (row.AddSteam) all.Add(("fr:steamadd", "ADD ON STEAM"));
+            if (row.ReportOpens) all.Add(("fr:report", "LOOK AT THEIR REPORT"));
+            all.Add(("", ""));
+            all.Add(("fr:remove", "REMOVE FRIEND"));
+            all.Add(("fr:block", "BLOCK"));
+            return all;
+        }
+
+        /// <summary>id: what is under the mouse. False: no name is there</summary>
+        public bool Menu(string id, Point screen)
+        {
+            var drawn = id.Split(Mark);   // (also on the words at a row's right end)
+            if (!id.StartsWith("fr:") || drawn.Length != 3 || Rows().FirstOrDefault(r => Who(r) == drawn[1] && r.Code == drawn[2]) is not { } row) return false;
+            Click(For("fr:row", row));
+            float s = _h.S;
+            _menu?.Dispose();
+            var menu = _menu = new ContextMenuStrip { ShowImageMargin = false, Renderer = new Dark(), BackColor = Theme.Bg2, ForeColor = Theme.Text, Font = _h.FB(14 * s, true), Padding = new Padding((int)(3 * s)) };
+            menu.Items.Add(new ToolStripLabel(row.Name) { ForeColor = Theme.Accent, Padding = new Padding(0, (int)(4 * s), 0, (int)(4 * s)) });
+            foreach (var (what, label) in Choices(row))
+            {
+                if (what.Length == 0) { menu.Items.Add(new ToolStripSeparator()); continue; }
+                string press = For(what, row);   // (whom it was opened for: when the list changes meanwhile nothing is done)
+                menu.Items.Add(new ToolStripMenuItem(label.Replace("&", "&&"), null, (_, _) => _h.Window.BeginInvoke(new Action(() => _press(press)))) { ForeColor = Theme.Text, Padding = new Padding(0, (int)(4 * s), 0, (int)(4 * s)) });
+            }
+            menu.Show(screen);
+            return true;
+        }
+        /// <summary>the launcher does something of its own before a click</summary>
+        public Func<string, bool> Press { set => _press = value; }
+        Func<string, bool> _press;
+
+        sealed class Dark : ToolStripProfessionalRenderer
+        {
+            sealed class Inks : ProfessionalColorTable
+            {
+                public override Color ToolStripDropDownBackground => Theme.Bg2;
+                public override Color MenuBorder => Theme.Accent;
+                public override Color MenuItemBorder => Theme.Accent2;
+                public override Color MenuItemSelected => Theme.Accent2;
+                public override Color SeparatorDark => Color.FromArgb(60, 60, 64);
+                public override Color SeparatorLight => Theme.Bg2;
+            }
+            public Dark() : base(new Inks()) => RoundedEdges = false;
+        }
+
         // ---- the first start: four short steps, once. HOW IT WORKS shows them again
 
         int _guide;   // the step, 0: not asked for
@@ -465,6 +531,7 @@ namespace OpenSmash.Launcher
                 _h.Redraw();
                 _h.Window.Update();   // (at once: ENTER right after this is for the row now marked)
             }
+            else if (e.KeyCode == Keys.Apps && _drawn != null) Menu(For("fr:row", _drawn), Cursor.Position);
             else if (e.KeyCode == Keys.Enter && (_tab == 0 || _tab == 3) && _drawn != null && Who(_drawn) == _chosen) Click(For(_tab == 0 ? "fr:join" : _drawn.State.Length == 0 ? "fr:sadd" : "fr:sinvite", _drawn));
         }
 

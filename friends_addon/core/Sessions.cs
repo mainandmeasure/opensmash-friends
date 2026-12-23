@@ -104,10 +104,20 @@ namespace OpenSmash.FriendsCore
                 last = kind;
                 kept.Add((line, 1));
             }
-            string Of((string Line, int Times) l) => Reports.Clean(l.Line, names) + (l.Times > 1 ? "  (" + l.Times + " times)" : "");
+            string Of((string Line, int Times) l) => Reports.Clean(game ? Unnamed(l.Line) : l.Line, names) + (l.Times > 1 ? "  (" + l.Times + " times)" : "");
             if (kept.Count <= most) return string.Join("\n", kept.Select(Of));
             int first = most / 4;
             return string.Join("\n", kept.Take(first).Select(Of)) + "\n... " + (kept.Count - most) + " lines ...\n" + string.Join("\n", kept.TakeLast(most - first).Select(Of));
+        }
+
+        /// <summary>the game's own lines say who came and went by their name in the game, also of somebody this PC does not know:
+        /// that word is taken out, and a line of that kind which reads otherwise is left out</summary>
+        public static string Unnamed(string line)
+        {
+            line = Regex.Replace(line, @"(\btag )"".*""", "$1(name)");
+            if (!line.StartsWith("[net] ") || !Regex.IsMatch(line, @" (joined|left) room .* as | left room | joined as node |created by |'s (room|network)\b| speaks netplay |: refused .* in room ")) return line;
+            string without = Regex.Replace(line, @"^(\[net\] (?:relay: (?:refused )?|ldn: (?:network created by |joining )?|lan: (?:found |heard )?|match: )?)(.+)(?= (?:joined|left) room | joined as node | \(\d+ players at most|'s (?:room|network)\b| in room | speaks netplay )", "$1(name)");
+            return without == line ? "[net] (a line about a player)" : without;
         }
 
         // ---- on the maker's PC
@@ -159,6 +169,9 @@ namespace OpenSmash.FriendsCore
         /// <summary>whether this friend gets this PC's reports and logs: they said yes to it, or it is the maker, unless they said no</summary>
         bool Gets(Friend f) => f.Sends == "yes" || f.Sends != "no" && Data.Logs && Data.LogsTold && _makerAt.Length > 0 && f.Code == _makerAt;
 
+        /// <summary>the logs alone: a yes to reports does not count for them, and switched off means at once</summary>
+        bool GetsLogs(Friend f) => f.Sends != "no" && Data.Logs && Data.LogsTold && _makerAt.Length > 0 && f.Code == _makerAt;
+
         void Asked(Friend f, Presence.Word w)
         {
             if (_presence is not { } line) return;
@@ -188,7 +201,7 @@ namespace OpenSmash.FriendsCore
             if (_sendingLogs || AddressOf(f.Code, _port) is not { } to || !Directory.Exists(SessionsDir)) return;
             _sendingLogs = true;
             string code = f.Code;
-            bool Still() => Gets(f) && !Playing() && MayTell(line, f, code);
+            bool Still() => GetsLogs(f) && !Playing() && MayTell(line, f, code);
             try
             {
                 foreach (string file in Directory.GetFiles(SessionsDir, "*.txt").OrderBy(x => x, StringComparer.Ordinal))

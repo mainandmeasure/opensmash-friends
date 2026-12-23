@@ -77,6 +77,12 @@ try
         if (members.Where(m => m.Member is MethodDeclarationSyntax { Body: not null } d && d.Identifier.Text == start && d.ReturnType.ToString() is "void" or "Task" && d.Modifiers.Any(x => x.Text == "async")).ToList() is [var one])
             Before(one.File, Body((MethodDeclarationSyntax)one.Member).Statements[0], "if (FriendsGameRuns()) return;\n            ");
 
+    // 9. the scale of everything drawn is the height's: where the window is narrower than 16:9 (snapped to a side) the width's. Nice to have
+    var scale = members.Where(m => m.Member is MethodDeclarationSyntax { Identifier.Text: "OnPaint" }).SelectMany(m => m.Member.DescendantNodes().OfType<LocalDeclarationStatementSyntax>()
+        .Where(s => s.Declaration.Variables is [{ Identifier.Text: "s", Initializer: { } i }] && i.Value.NormalizeWhitespace().ToString() == "H / 720f").Select(s => (m.File, s))).ToList();
+    if (scale is [var drawn] && drawn.s.Parent!.DescendantNodes().OfType<VariableDeclaratorSyntax>().Any(v => v.Identifier.Text == "W" && v.SpanStart < drawn.s.SpanStart))
+        After(drawn.File, drawn.s, " if (W / 1280f < s * 0.99f) s = W / 1280f;");
+
     // (the key hints under the page: nice to have)
     var hints = members.SelectMany(m => m.Member.DescendantNodes().OfType<SwitchExpressionArmSyntax>().Where(a => a.Pattern is ConstantPatternSyntax c && Str(c.Expression) == "news" && Str(a.Expression).Contains("ESC")).Select(a => (m.File, a))).ToList();
     if (hints.Count == 1) Before(hints[0].File, hints[0].a, "\"friends\" => \"\\u2191 \\u2193  CHOOSE     ENTER  JOIN     ESC  BACK\",\n                ");

@@ -184,7 +184,7 @@ namespace OpenSmash.FriendsCore
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
         }
 
-        List<string> Names() => Data.List.SelectMany(f => new[] { f.Name, f.Plays }).Concat(Data.History.Select(h => h.Name)).Concat(Data.Blocked).Concat((_steam ?? new()).Select(s => s.Name))
+        List<string> Names() => Data.List.SelectMany(f => new[] { f.Name, f.Plays }).Concat(Data.History.SelectMany(h => new[] { h.Name, h.Plays })).Concat(Data.Blocked).Concat((_steam ?? new()).Select(s => s.Name))
             .Append(MyName()).Append(Plays()).Append(Environment.UserName).Append(Environment.MachineName).Where(n => n.Trim().Length > 1).ToList();
 
         /// <summary>how it goes on this PC, the problems first. Nothing in it changes by itself from one minute to the next</summary>

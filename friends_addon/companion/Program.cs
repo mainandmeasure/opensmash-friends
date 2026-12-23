@@ -122,7 +122,7 @@ namespace OpenSmash.Launcher
             _timer.Tick += (s, e) => Tick();
             _timer.Start();
             _front.Tick += (s, e) => Front();
-            if (!Quiet) _front.Start();
+            if (!Quiet) { _front.Start(); _switched = (_, _, _, _, _, _, _) => Front(); _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
             Run(Check());
             Run(MakeSounds());
@@ -160,6 +160,11 @@ namespace OpenSmash.Launcher
 
         // While Smash is what the player looks at: F10 and ENTER are taken, and the panel looks at the controller. Nothing of it otherwise.
         readonly System.Windows.Forms.Timer _front = new() { Interval = 500 };
+        delegate void Switched(nint hook, uint what, nint window, int a, int b, uint thread, uint time);
+        [DllImport("user32.dll")] static extern nint SetWinEventHook(uint first, uint last, nint module, Switched call, uint process, uint thread, uint flags);
+        [DllImport("user32.dll")] static extern bool UnhookWinEvent(nint hook);
+        Switched? _switched;
+        nint _switch;
         DateTime _smashSince;
         void Front()
         {
@@ -309,7 +314,13 @@ namespace OpenSmash.Launcher
         // ---- this window
 
         public void Send(FriendsCommand command) => Run(_engine.Do(command, this));
-        public Task<(bool Yes, bool Silence)> Ask(FriendsAsk ask) => !Quiet && GameChat.Smash() != 0 ? Menu.Ask(ask) : Task.FromResult(FriendsQuestion.Show(_window, ask));
+        public Task<(bool Yes, bool Silence)> Ask(FriendsAsk ask)
+        {
+            if (Quiet || GameChat.Smash() is not (not 0 and var game)) return Task.FromResult(FriendsQuestion.Show(_window, ask));
+            if (!_near.Fights(GameKeys.Process(game))) return Menu.Ask(ask);
+            Over.Line("", "Not during a fight: do that again when it is over");
+            return Task.FromResult((false, false));
+        }
         public bool CanPublic => false;
         public Task<int> StartPublic() => Task.FromResult(0);
 
@@ -719,6 +730,7 @@ namespace OpenSmash.Launcher
                 _hooks.Dispose();
                 _engine.Dispose();
                 foreach (var w in _chats.Values.ToList()) w.Close();
+                if (_switch != 0) UnhookWinEvent(_switch);
                 _front.Dispose();
                 _gameMenu?.Dispose();
                 _gameChat?.Dispose();

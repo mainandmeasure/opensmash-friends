@@ -42,6 +42,7 @@ namespace OpenSmash.Launcher
             BackColor = Theme.Bg;
             KeyPreview = true;
             ClientSize = Theme.WindowSize();
+            Snapping.For(this, new Size((int)(480 * Theme.MonitorScale(Screen.PrimaryScreen!)), (int)(270 * Theme.MonitorScale(Screen.PrimaryScreen!))));
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             _fade.Tick += (s, e) => Step();
             KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) Close(); else Page.Key(e); };
@@ -49,7 +50,7 @@ namespace OpenSmash.Launcher
             Shown += (s, e) => Page.Enter();
         }
 
-        public float S => ClientSize.Height / 720f;
+        public float S => Math.Min(ClientSize.Height / 720f, ClientSize.Width / 1280f);   // (snapped to a side it is narrow)
         public float Alpha => 1;
         public string Hover => _hover;
         public float GutterPx => 56;
@@ -140,6 +141,7 @@ namespace OpenSmash.Launcher
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            if (e.Button == MouseButtons.Right) { Page.Menu(HitAt(e.Location), PointToScreen(e.Location)); return; }
             string id = _pressed;
             _pressed = "";
             Invalidate();

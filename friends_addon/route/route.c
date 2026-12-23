@@ -113,6 +113,7 @@ static int peek(uint64_t a, void *out, size_t n) {   /* (a stale pointer is a fa
 typedef struct Menu { char mark[4]; volatile LONG pad, opened, at, want, fight; } Menu;
 static Menu *menu;
 static int menu_combo, menu_holds;
+static uint32_t menu_until;   /* the buttons are the game's again by then, whatever is still held (a stick that rests aside, a companion that ended) */
 #define BOTH_STICKS ((1u << 4) | (1u << 5))
 static void menu_pad(Ctx *c) {
     uint32_t b = (uint32_t)c->x[1], now = (uint32_t)GetTickCount64();
@@ -123,11 +124,12 @@ static void menu_pad(Ctx *c) {
     if (y < -16000) b |= 1u << 15;
     uint32_t want = (uint32_t)menu->want;
     int open = want && now - want < 1000, combo = (b & BOTH_STICKS) == BOTH_STICKS || ((b & 0x140) && (b & 0x280) && (b & 0x400));
-    if (combo && !menu_combo) { InterlockedIncrement(&menu->opened); menu_holds = 1; }
+    if (combo && !menu_combo) { InterlockedIncrement(&menu->opened); menu_holds = 1; menu_until = now + 1500; }
     menu_combo = combo;
     InterlockedExchange(&menu->pad, (LONG)b);
     InterlockedExchange(&menu->at, (LONG)now);
-    if (open) menu_holds = 1;
+    if (open) { menu_holds = 1; menu_until = now + 1500; }
+    if (menu_holds && (int32_t)(menu_until - now) <= 0) menu_holds = 0;
     if (!menu_holds) return;
     if (!open && !(b & 0xffff)) menu_holds = 0;   /* (what closed it is let go first) */
     c->x[1] = c->x[2] = c->x[3] = c->x[4] = c->x[5] = 0;

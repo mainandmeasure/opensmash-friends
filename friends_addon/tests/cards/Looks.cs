@@ -73,6 +73,7 @@ static class Looks
             bmp.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
         }
         foreach (int n in new[] { 0, 1, 12, 60 }) { link.View = View(n); Page("page-" + n); }
+        link.View = View(12); Page("snap-half", 960, 1050); Page("snap-portrait", 864, 744); Page("snap-wide", 1536, 420);
         link.View = View(12);
         foreach (var (w, h) in new[] { (1600, 900), (1920, 1080), (2560, 1440) }) Page($"page-12-s{h * 100 / 720}", w, h);
         foreach (var (w, h) in new[] { (960, 720), (1100, 720), (1720, 720) }) Page($"page-12-w{w}", w, h);
@@ -86,6 +87,17 @@ static class Looks
         v = View(3); v.GuideSeen = false; v.AutoVoice = false; v.Steam = new() { new() { Name = "Alex", SteamId = 1 } }; link.View = v; foreach (int step in new[] { 1, 2, 3, 4 }) { Click("fr:guide:" + step); Page("guide-" + step); } Click("fr:guide:0");
         v = View(3); v.AutoVoice = false; link.View = v; Page("voice-off");
         Panel(app, folder);
+        {   // right click on a name
+            _ = page.Handle;
+            v = View(3); link.View = v; Page("menu-page"); var f = v.Friends[0]; string id = "fr:row\u001f" + f.Name + "\u001f" + f.Code;
+            bool opened = (bool)Call(its, "Menu", id, new Point(40, 40))!, nobody = (bool)Call(its, "Menu", "fr:host:private", new Point(40, 40))!, gone = (bool)Call(its, "Menu", "fr:row\u001fNobody\u001fX", new Point(40, 40))!;
+            var menu = (ContextMenuStrip)Get(its, "_menu")!; var said = menu.Items.Cast<ToolStripItem>().Where(i => i is ToolStripMenuItem).Select(i => i.Text).ToArray();
+            using (var bmp = new Bitmap(menu.Width, menu.Height)) { menu.DrawToBitmap(bmp, new Rectangle(0, 0, menu.Width, menu.Height)); bmp.Save(Path.Combine(folder, "menu.png"), ImageFormat.Png); }
+            link.Sent.Clear(); menu.Items.Cast<ToolStripItem>().First(i => i.Text == "INVITE").PerformClick(); Application.DoEvents();
+            bool ok = opened && !nobody && !gone && new[] { "JOIN LOBBY", "INVITE", "CALL", "EDIT", "UNSTAR", "REMOVE FRIEND", "BLOCK" }.All(said.Contains) && said.Any(t => t!.StartsWith("MESSAGE")) && link.Sent.Any(c => c.Op == "invite" && c.Name == f.Name && c.Code == f.Code);
+            Console.WriteLine((ok ? "PASS " : "FAIL ") + "right click on a name: " + string.Join(", ", said) + "; INVITE goes to them; elsewhere nothing opens");
+            menu.Close();
+        }
         v = View(3); v.VoiceRoom = "fixture-room"; link.View = v; Page("group-opt-in");
         v.GroupOn = true; Page("group-waiting"); v.GroupNames = "Alex, Bo, Cy"; Page("group-active");
         v.GroupMuted = true; Page("group-muted"); Page("group-muted-w960", 960, 720);

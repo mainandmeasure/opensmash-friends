@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using OpenSmash.FriendsCore;
 
 static class NewsTests
@@ -107,6 +108,12 @@ static class NewsTests
             "the maker's signature: for that number and address, by that key only");
         string lines = Engine.SessionLines(Enumerable.Range(0, 2000).Select(i => i % 4 == 0 ? "[net] ping " + i : i % 4 == 1 ? "[net] ping " + i * 3 : "[x" + i % 7 + (char)('a' + i % 26) + "] Alex at 203.0.113.7").Append("plain words that no line of the game begins with"), new[] { "Alex" }, 100, true);
         Check(lines.Split('\n').Length <= 101 && lines.Contains("times)") && !lines.Contains("Alex") && !lines.Contains("203.0") && !lines.Contains("plain words"), "a session log: short, repeated lines once, no names, addresses or free text");
+        string[] who = { "[net] relay: Q joined room p-ABC as 10.13.1.1", "[net] relay: Q left room p-ABC", "[net] relay: refused Q in room p-ABC: full", "[net] ldn: network created by Q joined room (2 players at most)", "[net] ldn: MR.X joined as node 1", "[net] ldn: joining Q's network: ok",
+            "[net] lan: found Q's room p-A on this network at 10.0.0.1; joining", "[net] lan: heard Q's room p-A (2 players) at 10.0.0.1:5", "[net] match: Q's room is open", "[net] Q speaks netplay version 2: joining it in version 2", "[rb] name tags: this game's player plays with tag \"Q \"x\"\" (slot 1): sent with its choice" };
+        var bare = who.Select(l => Engine.SessionLines(new[] { l }, Array.Empty<string>(), 9, true)).ToArray();
+        Check(bare.All(l => !Regex.IsMatch(l, "Q|MR|X\\b") && l.Contains("(name)")), "the game's lines about players never known here hold no name: " + bare.FirstOrDefault(l => Regex.IsMatch(l, "Q|MR") || !l.Contains("(name)")));
+        string[] kept = { "[net] ldn: state 1 -> 2", "[rb] handshake: this game (player 1) proposes the match seed", "[net] ldn: cannot join (timeout)", "[rb] online: agreed after 1.2 s" };
+        Check(kept.All(l => Engine.Unnamed(l) == l), "its other lines stay as they are");
         if (soundOnly) { Console.WriteLine(_bad == 0 ? "news: all passed" : "news: " + _bad + " FAILED"); return _bad == 0 ? 0 : 1; }
 
         // ---- one PC and others beside it
@@ -156,7 +163,9 @@ static class NewsTests
 
         // one adds, both have each other
         Tell(3, "add", "Nora\n0"); Check(Until(() => View().Friends.Any(f => f.Name == "Nora" && f.Code == Code(3))) && shell.Got.Contains("added Nora"), "who adds this player is on the list, by itself: " + string.Join(", ", shell.Got));
-        Tell(4, "add", "Later\n0"); Check(Until(() => View().Friends.Any(f => f.Name == "Later" && f.Code == Code(4))) && View().Friends.Count(f => f.Name == "Later") == 1, "a friend without an address gets it from that, nobody types it");
+        Tell(4, "add", "Later\n0"); FriendRow Asks4() => View().Recent.FirstOrDefault(r => r.Code == Code(4) && r.Ask.Length > 0);
+        Check(Until(() => Asks4() != null) && View().Friends.Single(f => f.Name == "Later").Code == "", "somebody with the name of a friend without an address does not take that place: it is asked");
+        Do(new() { Op = "befriend", Name = "Later", Code = Code(4), Id = Asks4()?.Ask ?? "" }); Check(View().Friends.Count(f => f.Name == "Later") == 1 && View().Friends.Single(f => f.Name == "Later").Code == Code(4), "one YES, and the address is there: nobody types it");
         Tell(6, "add", "Rude\n0"); Tell(7, "add", "Nora\n0"); Thread.Sleep(300); Check(View().Friends.Count == 3 && View().Friends.Single(f => f.Name == "Nora").Code == Code(3), "a blocked name is not added, and nobody takes a friend's place by saying their name");
         Do(new() { Op = "remove", Name = "Nora", Code = Code(3) }); Tell(3, "add", "Nora\n0"); Thread.Sleep(300);
         Check(View().Friends.All(f => f.Name != "Nora"), "removed: they do not come back by themselves");

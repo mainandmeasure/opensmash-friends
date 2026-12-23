@@ -264,6 +264,9 @@ int main(void) {
         Check(PADS(0x540, 0, 0) == 0x540 && shared.opened == 1, "L and + alone open nothing"); PADS(0, 0, 0); PADS(0x4c0, 0, 0);
         Check(shared.opened == 2, "L, R and + open it too");
         strcpy(g.scene, "MeleeScene"); show(); int fight = in_melee(); strcpy(g.scene, "MainMenuScene"); show(); Check(fight && !in_melee(), "a fight is known by the game's screen");
+        menu_combo = menu_holds = 0; shared.want = (LONG)clock_now; PADS(0, 30000, 0); clock_now += 1400; PADS(0, 30000, 0); clock_now += 1200;
+        Check(PADS(0x41, 30000, 0) == 0x41 && held.x[2] == 30000, "a companion that ended while a stick is held: the controller is the player's again within three seconds");
+        shared.want = 0; menu_combo = menu_holds = 0; PADS(0x30, 30000, 0); clock_now += 1600; Check(PADS(0x40, 30000, 0) == 0x40, "both sticks pressed and nobody there: likewise");
         menu = NULL;
     }
     printf(bad ? "%d FAILED\n" : "ALL PASS\n", bad);

@@ -27,6 +27,7 @@ namespace OpenSmash.Launcher
                 var form = Application.OpenForms.OfType<LauncherForm>().FirstOrDefault();
                 if (form == null || !form.IsHandleCreated) return;
                 Application.Idle -= Idle;
+                form.FriendsSnap();
                 form.FriendsStart();
             }
             Application.Idle += Idle;
@@ -80,6 +81,10 @@ namespace OpenSmash.Launcher
 
         [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int process);
 
+        Snapping? _friendsSnap;
+        /// <summary>Windows may snap the launcher to a side or a corner; the page follows its size (patcher\, 9.)</summary>
+        internal void FriendsSnap() => _friendsSnap ??= Snapping.For(this, new Size((int)(480 * Theme.MonitorScale(Screen.PrimaryScreen!)), (int)(270 * Theme.MonitorScale(Screen.PrimaryScreen!))));
+
         internal void FriendsStart()
         {
             if (_friendsLink != null) return;
@@ -87,7 +92,8 @@ namespace OpenSmash.Launcher
             FriendsNear();
             _friendsLink = new FriendsClient(FriendsHello, () => { if (!IsDisposed && IsHandleCreated) try { BeginInvoke(new Action(FriendsChanged)); } catch (InvalidOperationException) { } });
             _friendsLink.Missing = FriendsWake;
-            _friendsPage = new FriendsPage(this, _friendsLink);
+            _friendsPage = new FriendsPage(this, _friendsLink) { Press = ActivateFriendsHit };
+            MouseUp += (s, e) => { if (e.Button == MouseButtons.Right && _view == "friends") _friendsPage.Menu(_hover, PointToScreen(e.Location)); };
             _friendsTimer = new System.Windows.Forms.Timer { Interval = 1000 };
             _friendsTimer.Tick += (s, e) =>
             {

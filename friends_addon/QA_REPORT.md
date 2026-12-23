@@ -1,3 +1,12 @@
+# OpenSmash Friends 3.3.0 QA record
+
+Local Windows testing on 2026-12-23, with no game of the player's running.
+
+- All suites passed: main 115, clipboard variant 131, start-up and voice 62, news 35, reports 48, group 15, cards 32, talk 91, tune 44, update 34, update signing 37, Steam 60 and 47, setup 33 and 7 failure checks, update builds 10 and 5 failure checks, interrupted updates 10. After the run one small change (the restart card for an invite that opens a lobby) was built and the card tests repeated.
+- Independent review (Codex): one finding, fixed; then READY.
+- The on-screen keyboard and friends list were looked at as test pictures.
+- Not verified: the new controls and the restart card with a real controller on a real screen.
+
 # OpenSmash Friends 3.2.0 QA record
 
 Local Windows testing on 2026-12-23, with no game of the player's running. Suites overlap; counts are successful checks within a run.

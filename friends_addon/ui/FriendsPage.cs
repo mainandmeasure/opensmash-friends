@@ -558,14 +558,9 @@ namespace OpenSmash.Launcher
     {
         public static (bool Yes, bool Silence) Show(IWin32Window? owner, FriendsAsk ask)
         {
-            var yes = new TaskDialogButton(ask.Yes);
-            var no = new TaskDialogButton(ask.No);
-            var silence = ask.CanSilence ? new TaskDialogVerificationCheckBox("Don't warn me again") : null;
             var parts = ask.Text.Split("\n\n", 2);
-            var page = new TaskDialogPage { Caption = "OpenSmash", Heading = parts[0], Text = parts.Length > 1 ? parts[1] : "", Icon = TaskDialogIcon.Warning, Buttons = { yes, no }, DefaultButton = no, AllowCancel = true };
-            if (silence != null) page.Verification = silence;
-            bool go = (owner != null ? TaskDialog.ShowDialog(owner, page) : TaskDialog.ShowDialog(page, TaskDialogStartupLocation.CenterScreen)) == yes;
-            return (go, go && silence?.Checked == true);
+            var (said, silent) = Modern.Question(owner, parts.Length > 1 ? parts[0] : "OpenSmash Friends", parts[^1], ask.CanSilence ? ask.Silence : "", ask.Yes, ask.No);
+            return (said == 0, said == 0 && silent);
         }
     }
 }

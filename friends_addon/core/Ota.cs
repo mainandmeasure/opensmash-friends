@@ -248,7 +248,7 @@ namespace OpenSmash.FriendsCore
 
     public sealed partial class Engine
     {
-        static readonly TimeSpan UpdateEvery = TimeSpan.FromHours(1), UpdateAgain = TimeSpan.FromHours(1), Grace = TimeSpan.FromMinutes(2);
+        static readonly TimeSpan UpdateEvery = TimeSpan.FromHours(1), UpdateAgain = TimeSpan.FromHours(1);
         /// <summary>the add-on's folder; "": no updates (tests)</summary>
         public string Addon { get; set; } = "";
         Release? _release;
@@ -257,7 +257,7 @@ namespace OpenSmash.FriendsCore
         bool _ready;   // its package is here and checked
         string _news = "";   // the package that the player was told of
         readonly DateTime _began = DateTime.UtcNow;
-        DateTime _updateAt = DateTime.UtcNow + (Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_TICK") is null ? TimeSpan.FromSeconds(15) : TimeSpan.Zero), _offeredAt;
+        DateTime _updateAt = DateTime.UtcNow + (Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_TICK") is null ? TimeSpan.FromSeconds(3) : TimeSpan.Zero);
         Process? _setup;
         CancellationTokenSource? _net;   // the look or the download that runs
 
@@ -277,14 +277,14 @@ namespace OpenSmash.FriendsCore
             v.UpdatePercent = _loaded;
         }
 
-        /// <summary>why a new version cannot go in right now; "" when nothing is in the way. alone: nobody asked for it, so nothing of OpenSmash may be open</summary>
+        /// <summary>why a new version cannot go in right now; "" when nothing is in the way. alone: nobody asked for it, so OpenSmash is closed, was opened a moment ago (then it opens again, up to date) or nobody is at the PC</summary>
         string InTheWay(bool alone)
         {
             if (Playing() || _starting) return "It is installed after the game.";
             if (Talk.State != CallState.None) return "It is installed after the call.";
             if (_modsBusy) return Mods.Name + " is being prepared: try again when it is done.";
             if (LauncherBusy() || File.Exists(Path.Combine(_root, "config", "update-game-build.pending"))) return "OpenSmash is busy or its own update is not finished: try again in a moment.";
-            if (alone && (OpenSmashRuns() || _shell.InUse())) return "It is installed when OpenSmash is closed.";
+            if (alone && (OpenSmashRuns() || _shell.InUse()) && !_shell.Spare()) return "It goes in by itself when OpenSmash is closed, or when you are away for a few minutes.";
             return "";
         }
 
@@ -307,14 +307,14 @@ namespace OpenSmash.FriendsCore
             bool later = Data.UpdateLater == version && Data.UpdateLaterUntil > DateTime.UtcNow;
             if (Data.UpdateFailed == version || later) return;
             if (Data.AutoUpdate && !_ready) { _ = LoadUpdate(); return; }
-            if (_news != r.Sha256) { _news = r.Sha256; _offeredAt = DateTime.UtcNow; _shell.Offer(version, r.Sha256, r.Notes, Data.AutoUpdate); }
-            if (Data.AutoUpdate && _ready && DateTime.UtcNow - _offeredAt >= (Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_TICK") is null ? Grace : TimeSpan.FromSeconds(2)) && InTheWay(true).Length == 0) _ = InstallAlone(r);
+            if (Data.AutoUpdate) { if (_ready && InTheWay(true).Length == 0) _ = InstallAlone(r); return; }
+            if (_news != r.Sha256) { _news = r.Sha256; _shell.Offer(version, r.Sha256, r.Notes, false); }
         }
         bool _tidiedUpdates;
 
         int _laters;   // how often LATER was pressed: one that comes while an install waits for the network counts
 
-        async Task InstallAlone(Release r) { int n = _laters; if (await Confirm(r, false) && _release == r && n == _laters && Data.AutoUpdate && InTheWay(true).Length == 0) InstallUpdate(false); }
+        async Task InstallAlone(Release r) { int n = _laters; if (await Confirm(r, false) && _release == r && n == _laters && Data.AutoUpdate && InTheWay(true).Length == 0) { _shell.Updating(r.Version.ToString()); InstallUpdate(OpenSmashRuns()); } }
 
         static bool Same(string a, string b)
         {
@@ -433,7 +433,10 @@ namespace OpenSmash.FriendsCore
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
 
-        void InstallUpdate(bool asked)
+        /// <summary>OpenSmash was opened: is there a newer version? (the last look can be nearly an hour ago)</summary>
+        public void LookNow() { if (_updateAt > DateTime.UtcNow && _updateAt - DateTime.UtcNow < UpdateEvery - TimeSpan.FromMinutes(5)) _updateAt = DateTime.UtcNow; }
+
+        void InstallUpdate(bool reopen)
         {
             if (_release is not { } r || !_ready || _setup != null) return;
             string why;
@@ -442,7 +445,7 @@ namespace OpenSmash.FriendsCore
             if (why.Length > 0) { Message = "Friends " + r.Version + " was not installed: " + why + "."; _ready = false; _release = null; _updateAt = DateTime.UtcNow + UpdateAgain; return; }
             var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _dir };
             foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", Path.Combine(Stage(r), "friends_addon", "update.ps1"), "-Auto", "-To", Addon }) psi.ArgumentList.Add(a);
-            if (asked) psi.ArgumentList.Add("-Reopen");
+            if (reopen) psi.ArgumentList.Add("-Reopen");
             try { _setup = Process.Start(psi); }
             catch (System.ComponentModel.Win32Exception e) { Message = "Friends " + r.Version + " was not installed: " + e.Message; return; }
             _updating = "installing";
@@ -475,7 +478,7 @@ namespace OpenSmash.FriendsCore
             string version = said[1], why = Talk.Clean(said[2]);
             switch (said[0])
             {
-                case "done": Message = "Friends " + version + " is installed. Your friends and settings are as before."; Data.UpdateFailed = Data.UpdateLater = ""; Data.UpdateTries = 0; CleanUpdates(null); break;
+                case "done": Message = "Friends " + version + " is installed. Your friends and settings are as before."; Data.UpdateFailed = Data.UpdateLater = ""; Data.UpdateTries = 0; CleanUpdates(null); _shell.Updated(version); break;
                 case "back" when why.Length > 0: Message = "The files of Friends " + MyVersion + " are back, but it could not be built: " + why + " Open Install.cmd in friends_addon once."; Data.UpdateFailed = version; break;
                 case "back": Message = "You are back on Friends " + MyVersion + ". " + version + " is not installed by itself again."; Data.UpdateFailed = version; break;
                 case "later": case "again" when ++Data.UpdateTries < 3: Message = "Friends " + version + " waits: " + why; Data.UpdateLater = version; Data.UpdateLaterUntil = DateTime.UtcNow + TimeSpan.FromMinutes(10); break;

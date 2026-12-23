@@ -46,6 +46,9 @@ namespace OpenSmash.FriendsCore
         void GameStarted(int process);
         void Offer(string version, string hash, string notes, bool auto);   // a new version of Friends is there: this very package
         bool InUse();   // a window of Friends is open, or its launcher tab
+        bool Spare() => false;   // it is open, but may close for an update now: it was opened a moment ago, or nobody is at the PC
+        void Updating(string version) { }   // a new version goes in by itself now
+        void Updated(string version) { }
         void TrySounds() { }
         bool ListSeen() => false;   // somebody looks at the list of friends
         Task<string?> SteamSays() => Task.FromResult<string?>(null);   // what Steam's friends window shows (companion\SteamNow.cs)
@@ -713,6 +716,8 @@ namespace OpenSmash.FriendsCore
                 // (the host's mods for everyone, or none. An ordinary room has none either, as with the launcher's own Join; its public start does the same itself)
                 bool mods = host ? Data.Mods : Friends.Modded(room);
                 bool? newer = null;
+                if (!mods && await AskModsOff(host, front) is { Length: > 0 } kept) return Say(kept);
+                if (!mods && Stop() is { } late5) return Say(late5);
                 if (over != null)
                 {   // (first what can fail or be answered with no: that leaves the open lobby as it is)
                     (string not, newer) = await ReadyMods(mods, front);
@@ -726,6 +731,7 @@ namespace OpenSmash.FriendsCore
                 {
                     if (Mods.On(_root) is { } were && were != mods) fighters = were;
                     if (await UseMods(mods, front, newer) is { Length: > 0 } without) return Say(without);
+                    if (!mods && await OwnModsOff() is { Length: > 0 } still2) return Say(still2);   // (last: turning HDR off puts the player's own mods back)
                     if (host && Data.Mods != mods) return Say("The mods were switched meanwhile: nothing was started.");
                     if (Stop() is { } late4) return Say(late4);
                 }

@@ -77,17 +77,21 @@ namespace OpenSmash.Launcher
         }
 
         /// <summary>asks in our own window; the number of the pressed button, -1: closed without an answer</summary>
-        public static int Ask(IWin32Window? owner, string title, string text, params string[] buttons)
+        public static int Ask(IWin32Window? owner, string title, string text, params string[] buttons) => Question(owner, title, text, "", buttons).Said;
+        /// <summary>the same with a switch under the words ("Don't warn me again"); "" for none</summary>
+        public static (int Said, bool Ticked) Question(IWin32Window? owner, string title, string text, string tick, params string[] buttons)
         {
             float s = owner is Control c ? c.DeviceDpi / 96f : Theme.MonitorScale(Screen.FromPoint(Cursor.Position));
             using var sheet = new Sheet(title, 420, s);
             int said = -1;
             sheet.Words(text, 15, Theme.Text);
+            var box = tick.Length > 0 ? new SwitchBox((int)(420 * s), s) { Text = tick } : null;
+            if (box != null) sheet.Add(box);
             sheet.Row(buttons.Select((b, i) => (b, i == 0, (Action)(() => { said = i; sheet.DialogResult = DialogResult.OK; }))).ToArray());
             UiLocale.Attach(sheet);
             sheet.StartPosition = owner == null ? FormStartPosition.CenterScreen : FormStartPosition.CenterParent;
             sheet.ShowDialog(owner);
-            return said;
+            return (said, box?.Checked == true);
         }
         public static void Tell(IWin32Window? owner, string text) => Ask(owner, "OpenSmash Friends", text, "OK");
     }

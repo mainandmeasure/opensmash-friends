@@ -44,7 +44,8 @@ namespace OpenSmash.FriendsCore
         public string Text { get; set; } = "";
         public string Yes { get; set; } = "Yes";
         public string No { get; set; } = "No";
-        public bool CanSilence { get; set; }   // "Don't warn me again"
+        public bool CanSilence { get; set; }
+        public string Silence { get; set; } = "Don't warn me again";   // the words beside that switch
     }
 
     /// <summary>one of the game's own settings on the BEST SETUP tab. Next: what a press sets, "" when it is set elsewhere;

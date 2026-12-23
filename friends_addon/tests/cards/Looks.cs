@@ -155,6 +155,29 @@ static class Looks
             card.Dispose();
         }
 
+        // the other cards of the same family
+        foreach (var (name, who, says, extra, yes, no, tint) in new[] { ("request", "Alex", "wants to be your friend", "You are then on each other's friends list", "ACCEPT", "NO", ""), ("online", "Bo", "is online", "Playing Mario Kart World", "MESSAGE", "CLOSE", "Green"),
+            ("message", "Cy", "one more? I will take my time and write a long line so that it has to go on 😂", "", "REPLY", "CLOSE", "Blue"), ("call", "Dora", "is calling you", "Voice chat. A headset is best", "ANSWER", "NO", "Green") })
+        {
+            using var card = (Form)Activator.CreateInstance(T("InviteCard"), who, SystemIcons.Application, (Action)(() => { }))!;
+            void Put(string p, object v) => card.GetType().GetProperty(p)!.SetValue(card, v);
+            Put("Picture", "mario"); Put("Root", Environment.GetEnvironmentVariable("LOOKS_ROOT") ?? folder); Put("Says", says); Put("Extra", extra); Put("Yes", yes); Put("No", no);
+            if (tint != "") Put("Tint", T("Companion").GetField(tint, All)!.GetValue(null)!);
+            using var bmp = new Bitmap(card.Width, card.Height);
+            using (var g = Graphics.FromImage(bmp)) { g.Clear(card.BackColor); Call(card, "OnPaint", new PaintEventArgs(g, card.ClientRectangle)); }
+            bmp.Save(Path.Combine(folder, "card-" + name + ".png"), ImageFormat.Png);
+        }
+        // a question of our own, with a switch
+        {
+            using var ask = (Form)Activator.CreateInstance(T("Sheet"), "This lobby has mods off", 420, 1f)!;
+            Call(ask, "Words", "Your mods are on. Picking a modded fighter there crashes the game for both of you.", 15f, Color.White);
+            var tick = (Control)Activator.CreateInstance(T("SwitchBox"), 420, 1f)!; tick.Text = "Do not ask again";
+            T("Sheet").GetMethods(All).First(m => m.Name == "Add" && m.IsGenericMethod).MakeGenericMethod(typeof(Control)).Invoke(ask, new object[] { tick });
+            Call(ask, "Row", new object[] { new (string, bool, Action)[] { ("TURN MODS OFF & JOIN", true, () => { }), ("NOT NOW", false, () => { }) } });
+            ask.Show(); Application.DoEvents();
+            using var bmp = new Bitmap(ask.Width, ask.Height); ask.DrawToBitmap(bmp, new Rectangle(Point.Empty, ask.Size)); bmp.Save(Path.Combine(folder, "ask.png"), ImageFormat.Png);
+        }
+
         // the chat window
         foreach (float s in new[] { 1f, 1.5f, 2f })
         {

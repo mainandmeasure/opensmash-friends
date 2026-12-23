@@ -18,6 +18,8 @@ namespace OpenSmash.Launcher
         readonly Func<bool?> _mute;   // turns the microphone off or on, and says which it is now
         readonly Paper _paper = new();
         readonly Typing _typing = new();
+        /// <summary>something is written that was not sent yet</summary>
+        public bool Writing => _typing.Text.Length > 0;
         readonly List<(string Id, RectangleF R)> _hits = new();
         readonly List<(RectangleF R, bool Mine)> _faces = new();   // (drawn after the rest: by another part of Windows)
         readonly float _s;

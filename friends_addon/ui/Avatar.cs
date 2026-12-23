@@ -69,6 +69,18 @@ namespace OpenSmash.Launcher
         }
 
         /// <summary>as Theme.Label, in no more than the room</summary>
+        /// <summary>words on up to that many lines, with emojis</summary>
+        public static void Wrapped(Graphics g, string text, Font f, Color color, float x, float y, float line, float room, int lines)
+        {
+            var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0, n = 0; i < words.Length && n < lines; n++)
+            {
+                string now = words[i++];
+                while (i < words.Length && (n == lines - 1 || Width(g, now + " " + words[i], f) <= room)) now += " " + words[i++];   // (the last line takes the rest and is cut)
+                Label(g, now, f, color, x, y + n * line, line, room);
+            }
+        }
+
         public static void Label(Graphics g, string text, Font f, Color color, float x, float y, float h, float room)
         {
             foreach (var (run, emoji) in Runs(Fit(g, text, f, room)))

@@ -1,3 +1,13 @@
+# OpenSmash Friends 3.2.0 QA record
+
+Local Windows testing on 2026-12-23, with no game of the player's running. Suites overlap; counts are successful checks within a run.
+
+- Main 115, clipboard variant 131, news 35, reports 48, group 15, cards 32, talk 91, tune 44, update 34, update signing 37, Steam 60 and 47 (PowerShell), setup 33 and 7 failure checks, update builds 10 and 5 failure checks, interrupted updates 10, start-up and voice 62. No failures in the final runs.
+- Route mod tests and the launcher patcher tests (12) passed.
+- A hidden, muted run of the real 13.0.5 game on a copy of a save loaded the route mod (`near`), created both shared-memory blocks and did not crash.
+- Independent review (Codex): several rounds; the last answered READY. Accepted as they are: the milliseconds in which an ENTER or F10 just after a window switch can be taken, and opening the panel by hand in a game without the route's shared memory.
+- Not verified: the panel on a real screen with a controller, voice between two PCs in arenas and near blast zones, dragging the launcher window with Windows Snap.
+
 # OpenSmash Friends 3.1.0 QA record
 
 Local Windows testing on 2026-12-23. The counts below refer to successful checks within each run. Suites overlap. Earlier failures were investigated and superseded by the indicated reruns.

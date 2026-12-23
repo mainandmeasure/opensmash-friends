@@ -1,0 +1,377 @@
+﻿# OpenSmash Friends. The desktop shortcut runs this. It starts the Friends companion and the launcher with its FRIENDS tab.
+# After an OpenSmash update the tab is built again from a copy of the new sources first. OpenSmash.exe and the official
+# sources are never changed. If the tab does not fit the new version, the official launcher opens and Friends opens in a
+# window of its own.
+#   -NoStart  build and install only
+#   -Retry    try again a version whose tab failed before
+#   -Check    only look whether this PC can build the add-on
+#   -Wait     how long to wait for another setup that is running, in seconds
+# Exit code: 0 all is ready; 2 Friends works, but its tab is not there; 3 no Friends companion;
+# 4 another setup is still running; 5 no .NET 8 SDK; 6 the new companion was not built, the one before is kept; 7 a setup that was
+# stopped half way could not be taken back, so nothing was built or started; 8 another OpenSmash folder uses Friends now. The reason is written out with -NoStart and -Check.
+param([switch]$NoStart, [switch]$Retry, [switch]$Check, [int]$Wait = 600)
+$ErrorActionPreference = 'Stop'
+# (started from PowerShell 7, Windows PowerShell inherits its module path and loses Get-FileHash)
+$env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\system32\WindowsPowerShell\v1.0\Modules"
+$addon = $PSScriptRoot
+$root = Split-Path -Parent $addon   # (put inside the OpenSmash folder, or beside its downloads folder)
+if (-not (Test-Path (Join-Path $root 'tools\install_opensmash.ps1'))) { $root = Join-Path $root 'downloads\OpenSmash' }
+$env:PATH += ";$env:ProgramFiles\dotnet"
+$env:MSBUILDDISABLENODEREUSE = '1'
+$official = Join-Path $root 'OpenSmash.exe'
+# (a build output folder of the launcher's own: started from there it works in $root, and its updater also updates $official)
+$tabbed = Join-Path $root 'OpenSmash.Launcher\bin\Release\OpenSmash.exe'
+$app = Join-Path $addon 'app\OpenSmash.Friends.exe'
+$kept = Join-Path $addon 'kept'
+$stateFile = Join-Path $addon 'state.json'
+$log = Join-Path $addon 'friends.log'
+function Write-Log($m) { try { Add-Content $log ("{0} {1}" -f (Get-Date -Format 's'), $m) } catch { } }
+function Say($m, $seconds) { if (-not $NoStart) { $null = (New-Object -ComObject WScript.Shell).Popup($m, $seconds, 'OpenSmash') } }
+function Get-Hash($f) { if (Test-Path $f) { (Get-FileHash $f).Hash } else { '' } }
+
+# the add-on's own files, as files.txt names them; none: it has no such list
+function Get-Names { $list = Join-Path $addon 'files.txt'; if (Test-Path $list) { Get-Content $list | Where-Object { $_ -match '^[0-9A-F]{64}  [^:]+$' } | ForEach-Object { $_.Substring(66) } } }
+
+function Get-Stamp([string[]]$folders, [string[]]$files = @()) {   # one hash for the text of many files; of the add-on's, those that are built (Copy-Sources)
+    $all = @($folders | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Recurse -File | Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } }) + @($files | Where-Object { Test-Path $_ } | Get-Item)
+    $names = @(Get-Names | ForEach-Object { "$addon\$_" })
+    if ($names) { $all = @($all | Where-Object { -not $_.FullName.StartsWith("$addon\", 'OrdinalIgnoreCase') -or $names -contains $_.FullName }) }
+    $lines = foreach ($f in $all | Sort-Object FullName) { $f.Name + ' ' + (Get-FileHash $f.FullName).Hash }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n"))).Replace('-', '')
+}
+
+# "" when .NET can build the add-on and run it: an SDK of 8 or later, and the desktop runtime
+function Test-Dotnet {
+    $ErrorActionPreference = 'Continue'
+    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { return 'the .NET 8 SDK is not installed' }
+    $sdks = @(& dotnet --list-sdks 2>$null | Where-Object { $_ -match '^(\d+)\.' -and [int]$Matches[1] -ge 8 })
+    $desktop = @(& dotnet --list-runtimes 2>$null | Where-Object { $_ -match '^Microsoft\.WindowsDesktop\.App (\d+)\.' -and [int]$Matches[1] -ge 8 })
+    if (-not $sdks) { return 'the .NET SDK 8 or later is not installed' }
+    if (-not $desktop) { return 'the .NET 8 desktop runtime is not installed' }
+    ''
+}
+
+# One program of the setup. It never hangs the setup: after ten minutes it is ended, with all it started. -Any: its exit code and
+# what it said, whatever that code is.
+$limit = if ($env:OPENSMASH_FRIENDS_LIMIT) { [int]$env:OPENSMASH_FRIENDS_LIMIT } else { 600 }   # (tests: shorter)
+function Invoke-Dotnet($what, $arguments, $exe = 'dotnet', [switch]$Any) {
+    $ErrorActionPreference = 'Continue'   # (Windows PowerShell treats a native warning on stderr as fatal)
+    # (a game that starts meanwhile has the PC for itself: the build ends, and is done after it)
+    New-Item -ItemType Directory (Join-Path $addon 'work') -Force | Out-Null
+    $to = Join-Path $addon ('work\out-' + $PID)
+    $p = Start-Process $exe (($arguments | ForEach-Object { if ($_ -match '\s') { "`"$_`"" } else { $_ } }) -join ' ') -NoNewWindow -PassThru -RedirectStandardOutput $to -RedirectStandardError "$to.err"
+    $null = $p.Handle   # (else its exit code is not kept)
+    $end = ''; $since = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $p.WaitForExit(400)) {
+        if (Get-Process ssbu -ErrorAction SilentlyContinue) { $end = 'a game started' } elseif ($since.Elapsed.TotalSeconds -gt $limit) { $end = 'it took too long' }
+        if ($end) { & taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null; if (-not $p.WaitForExit(10000)) { $end += ', and it could not be ended' }; break }
+    }
+    if (-not $end) { $p.WaitForExit() }
+    $code = $p.ExitCode
+    $said = @(Get-Content $to -Encoding UTF8 -ErrorAction SilentlyContinue)
+    $out = $said + @(Get-Content "$to.err" -Encoding UTF8 -ErrorAction SilentlyContinue)
+    Remove-Item $to, "$to.err" -Force -ErrorAction SilentlyContinue
+    Add-Content (Join-Path $addon 'build.log') (@("== $what") + $out)
+    if ($end) { throw [IO.IOException]"$what did not finish: $end" }
+    if ($Any) { return @{ Code = $code; Said = $said } }
+    if ($code -ne 0) {
+        $first = $out | Where-Object { $_ -match ': error ' } | Select-Object -First 1
+        # (no internet for the launcher's own packages, or a locked file: not this version's fault, so tried again next time)
+        if ($first -match 'NU1301|NU1101|MSB3021|MSB3027|MSB4018' -or -not $first) { throw [IO.IOException]"$what did not finish: $first" }
+        throw "$what failed: $($first -replace '^.*?([^\\]+\(\d+,\d+\))', '$1' -replace ' \[.*$', '')"
+    }
+    , $out
+}
+
+# What is built is the package's own files, the ones files.txt names: a copy of an old source that lies beside them, or a file of a
+# version before, does not get into it. (A source folder without files.txt is built as it is.)
+function Copy-Sources($to, [string[]]$folders) {
+    $names = @(Get-Names)
+    foreach ($d in $folders) {
+        if (-not $names) { Copy-Item (Join-Path $addon $d) $to -Recurse; continue }
+        foreach ($n in $names | Where-Object { $_.StartsWith("$d\", 'OrdinalIgnoreCase') }) {
+            if (-not (Test-Path (Join-Path $addon $n))) { throw "$n is missing: extract the ZIP again and run Install.cmd" }
+            New-Item -ItemType Directory (Split-Path "$to\$n") -Force | Out-Null
+            Copy-Item (Join-Path $addon $n) "$to\$n"
+        }
+    }
+}
+
+function Install-File($from, $to) {   # one rename: the whole new file or the old one
+    New-Item -ItemType Directory (Split-Path $to) -Force | Out-Null
+    Copy-Item $from "$to.new" -Force
+    if ((Get-Hash "$to.new") -ne (Get-Hash $from)) { throw [IO.IOException]"the copy of $(Split-Path -Leaf $to) is not whole" }
+    Move-Item "$to.new" $to -Force
+}
+
+# app\built.txt: what the companion was built from, then each of its files with its hash, then "whole"
+function Test-App($folder) {
+    $list = Join-Path $folder 'built.txt'
+    if (-not (Test-Path $list)) { return $false }
+    $lines = @(Get-Content $list)
+    if ($lines.Count -lt 4 -or $lines[-1] -ne 'whole') { return $false }
+    foreach ($line in $lines[1..($lines.Count - 2)]) {
+        $hash, $name = $line.Split(' ', 2)
+        if ((Get-Hash (Join-Path $folder $name)) -ne $hash) { return $false }
+    }
+    $true
+}
+
+# The add-in that walks the game's menus into the room, with the compiler OpenSmash brought along. Without it (or when it
+# does not build) all else works, and the player walks the menus. A compiler that comes later is noticed at the next start;
+# one that failed is asked again only when it or the source is another (route.failed).
+function Get-RouteKey { $c = Get-Item (Join-Path $root 'deps\llvm\bin\clang-cl.exe'); (Get-Stamp @("$addon\route")) + " $($c.Length) $($c.LastWriteTimeUtc.Ticks)" }
+function Build-Route($to) {
+    $ErrorActionPreference = 'Continue'
+    $clang = Join-Path $root 'deps\llvm\bin\clang-cl.exe'
+    $sdk = Join-Path $root 'deps\msvc'
+    if (-not (Test-Path $clang)) { Write-Log 'no compiler in deps\llvm: the menus stay with the player'; return }
+    New-Item -ItemType Directory $to -Force | Out-Null
+    $flags = @('/nologo', '/O2', '/MT', '/W3', '/LD', '-D_CRT_SECURE_NO_WARNINGS') + $(if (Test-Path $sdk) { '/winsysroot', $sdk }) + @((Join-Path $addon 'route\route.c'), "/Fo$to\route.obj", "/Fe$to\osf_route.dll", '-fuse-ld=lld', '/link', '/incremental:no') + $(if (Test-Path $sdk) { "/winsysroot:$sdk" })
+    try { $code = (Invoke-Dotnet 'the route' $flags $clang -Any).Code } catch { if ("$_" -match 'a game started') { throw }; Write-Log "$_"; $code = 1 }
+    Remove-Item "$to\route.obj", "$to\osf_route.lib" -Force -ErrorAction SilentlyContinue
+    if ($code -ne 0 -or -not (Test-Path "$to\osf_route.dll")) {
+        Remove-Item $to -Recurse -Force -ErrorAction SilentlyContinue
+        Set-Content (Join-Path $addon 'route.failed') (Get-RouteKey)
+        Write-Log 'the route did not build: the menus stay with the player'
+    }
+    else { Remove-Item (Join-Path $addon 'route.failed') -Force -ErrorAction SilentlyContinue }
+}
+
+# A companion that is whole but has no route: the compiler was not there when it was built.
+function Add-Route($folder) {
+    $list = Join-Path $folder 'built.txt'
+    $lines = @(Get-Content $list)
+    if ($lines -match ' route\\osf_route\.dll$') { return }
+    if (-not (Test-Path (Join-Path $root 'deps\llvm\bin\clang-cl.exe'))) { return }
+    $failed = Join-Path $addon 'route.failed'
+    if ((Test-Path $failed) -and (Get-Content $failed -TotalCount 1) -eq (Get-RouteKey)) { return }
+    if (Get-Process ssbu -ErrorAction SilentlyContinue) { return }
+    $stage = Join-Path $addon 'work\route'
+    try {
+        if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+        Build-Route $stage
+        $dll = Join-Path $stage 'osf_route.dll'
+        if (-not (Test-Path $dll)) { return }
+        Install-File $dll (Join-Path $folder 'route\osf_route.dll')
+        Set-Content "$list.new" (@($lines[0..($lines.Count - 2)]) + ((Get-Hash $dll) + ' route\osf_route.dll') + 'whole') -Encoding UTF8
+        Move-Item "$list.new" $list -Force
+        Write-Log 'the route was built: the compiler is there now'
+    }
+    finally { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# "" when this version's companion is in place, else why not (the one before then stays, if it is whole)
+function Update-Companion {
+    $folder = Split-Path $app
+    $old = Join-Path $addon 'app.old'
+    $whole = Test-App $folder
+    if (-not $whole -and (Test-App $old)) {   # (a setup that was cut off while it put a new one in place)
+        if (Test-Path $folder) { Remove-Item $folder -Recurse -Force }
+        Rename-Item $old 'app'
+        $whole = $true
+        Write-Log 'the companion before was put back'
+    }
+    $stamp = Get-Stamp @("$addon\core", "$addon\ui", "$addon\companion", "$addon\route")
+    if ($whole -and (Get-Content (Join-Path $folder 'built.txt') -TotalCount 1) -eq $stamp) {
+        try { Add-Route $folder } catch { Write-Log "the route: $_" }   # (all else works without it)
+        return ''
+    }
+    if (Get-Process ssbu -ErrorAction SilentlyContinue) { return 'it is built after the game is closed' }   # (no build beside a match)
+    $no = Test-Dotnet
+    if ($no) { return $no }
+    Write-Log $(if ($whole -or -not (Test-Path $folder)) { 'building the companion' } else { 'the companion is damaged or of an older setup: building it again' })
+    $stage = Join-Path $addon 'work\companion'
+    try {
+        if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+        New-Item -ItemType Directory $stage -Force | Out-Null
+        Copy-Sources $stage 'core', 'ui', 'companion'
+        $null = Invoke-Dotnet 'the companion' @('publish', "$stage\companion\OpenSmash.Friends.csproj", '-c', 'Release', '-o', "$stage\out", '-maxcpucount:1', '-p:UseSharedCompilation=false', '--nologo', '-v', 'q')
+        Build-Route "$stage\out\route"
+        $null = Invoke-Dotnet 'the companion''s first start' @("$stage\out\OpenSmash.Friends.dll", '--check')   # (all its parts load)
+        $files = Get-ChildItem "$stage\out" -Recurse -File | ForEach-Object { (Get-Hash $_.FullName) + ' ' + $_.FullName.Substring("$stage\out\".Length) }
+        Set-Content "$stage\out\built.txt" (@($stamp) + $files + 'whole') -Encoding UTF8
+        if (-not (Test-App "$stage\out")) { throw 'the companion was not built whole' }
+        $null = Invoke-Dotnet 'closing the companion before' @("$stage\out\OpenSmash.Friends.dll", '--quit', '--root', $root)   # (a match it started goes on)
+        if (Test-Path $old) { Remove-Item $old -Recurse -Force }
+        if (Test-Path $folder) { Rename-Item $folder 'app.old' }
+        try { Move-Item "$stage\out" $folder; if (-not (Test-App $folder)) { throw 'the companion was not copied whole' } }
+        catch {
+            if (Test-Path $old) { if (Test-Path $folder) { Remove-Item $folder -Recurse -Force }; Rename-Item $old 'app' }
+            throw
+        }
+        Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Log 'companion installed'
+    }
+    finally { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    ''
+}
+
+# "" when the tab is in place, else why there is none
+function Update-Tab {
+    $state = if (Test-Path $stateFile) { Get-Content $stateFile -Raw | ConvertFrom-Json } else { $null }
+    # The add-on before 2.0 replaced OpenSmash.exe: the official one goes back.
+    $before = Join-Path $addon 'OpenSmash.official.exe'
+    if ($state -and $state.hash -and -not $state.key -and (Test-Path $before) -and (Get-Hash $official) -eq $state.hash) { Install-File $before $official; Write-Log 'official OpenSmash.exe put back' }
+    if (-not (Test-Path $official) -or (Get-Item $official).Length -eq 0) { if (Test-Path $before) { Install-File $before $official; Write-Log 'missing OpenSmash.exe restored' } else { throw 'OpenSmash.exe is missing' } }
+
+    $version = (Get-Item $official).VersionInfo.ProductVersion.Split('+')[0]
+    if (Test-Path (Join-Path $root 'config\update-game-build.pending')) { return 'the OpenSmash update is not finished' }
+    $key = Get-Stamp @("$root\OpenSmash.Launcher", "$root\OpenSmash.Core", "$root\locales", "$addon\core", "$addon\ui", "$addon\integration", "$addon\patcher") @("$root\media\opensmash.ico", "$root\OpenSmash.Avalonia\Core\ThemePresets.cs")
+    $key = "$version-" + $key.Substring(0, 24)
+    $ready = Join-Path $kept "$key.exe"
+    $running = [bool](Get-Process OpenSmash -ErrorAction SilentlyContinue)
+    # (a kept launcher is used only when it is whole)
+    if (-not (Test-Path $ready) -or -not (Test-Path "$ready.sha256") -or (Get-Content "$ready.sha256" -TotalCount 1) -ne (Get-Hash $ready)) {
+        if (-not $Retry -and $state -and $state.failedKey -eq $key) { return $state.failed }
+        # A new launcher over old sources: the official one finishes that update first.
+        $source = Join-Path $root 'tools\source_version.txt'
+        $source = if (Test-Path $source) { (Get-Content $source -TotalCount 1).Split(' ')[0] } else { '' }
+        if ($state -and $state.version -and $state.version -ne $version -and $state.source -eq $source) { return 'the OpenSmash update is not finished' }
+        if (Get-Process ssbu -ErrorAction SilentlyContinue) { return 'it is added after the game is closed' }   # (no build beside a match)
+        $no = Test-Dotnet
+        if ($no) { return $no }
+        Write-Log "building the tab onto $version"
+        Say 'Adding your FRIENDS tab to this OpenSmash version. It opens in a minute or two.' 6
+        $work = Join-Path $addon 'work\launcher'
+        try {
+            if (Test-Path $work) { Remove-Item $work -Recurse -Force }
+            New-Item -ItemType Directory $work -Force | Out-Null
+            foreach ($d in 'OpenSmash.Launcher', 'OpenSmash.Core', 'locales', 'media') {
+                & robocopy (Join-Path $root $d) (Join-Path $work $d) /E /XD bin obj /NFL /NDL /NJH /NJS /NP | Out-Null
+                if ($LASTEXITCODE -ge 8) { throw [IO.IOException]"copying $d failed" }
+            }
+            New-Item -ItemType Directory (Join-Path $work 'OpenSmash.Avalonia\Core') -Force | Out-Null
+            $presets = Join-Path $root 'OpenSmash.Avalonia\Core\ThemePresets.cs'
+            if (Test-Path $presets) { Copy-Item $presets (Join-Path $work 'OpenSmash.Avalonia\Core') }
+            Copy-Sources $work 'core', 'patcher'
+            New-Item -ItemType Directory "$work\addon" -Force | Out-Null
+            Copy-Sources "$work\addon" 'ui', 'integration'
+            $quiet = '-maxcpucount:1', '-p:UseSharedCompilation=false', '--nologo', '-v', 'q'
+            $null = Invoke-Dotnet 'the core' (@('build', "$work\core\OpenSmash.Friends.Core.csproj", '-c', 'Release', '-o', "$work\coreout") + $quiet)
+            $null = Invoke-Dotnet 'the patcher' (@('build', "$work\patcher\Patcher.csproj", '-c', 'Release', '-o', "$work\patcherout") + $quiet)
+            $look = Invoke-Dotnet 'the look at the launcher' @("$work\patcherout\Patcher.dll", "$work\OpenSmash.Launcher") -Any
+            $said = @($look.Said | Where-Object { $_ })
+            if ($look.Code -ne 0) { throw "this version's launcher changed ($(@($said)[-1]))" }
+            Write-Log (@($said) -join '; ')
+            $null = Invoke-Dotnet 'the launcher with its tab' (@('publish', "$work\OpenSmash.Launcher\OpenSmash.Launcher.csproj", '-c', 'Release', '-o', "$work\out", "-p:Version=$version",
+                "-p:CustomAfterMicrosoftCommonTargets=$work\addon\integration\Friends.targets", "-p:FriendsAddon=$work\addon", "-p:FriendsCoreDll=$work\coreout\OpenSmash.Friends.Core.dll",
+                "-p:FriendsHas=$((@($said)[-1]) -replace '^has: ', '')") + $quiet)
+            $built = Join-Path $work 'out\OpenSmash.exe'
+            if ((Get-Item $built).Length -lt 1MB) { throw 'the built launcher is too small' }
+            Install-File $built $ready
+            Set-Content "$ready.sha256" (Get-Hash $ready)
+            Get-ChildItem $kept -Filter '*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -Skip 2 | ForEach-Object { Remove-Item $_.FullName, "$($_.FullName).sha256" -Force -ErrorAction SilentlyContinue }
+            @{ key = $key; hash = (Get-Hash $ready); version = $version; source = $source; failedKey = ''; failed = '' } | ConvertTo-Json | Set-Content $stateFile
+        }
+        catch {
+            # (a passing trouble is tried again at the next two starts, then counts as a failure of this version)
+            $tries = if ($_.Exception -is [IO.IOException]) { 1 + $(if ($state -and $state.triedKey -eq $key) { [int]$state.tries } else { 0 }) } else { 9 }
+            Write-Log "FAILED on ${version}: $_"
+            if ($tries -lt 3) {
+                @{ key = "$($state.key)"; hash = "$($state.hash)"; version = "$($state.version)"; source = "$($state.source)"; failedKey = "$($state.failedKey)"; failed = "$($state.failed)"; triedKey = $key; tries = $tries } | ConvertTo-Json | Set-Content $stateFile
+                return "$_"
+            }
+            @{ key = "$($state.key)"; hash = "$($state.hash)"; version = $version; source = $source; failedKey = $key; failed = "$_" } | ConvertTo-Json | Set-Content $stateFile
+            return "$_"
+        }
+        finally { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
+        $running = [bool](Get-Process OpenSmash -ErrorAction SilentlyContinue)
+    }
+    if ((Get-Hash $tabbed) -ne (Get-Hash $ready)) {
+        if ($running) { return 'it is put in place the next time a closed OpenSmash opens' }
+        Install-File $ready $tabbed
+        Write-Log "tab installed on $version"
+    }
+    return ''
+}
+
+# One setup at a time, from its first file to its last: update.ps1 holds this lock too, and tells the calls of this script that are
+# a part of it (OSF_SETUP). A setup of a new version that was stopped half way (a power cut) is taken back first; when that does
+# not work nothing is built or started out of the mixture.
+$ours = $env:OSF_SETUP -and $env:OSF_SETUP.TrimEnd('\') -eq $addon.TrimEnd('\'); $env:OSF_SETUP = $null
+function Enter-Lock($m, $ms) { try { $m.WaitOne($ms) } catch [Threading.AbandonedMutexException] { $true } }
+$busy = $null
+if (-not $Check -and -not $ours) {
+    $busy = New-Object Threading.Mutex($false, ('Local\OpenSmashFriendsUpdate' + ($addon -replace '\W', '_')))
+    $free = Enter-Lock $busy 3000
+    if (-not $free) { Say 'Friends is being set up. OpenSmash opens when that is done, in a minute or two.' 6; $free = Enter-Lock $busy ($Wait * 1000) }
+    if (-not $free) {
+        Write-Log 'another setup did not end: nothing was done'
+        if ($NoStart) { 'another setup is still running: nothing was done' } else { Say 'Friends is still being set up. Try again in a few minutes.' 15 }
+        exit 4
+    }
+    if (Get-ChildItem $addon -Directory -Filter 'previous-*' | Where-Object { Test-Path (Join-Path $_.FullName 'undo.txt') }) {
+        Write-Log 'a setup was stopped half way: going back'
+        $env:OSF_SETUP = $addon
+        $said = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$addon\update.ps1" -Recover); $code = $LASTEXITCODE
+        $env:OSF_SETUP = $null
+        $said | ForEach-Object { Write-Log $_ }
+        if ($code -ne 0) {
+            $busy.ReleaseMutex()
+            $no = "a setup was stopped half way, and the version before is not back yet: $(@($said)[0])"
+            if ($NoStart) { $no; exit 7 }
+            Say "Friends: $no`n`nIt is tried again at the next start. OpenSmash opens without Friends." 20
+            if (-not (Get-Process OpenSmash -ErrorAction SilentlyContinue)) { Start-Process $official -WorkingDirectory $root }
+            exit 7
+        }
+    }
+}
+
+$one = New-Object Threading.Mutex($false, ('Local\OpenSmashFriendsSetup' + ($addon -replace '\W', '_')))   # (two quick clicks build once)
+if ($Check) { $no = Test-Dotnet; if ($no) { $no; exit 5 }; 'this PC can build it'; exit 0 }
+try { $got = $one.WaitOne($Wait * 1000) } catch [Threading.AbandonedMutexException] { $got = $true }
+if (-not $got) {
+    Write-Log 'another setup did not end: nothing was done'
+    if ($NoStart) { 'another setup is still running: nothing was done' } else { Say 'Friends is still being set up. Try again in a few minutes.' 15 }
+    exit 4
+}
+$why = ''; $lacks = ''
+Remove-Item (Join-Path $addon 'restored.txt') -Force -ErrorAction SilentlyContinue
+try {
+    if (Test-Path "$addon\build.log") { Remove-Item "$addon\build.log" -Force -ErrorAction SilentlyContinue }
+    try { $lacks = Update-Companion } catch { $lacks = "$_" }
+    if ($lacks) { Write-Log "the companion was not updated: $lacks" }
+    $can = Test-App (Split-Path $app)
+    # (a way back to the version before that was finished just now: whether that also could be built)
+    $result = Join-Path $(if ($env:OPENSMASH_FRIENDS_DIR) { $env:OPENSMASH_FRIENDS_DIR } else { Join-Path $env:LOCALAPPDATA 'OpenSmashFriends' }) 'update\result.txt'
+    try {
+        if (Test-Path -LiteralPath $result) {
+            $lines = @([IO.File]::ReadAllLines($result))
+            if ($lines.Count -ge 2 -and $lines[0] -match '^(back\|[^|]*\|)it is not built yet\.$' -and $lines[1].TrimEnd('\') -eq $addon.TrimEnd('\')) { [IO.File]::WriteAllText($result, $Matches[1] + $(if ($lacks -or -not $can) { "$lacks" -replace '\s+', ' ' }) + "`r`n$($lines[1])`r`n") }
+        }
+    } catch { Write-Log "the result was not written: $_" }
+    try { $why = Update-Tab } catch { $why = "$_"; Write-Log "FAILED: $_" }
+}
+finally { $one.ReleaseMutex(); if ($busy) { $busy.ReleaseMutex() } }
+if ($NoStart) {
+    if (-not $can) { "no companion: $lacks" } elseif ($lacks) { "the companion before is kept: $lacks" }
+    if ($why) { "no tab: $why" }
+    if (-not $can) { exit 3 }
+    if ($lacks) { exit 6 }   # (the version in place is not the one that runs: Install.cmd and update.ps1 take it back)
+    if ($why) { exit 2 }
+    'ready'; exit 0
+}
+if (-not $can) {   # (a tab with no companion behind it does nothing)
+    Say "Friends could not start: $lacks. OpenSmash opens without it." 20
+    if (-not (Get-Process OpenSmash -ErrorAction SilentlyContinue)) { Start-Process $official -WorkingDirectory $root }
+    exit 3
+}
+
+if (Get-Process OpenSmash -ErrorAction SilentlyContinue) {   # (open already: its window comes to the front)
+    $p = Start-Process $app "--root `"$root`" --addon `"$addon`" --show" -PassThru; $null = $p.Handle
+    if ($p.WaitForExit(10000) -and $p.ExitCode -eq 3) { Say 'Friends is in use by another OpenSmash folder. Close that OpenSmash first, then open this one.' 15; exit 8 }
+    return
+}
+$env:OPENSMASH_FRIENDS_APP = $app; $env:OPENSMASH_FRIENDS_ROOT = $root; $env:OPENSMASH_FRIENDS_ADDON = $addon
+$say = ''
+if ($why) {
+    $say = " --no-tab `"$($why -replace '["\\]', '')`""
+    # (its window opens by itself the first time a version's tab fails; after that it waits in the notification area)
+    $s = if (Test-Path $stateFile) { Get-Content $stateFile -Raw | ConvertFrom-Json } else { $null }
+    $told = Join-Path $addon 'told.txt'
+    if ($s -and $s.failed -eq $why -and -not ((Test-Path $told) -and (Get-Content $told -TotalCount 1) -eq $s.failedKey)) { Set-Content $told $s.failedKey; $say += ' --show' }
+}
+Start-Process $app "--root `"$root`" --addon `"$addon`"$say"
+Start-Process $(if ($why) { $official } else { $tabbed }) -WorkingDirectory $root

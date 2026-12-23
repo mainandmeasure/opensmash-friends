@@ -1,0 +1,11 @@
+<Project>
+  <!-- Added to the launcher's build from the command line: its project file stays as it is. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'OpenSmash.Launcher'">
+    <Compile Include="$(FriendsAddon)\ui\*.cs" LinkBase="Friends" />
+    <Compile Include="$(FriendsAddon)\integration\*.cs" LinkBase="Friends" />
+    <Reference Include="$(FriendsCoreDll)" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'OpenSmash.Launcher'">
+    <DefineConstants>$(DefineConstants);$(FriendsHas.Replace('+', ';'))</DefineConstants>
+  </PropertyGroup>
+</Project>

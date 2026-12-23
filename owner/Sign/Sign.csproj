@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><RollForward>Major</RollForward><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings><AssemblyName>Sign</AssemblyName></PropertyGroup>
+  <ItemGroup><ProjectReference Include="..\..\friends_addon\core\OpenSmash.Friends.Core.csproj" /></ItemGroup>
+</Project>

@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Starts the game exactly as launchers\Host SSBU Netplay.bat and Join SSBU Netplay.bat do. The game then talks to the
+// other player by itself: nothing of this add-on is in the path of its packets.
+#nullable enable
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+namespace OpenSmash.FriendsCore
+{
+    public static class GameStart
+    {
+        public const string Command = "build\\ssbu.exe dump\\modules --status 30";
+
+        // The .bat files clear the first six. The rest would change a private match if this PC had them set.
+        public static readonly string[] Cleared =
+        {
+            "SSBU_NET_BACKEND", "SSBU_DATA_ROOT", "SSBU_INPUT", "SSBU_NET_HOST", "SSBU_NET_RELAY", "SSBU_NET_BIND",
+            "SSBU_PRIVATE_PLAY", "SSBU_NET_PORT", "SSBU_NET_LAN", "SSBU_NET_DIRECT", "SSBU_RB", "SSBU_RB_NET", "OSF_ROUTE",
+        };
+
+        // How far the add-in (route\route.c) goes through the game's own menus: to an open room of one's own; into the one room
+        // of the lobby invited to; or to Local Wireless only, where the player picks the room.
+        public const string HostRoute = "host", JoinRoute = "join", MenusRoute = "menus";
+        public const string RouteFile = "osf_route.dll";
+
+        public static bool Running() { var p = Process.GetProcessesByName(GameId.ProcessName); foreach (var x in p) x.Dispose(); return p.Length > 0; }
+
+        /// <summary>config\name, or name in the folder itself (a copy from before config\)</summary>
+        public static string ConfigFile(string root, string name)
+        {
+            string inFolder = Path.Combine(root, "config", name);
+            return File.Exists(Path.Combine(root, "config", "version.ini")) ? inFolder : Path.Combine(root, name);
+        }
+
+        public static string Setting(string root, string name)
+        {
+            try { string f = ConfigFile(root, name); return File.Exists(f) ? File.ReadAllText(f).Trim() : ""; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+        }
+
+        public static string Ini(string root, string key)
+        {
+            var m = Regex.Match(Setting(root, "launcher.ini"), @"^\s*" + Regex.Escape(key) + @"\s*=[ \t]*(.*?)\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
+        public static string PlayerName(string root) { string n = Setting(root, "online_name.txt"); return n.Length > 0 ? n : Environment.UserName; }
+
+        /// <summary>The game takes a "Join" pressed in Discord from this file at its next start and goes to the official lobby
+        /// with it, also when a private lobby was asked for (runtime/net_relay.c, discord_join_at_start). How long that still
+        /// holds; null: no such join waits. Read the way the game reads it, and left as it is.</summary>
+        public static TimeSpan? DiscordJoin(string root, DateTime now)
+        {
+            try
+            {
+                string file = Path.Combine(root, "config", "discord_join.txt");
+                if (!File.Exists(file)) return null;
+                string text;
+                using (var s = new StreamReader(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))) text = s.ReadToEnd();
+                var words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (words.Length < 5 || words[0] is not ("r" or "a") || Regex.Match(words[4], @"^[+-]?\d{1,18}") is not { Success: true } at) return null;
+                long age = new DateTimeOffset(now).ToUnixTimeSeconds() - long.Parse(at.Value);   // (whole seconds, and the 900th still counts: as the game reckons)
+                // (one from the future is not taken; a clock put right a moment ago is given a minute)
+                return age is <= 900 and > -60 ? TimeSpan.FromSeconds(901 - age) : null;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return TimeSpan.FromMinutes(15); }   // (there is one, and it cannot be read: not risked)
+        }
+
+        /// <summary>the start of one private game (public ones are the official launcher's own start). route: the folder of
+        /// the add-in that walks the menus, "" for none; way: how far it goes</summary>
+        public static ProcessStartInfo Prepare(string root, bool host, string relay, string room, string route = "", string way = "")
+        {
+            // (tests: a PC on which the game comes up only after some seconds)
+            string late = int.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_LATE"), out int s) && s is > 0 and < 60 ? "ping -n " + (s + 1) + " 127.0.0.1 >nul & " : "";
+            var psi = new ProcessStartInfo("cmd.exe", "/c \"" + late + Command + " > build\\play.log 2>&1\"")
+            { WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true };
+            foreach (var key in Cleared) psi.Environment.Remove(key);
+            psi.Environment.Remove("SSBU_NET_LOG");
+            foreach (var key in psi.Environment.Keys.Where(k => k.StartsWith("OPENSMASH_FRIENDS_")).ToList()) psi.Environment.Remove(key);
+            psi.Environment["SSBU_NET_NAME"] = PlayerName(root);
+            psi.Environment["SSBU_NET_ROOM"] = room;
+            if (host)
+            {
+                psi.Environment["SSBU_NET_PORT"] = PrivatePlay.Port.ToString();
+                psi.Environment["SSBU_NET_HOST"] = "1";
+                psi.Environment["SSBU_NET_LOG"] = "1";   // (the log then names who joins, for recent players: a few lines, none for each packet)
+                psi.Environment["SSBU_NET_LAN"] = "0";   // (the LAN announcement would name the private room)
+            }
+            else psi.Environment["SSBU_NET_RELAY"] = relay;
+            if (Walks(route))
+            {
+                psi.Environment["SSBU_MODS"] = route;
+                psi.Environment["OSF_ROUTE"] = way.Length > 0 ? way : host ? HostRoute : MenusRoute;
+            }
+            return psi;
+        }
+
+        /// <summary>whether a game started now would walk its menus by itself (a player's own native mods folder is left alone)</summary>
+        public static bool Walks(string route) => RouteWhole(route)
+            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SSBU_MODS")) && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SSBU_CHARACTERS"));
+
+        /// <summary>The game loads every .dll of that folder: it is used only when the setup's own is alone in it, unchanged
+        /// since it was built (app\built.txt, friends.ps1). Else the menus are the player's.</summary>
+        public static bool RouteWhole(string route)
+        {
+            try
+            {
+                if (route.Length == 0 || !Directory.Exists(route)) return false;
+                string file = Path.Combine(route, RouteFile), list = Path.Combine(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(route)) ?? "", "built.txt");
+                var there = Directory.GetFileSystemEntries(route);
+                if (there.Length != 1 || !Path.GetFileName(there[0]).Equals(RouteFile, StringComparison.OrdinalIgnoreCase) || !File.Exists(list)) return false;
+                string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+                return File.ReadLines(list).Any(l => l.Equals(hash + " " + Path.GetFileName(Path.TrimEndingDirectorySeparator(route)) + "\\" + RouteFile, StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
+
+        /// <summary>the cmd.exe that holds the game: it ends when the game does. The caller disposes it.</summary>
+        public static Process Start(string root, ProcessStartInfo psi, bool host)
+        {
+            if (host) File.Delete(Path.Combine(root, "netplay_address.txt"));   // (the next one is this lobby's)
+            string log = Path.Combine(root, "build", "play.log");
+            if (File.Exists(log)) File.Copy(log, Path.Combine(root, "build", "play.prev.log"), true);
+            return Process.Start(psi) ?? throw new IOException("cmd.exe did not start");
+        }
+    }
+}

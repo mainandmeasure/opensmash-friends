@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The FRIENDS tab inside the official launcher: shows ui\FriendsPage with the launcher's own Theme and buttons. Everything
+// it does is the companion's work, asked for over a pipe. patcher\ adds the few calls to these methods.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using OpenSmash.FriendsCore;
+
+namespace OpenSmash.Launcher
+{
+    static class FriendsBoot
+    {
+        // (no edit of the launcher's start: the first idle moment with its window open starts the tab)
+        [ModuleInitializer]
+        internal static void Wait()
+        {
+            void Idle(object? s, EventArgs e)
+            {
+                var form = Application.OpenForms.OfType<LauncherForm>().FirstOrDefault();
+                if (form == null || !form.IsHandleCreated) return;
+                Application.Idle -= Idle;
+                form.FriendsStart();
+            }
+            Application.Idle += Idle;
+        }
+    }
+
+    public partial class LauncherForm : IFriendsHost
+    {
+        FriendsPage? _friendsPage;
+        FriendsClient? _friendsLink;
+        System.Windows.Forms.Timer? _friendsTimer;
+        int _friendsStarted, _friendsShow, _friendsShowTab, _friendsPublic;
+        bool _friendsBusy;
+
+        float IFriendsHost.S => _s;
+        float IFriendsHost.Alpha => _alpha;
+        string IFriendsHost.Hover => _hover;
+        float IFriendsHost.GutterPx => Gutter;
+        float IFriendsHost.HeaderPx => HeaderH;
+        bool IFriendsHost.CanGoBack => true;
+        Form IFriendsHost.Window => this;
+        float IFriendsHost.Hov(string id, bool on) => Hov(id, on);
+        float IFriendsHost.Press(string id) => Press(id);
+        void IFriendsHost.AddHit(string id, float x, float y, float w, float h) => AddHit(id, x, y, w, h);
+        Font IFriendsHost.FD(float px) => FD(px);
+        Font IFriendsHost.FB(float px, bool bold) => FB(px, bold);
+        Font IFriendsHost.FM(float px, bool bold) => FM(px, bold);
+        Color IFriendsHost.A(Color c) => A(c);
+        void IFriendsHost.Redraw() => Invalidate();
+        void IFriendsHost.Back() => GoBack();
+
+        bool FriendsBusyNow()
+        {
+            bool busy = Busy;
+#if FRIENDS_HAS_YuzuGameRunning
+            busy |= YuzuGameRunning();
+#endif
+#if FRIENDS_HAS_ArenaGameRunningNow
+            busy |= ArenaGameRunningNow();
+#endif
+            return busy;
+        }
+
+        FriendsCommand FriendsHello() => new()
+        {
+            Op = "hello", Yes = _friendsBusy, Root = _repo,
+#if FRIENDS_HAS_StartPlayCore && FRIENDS_HAS__privatePlay && FRIENDS_HAS__launchMode && FRIENDS_HAS__startingPlay && FRIENDS_HAS__gameProcess
+            Silence = true, Id = "public",   // (this launcher can start the public lobby itself, and says which game that is)
+#endif
+        };
+
+        [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int process);
+
+        internal void FriendsStart()
+        {
+            if (_friendsLink != null) return;
+            _friendsBusy = FriendsBusyNow();
+            _friendsLink = new FriendsClient(FriendsHello, () => { if (!IsDisposed && IsHandleCreated) try { BeginInvoke(new Action(FriendsChanged)); } catch (InvalidOperationException) { } });
+            _friendsLink.Missing = FriendsWake;
+            _friendsPage = new FriendsPage(this, _friendsLink);
+            _friendsTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+            _friendsTimer.Tick += (s, e) =>
+            {
+                bool busy = FriendsBusyNow();
+                if (busy != _friendsBusy) { _friendsBusy = busy; _friendsLink.Send(new FriendsCommand { Op = "busy", Yes = busy }); }
+            };
+            _friendsTimer.Start();
+            FormClosed += (s, e) => { _friendsTimer.Dispose(); _friendsLink.Dispose(); };
+        }
+
+        // the companion was closed: the tab needs it, so it is started again
+        static void FriendsWake()
+        {
+            string app = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_APP") ?? "", root = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_ROOT") ?? "", addon = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_ADDON") ?? "";
+            if (!File.Exists(app)) return;
+            var psi = new ProcessStartInfo(app) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(app)! };
+            foreach (var a in new[] { "--root", root, "--addon", addon }) psi.ArgumentList.Add(a);
+            try { Process.Start(psi)?.Dispose(); } catch (System.ComponentModel.Win32Exception) { }
+        }
+
+        void FriendsChanged()
+        {
+            if (_friendsLink == null || _friendsPage == null || !_friendsLink.Connected) { if (_view == "friends") Invalidate(); return; }
+            var v = _friendsLink.View;
+            if (v.ShowFriends > _friendsShowTab) { GoView("friends"); FriendsFront(); }
+            else if (v.Show > _friendsShow) FriendsFront();
+            _friendsShow = v.Show;
+            _friendsShowTab = v.ShowFriends;
+            if (_friendsStarted != 0 && v.Started + 1 > _friendsStarted) WindowState = FormWindowState.Minimized;   // (a game starts)
+            _friendsStarted = v.Started + 1;
+            if (v.PublicStart > _friendsPublic) { _friendsPublic = v.PublicStart; _ = FriendsPublicLobby(v.PublicStart); }
+            else _friendsPublic = v.PublicStart;
+            _friendsPage.Changed(_view == "friends");
+        }
+
+        void FriendsFront()
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Show();
+            Activate();
+        }
+
+        // Public: the game started once on the official online lobby (the Play page's flow), where its room is listed.
+        // Friends is told the process of that very game, or that none was started: what it did not hear of is not its lobby.
+        async Task FriendsPublicLobby(int request)
+        {
+#if FRIENDS_HAS_StartPlayCore && FRIENDS_HAS__privatePlay && FRIENDS_HAS__launchMode && FRIENDS_HAS__startingPlay && FRIENDS_HAS__gameProcess
+            string mode = _launchMode;
+            _privatePlay = new Dictionary<string, string> { ["SSBU_NET_RELAY"] = "auto", ["SSBU_NET_ROOM"] = "smash" };
+            _launchMode = "vanilla";
+            _startingPlay = true;
+            Invalidate();
+            var before = _gameProcess;
+            void Tell(int game) => _friendsLink?.Send(new FriendsCommand { Op = "public", Id = request.ToString(), Note = game.ToString() });
+            int Fresh()
+            {
+                try { return _gameProcess is { HasExited: false } game && !ReferenceEquals(game, before) ? game.Id : 0; }
+                catch (InvalidOperationException) { return 0; }
+            }
+            try
+            {
+                var start = StartPlayCore();   // (it goes on until that game has ended)
+                int game = 0;
+                while (!start.IsCompleted && (game = Fresh()) == 0) await Task.WhenAny(start, Task.Delay(200));
+                Tell(game);
+                await start;
+            }
+            finally
+            {
+                _launchMode = mode;
+                _privatePlay = null;
+                _startingPlay = false;
+                Invalidate();
+            }
+#else
+            await Task.CompletedTask;
+#endif
+        }
+
+        // ---- called from the launcher's own methods (patcher\)
+
+        void FriendsEnter() => _friendsPage?.Enter();
+        void PaintFriends(Graphics g, int W, int H) => _friendsPage?.Paint(g, W, H);
+        void FriendsKey(KeyEventArgs e) => _friendsPage?.Key(e);
+        void FriendsWheel(int delta) => _friendsPage?.Wheel(delta);
+
+        bool ActivateFriendsHit(string id)
+        {
+            if (id == "nav:friends") { GoView("friends"); return true; }
+            if (!id.StartsWith("fr:")) return false;
+            AllowSetForegroundWindow(-1);   // (the companion opens the game or a chat for this click)
+            return _friendsPage?.Click(id) == true;
+        }
+    }
+}

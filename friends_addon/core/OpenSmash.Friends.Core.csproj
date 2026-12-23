@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Everything about friends that needs no window. Nothing here uses the official launcher's code: PrivatePlay.cs is a
+       copy of OpenSmash.Core's (0.6.3, GPL-3.0), so a changed launcher cannot stop this from building or running. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>annotations</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>OpenSmash.Friends.Core</AssemblyName>
+    <RootNamespace>OpenSmash.FriendsCore</RootNamespace>
+  </PropertyGroup>
+</Project>

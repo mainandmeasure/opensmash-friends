@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Adds the FRIENDS tab's calls to a COPY of the launcher's sources:  patcher <folder with OpenSmash.Launcher's .cs files>
+// Places are found by the code's structure (which method, which switch), so spacing, comments, moved files and new code
+// around them do not matter. A place that is missing, or there twice, stops everything: exit 1 and the reason.
+// The last line printed is "has: A+B+...": optional launcher members the tab uses when they exist.
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+string folder = args[0];
+var files = Directory.GetFiles(folder, "*.cs").ToDictionary(f => f, f => CSharpSyntaxTree.ParseText(File.ReadAllText(f), new CSharpParseOptions(LanguageVersion.Latest)).GetCompilationUnitRoot());
+var edits = new List<(string File, int At, string Text)>();
+var form = files.SelectMany(f => f.Value.DescendantNodes().OfType<ClassDeclarationSyntax>().Where(c => c.Identifier.Text == "LauncherForm" && c.Parent is not TypeDeclarationSyntax).Select(c => (File: f.Key, Class: c))).ToList();
+var members = form.SelectMany(f => f.Class.Members.Select(m => (f.File, Member: m))).ToList();
+
+T One<T>(IEnumerable<T> found, string what)
+{
+    var list = found.Take(2).ToList();
+    return list.Count == 1 ? list[0] : throw new InvalidOperationException((list.Count == 0 ? "not found: " : "found more than once: ") + what);
+}
+(string File, MethodDeclarationSyntax M) Method(string name, params string[] types) => One(
+    members.Where(m => m.Member is MethodDeclarationSyntax d && d.Identifier.Text == name
+        && d.ParameterList.Parameters.Select(p => p.Type!.ToString().TrimEnd('?').Split('.').Last()).SequenceEqual(types)).Select(m => (m.File, (MethodDeclarationSyntax)m.Member)),
+    $"the method {name}({string.Join(", ", types)})");
+static string Str(SyntaxNode? n) => n is LiteralExpressionSyntax { RawKind: (int)SyntaxKind.StringLiteralExpression } l ? l.Token.ValueText : "";
+static bool Calls(SyntaxNode n, string name) => n.DescendantNodesAndSelf().OfType<InvocationExpressionSyntax>().Any(i => i.Expression is IdentifierNameSyntax id && id.Identifier.Text == name);
+BlockSyntax Body(MethodDeclarationSyntax m) => m.Body ?? throw new InvalidOperationException(m.Identifier.Text + " has no body");
+void Before(string file, SyntaxNode n, string text) => edits.Add((file, n.SpanStart, text));
+void After(string file, SyntaxNode n, string text) => edits.Add((file, n.Span.End, text));
+
+try
+{
+    if (members.Any(m => m.Member is MethodDeclarationSyntax { Identifier.Text: "PaintFriends" } or PropertyDeclarationSyntax { Identifier.Text: "FriendsPage" })) throw new InvalidOperationException("this launcher has a Friends page of its own");
+
+    // 1. the header's list of pages
+    var pages = One(members.Where(m => m.Member is FieldDeclarationSyntax f && f.Declaration.Variables.Any(v => v.Identifier.Text == "HeaderPages")), "the field HeaderPages");
+    var news = One(pages.Member.DescendantNodes().OfType<TupleExpressionSyntax>().Where(t => t.Arguments.Count == 2 && Str(t.Arguments[0].Expression) == "nav:news"), "NEWS in HeaderPages");
+    After(pages.File, news, ", (\"nav:friends\", \"FRIENDS\")");
+
+    // 2. which header page a view belongs to
+    var of = One(members.Where(m => m.Member is MethodDeclarationSyntax { Identifier.Text: "HeaderPageOf" }), "the method HeaderPageOf");
+    var arms = One(of.Member.DescendantNodes().OfType<SwitchExpressionSyntax>(), "the switch in HeaderPageOf");
+    Before(of.File, arms.Arms[0], "\"friends\" => \"nav:friends\", ");
+
+    // 3. painting the page
+    var paint = One(members.SelectMany(m => m.Member.DescendantNodes().OfType<SwitchSectionSyntax>().Where(s => Calls(s, "PaintNews") && s.Labels.OfType<CaseSwitchLabelSyntax>().Any(l => Str(l.Value) == "news")).Select(s => (m.File, s))), "the switch that paints NEWS");
+    var painted = One(paint.s.DescendantNodes().OfType<InvocationExpressionSyntax>().Where(i => i.Expression.ToString() == "PaintNews"), "PaintNews in the switch");
+    if (painted.ArgumentList.Arguments.Count != 3) throw new InvalidOperationException("PaintNews takes other arguments now");
+    Before(paint.File, paint.s, $"case \"friends\": PaintFriends{painted.ArgumentList}; break;\n                ");
+
+    // 4. opening it
+    var go = Method("GoView", "string", "bool");
+    string view = go.M.ParameterList.Parameters[0].Identifier.Text;
+    var set = One(Body(go.M).Statements.OfType<ExpressionStatementSyntax>().Where(s => s.Expression is AssignmentExpressionSyntax { Left: IdentifierNameSyntax { Identifier.Text: "_view" } }), "where GoView sets _view");
+    var enter = Body(go.M).Statements.FirstOrDefault(s => s.SpanStart > set.SpanStart && Calls(s, "NewsEnter")) ?? throw new InvalidOperationException("not found: where GoView enters NEWS");
+    Before(go.File, enter, $"if ({view} == \"friends\") FriendsEnter();\n            ");
+
+    // 5. clicks: after the start screen's, before every page's
+    var hit = Method("ActivateHit", "string");
+    string id = hit.M.ParameterList.Parameters[0].Identifier.Text;
+    var statements = Body(hit.M).Statements;
+    var boot = statements.LastOrDefault(s => s is IfStatementSyntax && Calls(s, "ActivateBootHit"));
+    Before(hit.File, boot == null ? statements[0] : statements[statements.IndexOf(boot) + 1], $"if (ActivateFriendsHit({id})) return;\n            ");
+
+    // 6. keys: where the pages' own keys begin (every prompt above it keeps its keys)
+    var key = Method("OnKeyDown", "object", "KeyEventArgs");
+    string e = key.M.ParameterList.Parameters[1].Identifier.Text;
+    var play = One(Body(key.M).Statements.OfType<IfStatementSyntax>().Where(s => Calls(s.Statement, "PlayKey")), "where OnKeyDown gives keys to PLAY");
+    Before(key.File, play, $"if (_view == \"friends\") {{ FriendsKey({e}); return; }}\n            ");
+
+    // 7. the wheel
+    var wheel = Method("OnMouseWheel", "object", "MouseEventArgs");
+    Before(wheel.File, Body(wheel.M).Statements[0], $"if (_view == \"friends\") {{ FriendsWheel({wheel.M.ParameterList.Parameters[1].Identifier.Text}.Delta); return; }}\n            ");
+
+    // (the key hints under the page: nice to have)
+    var hints = members.SelectMany(m => m.Member.DescendantNodes().OfType<SwitchExpressionArmSyntax>().Where(a => a.Pattern is ConstantPatternSyntax c && Str(c.Expression) == "news" && Str(a.Expression).Contains("ESC")).Select(a => (m.File, a))).ToList();
+    if (hints.Count == 1) Before(hints[0].File, hints[0].a, "\"friends\" => \"\\u2191 \\u2193  CHOOSE     ENTER  JOIN     ESC  BACK\",\n                ");
+
+    foreach (var file in edits.GroupBy(x => x.File))
+    {
+        string text = files[file.Key].ToFullString();
+        foreach (var x in file.OrderByDescending(x => x.At)) text = text.Insert(x.At, x.Text);
+        var errors = CSharpSyntaxTree.ParseText(text, new CSharpParseOptions(LanguageVersion.Latest)).GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToList();
+        if (errors.Count > 0) throw new InvalidOperationException("the edited " + Path.GetFileName(file.Key) + " does not parse: " + errors[0]);
+        File.WriteAllText(file.Key, text);
+    }
+    var optional = new[] { "YuzuGameRunning", "ArenaGameRunningNow", "StartPlayCore", "_privatePlay", "_launchMode", "_startingPlay", "_gameProcess" };
+    var names = members.SelectMany(m => m.Member switch
+    {
+        MethodDeclarationSyntax d => d.ParameterList.Parameters.All(p => p.Default != null) ? new[] { d.Identifier.Text } : Array.Empty<string>(),
+        FieldDeclarationSyntax f => f.Declaration.Variables.Select(v => v.Identifier.Text), _ => Array.Empty<string>(),
+    }).ToHashSet();
+    Console.WriteLine(edits.Count + " places edited");
+    Console.WriteLine("has: " + string.Join("+", optional.Where(names.Contains).Select(n => "FRIENDS_HAS_" + n)));
+    return 0;
+}
+catch (InvalidOperationException x) { Console.WriteLine(x.Message); return 1; }

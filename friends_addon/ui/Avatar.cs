@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Profile pictures on the FRIENDS page: a fighter's icon from the launcher's own icon pack, a picture of one's own
+// (core\Pictures.cs), or the name's first letter while there is neither.
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using OpenSmash.FriendsCore;
+
+namespace OpenSmash.Launcher
+{
+    static class Avatar
+    {
+        const string Pack = "opensmash-fighter-icons.zip";
+        const int MaxIcon = 512 * 1024;
+        static readonly Dictionary<string, (Bitmap? Image, DateTime At)> Kept = new();   // (the window's thread only)
+
+        static Bitmap? Get(string picture, string root)
+        {
+            if (!Pictures.Valid(picture)) return null;
+            if (Kept.TryGetValue(picture, out var k) && (k.Image != null || DateTime.UtcNow - k.At < TimeSpan.FromMinutes(1))) return k.Image;
+            Bitmap? image = null;
+            try { image = Pictures.IsOwn(picture) ? Pictures.Read(FriendsPlace.Folder, picture) is { } pixels ? From565(pixels) : null : Icon(picture, root); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or ExternalException or OutOfMemoryException) { }
+            if (Kept.Count > 300) { foreach (var old in Kept.Values) old.Image?.Dispose(); Kept.Clear(); }
+            Kept[picture] = (image, DateTime.UtcNow);
+            return image;
+        }
+
+        // The launcher downloads and checks that pack itself (OpenSmash.Core/Fighters.cs); here it is only read.
+        static Bitmap? Icon(string fighter, string root)
+        {
+            string settings = Environment.GetEnvironmentVariable("OPENSMASH_SETTINGS_DIR") is { Length: > 0 } dir ? dir : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenSmash");
+            string folder = Path.Combine(settings, "fighter-icons"), single = Path.Combine(folder, fighter + ".png");
+            foreach (string pack in new[] { Path.Combine(folder, Pack), root.Length > 0 ? Path.Combine(root, Pack) : "" })
+            {
+                if (pack.Length == 0 || !File.Exists(pack)) continue;
+                using var file = new FileStream(pack, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var zip = new ZipArchive(file);
+                if (zip.GetEntry(fighter + "/1.png") is not { Length: > 8 and <= MaxIcon } entry) continue;
+                using var from = entry.Open();
+                var bytes = new byte[entry.Length];
+                from.ReadExactly(bytes);
+                return Png(bytes);
+            }
+            return File.Exists(single) && new FileInfo(single).Length is > 8 and <= MaxIcon ? Png(File.ReadAllBytes(single)) : null;
+        }
+
+        static Bitmap? Png(byte[] bytes)
+        {
+            if (!bytes.AsSpan().StartsWith(new byte[] { 0x89, 0x50, 0x4E, 0x47 })) return null;
+            using var stream = new MemoryStream(bytes);
+            using var image = Image.FromStream(stream);
+            return image.Width <= 1024 && image.Height <= 1024 ? new Bitmap(image) : null;
+        }
+
+        static Bitmap From565(byte[] pixels)
+        {
+            var image = new Bitmap(Pictures.Side, Pictures.Side, PixelFormat.Format16bppRgb565);
+            var data = image.LockBits(new Rectangle(0, 0, Pictures.Side, Pictures.Side), ImageLockMode.WriteOnly, PixelFormat.Format16bppRgb565);
+            for (int y = 0; y < Pictures.Side; y++) Marshal.Copy(pixels, y * Pictures.Side * 2, data.Scan0 + y * data.Stride, Pictures.Side * 2);
+            image.UnlockBits(data);
+            return image;
+        }
+
+        public static byte[] To565(Bitmap image)
+        {
+            using var small = image.Clone(new Rectangle(0, 0, Pictures.Side, Pictures.Side), PixelFormat.Format16bppRgb565);
+            var pixels = new byte[Pictures.Bytes];
+            var data = small.LockBits(new Rectangle(0, 0, Pictures.Side, Pictures.Side), ImageLockMode.ReadOnly, PixelFormat.Format16bppRgb565);
+            for (int y = 0; y < Pictures.Side; y++) Marshal.Copy(data.Scan0 + y * data.Stride, pixels, y * Pictures.Side * 2, Pictures.Side * 2);
+            small.UnlockBits(data);
+            return pixels;
+        }
+
+        /// <summary>there: online (else it is shown darker)</summary>
+        public static void Draw(Graphics g, string picture, string name, string root, float x, float y, float size, bool there, Color line, Font letter, Func<Color, Color> a)
+        {
+            var state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using var shape = new GraphicsPath();
+            float r = size * 0.36f;
+            shape.AddArc(x, y, r, r, 180, 90); shape.AddArc(x + size - r, y, r, r, 270, 90); shape.AddArc(x + size - r, y + size - r, r, r, 0, 90); shape.AddArc(x, y + size - r, r, r, 90, 90);
+            shape.CloseFigure();
+            using (var back = new SolidBrush(a(Theme.Bg))) g.FillPath(back, shape);
+            if (Get(picture, root) is { } image)
+            {
+                g.SetClip(shape, CombineMode.Intersect);
+                float pad = Pictures.IsOwn(picture) ? 0 : size * 0.06f;
+                using var how = new ImageAttributes();
+                how.SetColorMatrix(new ColorMatrix { Matrix33 = a(Color.White).A / 255f * (there ? 1f : 0.4f) });
+                how.SetWrapMode(WrapMode.TileFlipXY);
+                g.DrawImage(image, new[] { new PointF(x + pad, y + pad), new PointF(x + size - pad, y + pad), new PointF(x + pad, y + size - pad) }, new RectangleF(0, 0, image.Width, image.Height), GraphicsUnit.Pixel, how);
+            }
+            else
+            {
+                string first = name.Trim() is { Length: > 0 } n ? System.Globalization.StringInfo.GetNextTextElement(n).ToUpperInvariant() : "?";
+                using var ink = new SolidBrush(a(there ? Theme.Text : Theme.Dim));
+                using var middle = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+                g.DrawString(first, letter, ink, new RectangleF(x, y, size, size), middle);
+            }
+            g.Restore(state);
+            state = g.Save();
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var pen = new Pen(a(line), Math.Max(1, size / 32))) g.DrawPath(pen, shape);
+            g.Restore(state);
+        }
+    }
+
+    // MY PICTURE: a file of the player's choice, moved with the mouse and sized with the wheel; or their fighter again.
+    internal sealed class PictureForm : Form
+    {
+        sealed class Preview : Panel { public Preview() { DoubleBuffered = true; SetStyle(ControlStyles.Selectable, true); } }
+
+        readonly Preview _view = new() { Name = "picture-view" };
+        readonly Button _save;
+        Bitmap? _image;
+        float _zoom = 1, _x, _y;   // (_x, _y: the picture's middle, in parts of the square, from the square's middle)
+        Point _from;
+
+        /// <summary>the chosen picture's pixels, "" for the fighter played most</summary>
+        public string Pixels { get; private set; } = "";
+
+        public PictureForm(string now, string name, string root, float scale)
+        {
+            Text = "My picture";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = Theme.Bg2;
+            ForeColor = Theme.Text;
+            AutoScaleMode = AutoScaleMode.None;
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            int width = (int)(320 * scale), pad = (int)(20 * scale), gap = (int)(8 * scale);
+            var rows = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(pad) };
+            _view.Size = new Size(width, width);
+            _view.Margin = new Padding(0);
+            _view.BackColor = Theme.Bg;
+            _view.Paint += (_, e) =>
+            {
+                if (_image != null) { Render(e.Graphics, width); return; }
+                using var letter = Theme.Body(width * 0.4f, true);
+                Avatar.Draw(e.Graphics, now, name, root, width * 0.1f, width * 0.1f, width * 0.8f, true, Theme.Line, letter, c => c);
+            };
+            _view.MouseDown += (_, e) => { _from = e.Location; _view.Focus(); };
+            _view.MouseMove += (_, e) =>
+            {
+                if (e.Button != MouseButtons.Left || _image == null) return;
+                _x += (e.X - _from.X) / (float)width; _y += (e.Y - _from.Y) / (float)width; _from = e.Location;
+                Bound();
+            };
+            _view.MouseWheel += (_, e) => { if (_image == null) return; float to = Math.Clamp(_zoom * (e.Delta > 0 ? 1.1f : 1 / 1.1f), 1, 8); _x *= to / _zoom; _y *= to / _zoom; _zoom = to; Bound(); };
+            rows.Controls.Add(_view);
+            var hint = new Label { Text = "Without a picture of your own, friends see the fighter you play most.", ForeColor = Theme.Muted, Font = Theme.Body(13 * scale), AutoSize = true, MaximumSize = new Size(width, 0), Margin = new Padding(0, gap, 0, gap) };
+            rows.Controls.Add(hint);
+
+            Button Add(string id, string text, Color back)
+            {
+                var b = new Button { Name = id, Text = text, Width = width, Height = (int)(38 * scale), FlatStyle = FlatStyle.Flat, BackColor = back, ForeColor = Theme.Text, Font = Theme.Body(14 * scale, true), Margin = new Padding(0, gap, 0, 0), UseVisualStyleBackColor = false };
+                b.FlatAppearance.BorderSize = 0;
+                rows.Controls.Add(b);
+                return b;
+            }
+            Add("choose", "CHOOSE A PICTURE...", Theme.Bg3).Click += (_, _) =>
+            {
+                using var dialog = new OpenFileDialog { Title = "My picture", Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.gif" };
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                if (!Take(dialog.FileName)) { UiLocale.Message("That picture cannot be used. Try a PNG or JPG file of up to 30 MB.", "OpenSmash"); return; }
+                hint.Text = "Move it with the mouse, size it with the wheel.";
+            };
+            Add("fighter", "USE MY FIGHTER", Theme.Bg3).Click += (_, _) => { Pixels = ""; DialogResult = DialogResult.OK; };
+            _save = Add("save", "SAVE", Theme.Accent2);
+            _save.Enabled = false;
+            _save.Click += (_, _) => { Pixels = Convert.ToBase64String(Result()); DialogResult = DialogResult.OK; };
+            Controls.Add(rows);
+            KeyPreview = true;
+            KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) DialogResult = DialogResult.Cancel; };
+            UiLocale.Attach(this);
+        }
+
+        internal bool Take(string path)
+        {
+            try
+            {
+                if (new FileInfo(path).Length > 30 << 20) return false;
+                using var stream = new MemoryStream(File.ReadAllBytes(path));
+                using var image = Image.FromStream(stream);
+                if (image.Width < 1 || image.Height < 1 || (long)image.Width * image.Height > 100_000_000) return false;
+                if (image.PropertyIdList.Contains(0x112) && image.GetPropertyItem(0x112)?.Value is { Length: > 0 } turned)   // (how the camera was held)
+                    image.RotateFlip(turned[0] switch { 2 => RotateFlipType.RotateNoneFlipX, 3 => RotateFlipType.Rotate180FlipNone, 4 => RotateFlipType.RotateNoneFlipY, 5 => RotateFlipType.Rotate90FlipX,
+                        6 => RotateFlipType.Rotate90FlipNone, 7 => RotateFlipType.Rotate270FlipX, 8 => RotateFlipType.Rotate270FlipNone, _ => RotateFlipType.RotateNoneFlipNone });
+                float less = Math.Min(1, 1600f / Math.Min(image.Width, image.Height));   // (a huge one is moved smoothly too)
+                var mine = new Bitmap(Math.Max(1, (int)(image.Width * less)), Math.Max(1, (int)(image.Height * less)), PixelFormat.Format32bppPArgb);
+                using (var g = Graphics.FromImage(mine)) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(image, 0, 0, mine.Width, mine.Height); }
+                _image?.Dispose();
+                _image = mine;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or ExternalException or OutOfMemoryException) { return false; }
+            _zoom = 1; _x = _y = 0;
+            _save.Enabled = true;
+            Bound();
+            return true;
+        }
+
+        // (the square is always covered)
+        void Bound()
+        {
+            float least = Math.Min(_image!.Width, _image.Height), w = _image.Width / least * _zoom, h = _image.Height / least * _zoom;
+            _x = Math.Clamp(_x, (1 - w) / 2, (w - 1) / 2); _y = Math.Clamp(_y, (1 - h) / 2, (h - 1) / 2);
+            _view.Invalidate();
+        }
+
+        void Render(Graphics g, float side)
+        {
+            float least = Math.Min(_image!.Width, _image.Height), w = _image.Width / least * _zoom * side, h = _image.Height / least * _zoom * side;
+            g.Clear(Theme.Bg);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using var how = new ImageAttributes();
+            how.SetWrapMode(WrapMode.TileFlipXY);
+            float x = side / 2 + _x * side - w / 2, y = side / 2 + _y * side - h / 2;
+            g.DrawImage(_image, new[] { new PointF(x, y), new PointF(x + w, y), new PointF(x, y + h) }, new RectangleF(0, 0, _image.Width, _image.Height), GraphicsUnit.Pixel, how);
+        }
+
+        internal byte[] Result()
+        {
+            using var small = new Bitmap(Pictures.Side, Pictures.Side, PixelFormat.Format32bppRgb);
+            using (var g = Graphics.FromImage(small)) Render(g, Pictures.Side);
+            return Avatar.To565(small);
+        }
+
+        protected override void Dispose(bool disposing) { if (disposing) _image?.Dispose(); base.Dispose(disposing); }
+    }
+}

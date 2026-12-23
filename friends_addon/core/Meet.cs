@@ -142,7 +142,6 @@ namespace OpenSmash.FriendsCore
         {
             string code = Friends.RoomCode(w.From.Address, PrivatePlay.Port);
             if (_presence == null || Data.BlockedAddress(code)) return;
-            Vouched(w);
             var at = Data.List.Where(f => AddressOf(f.Code, _port)?.Address.Equals(w.From.Address) == true).ToList();
             if (at.Count > 0 && w.Kind is "key" or "who" or "know" or "meet")
             {   // (an address that this player has not confirmed gives no key, no name and no introduction. Not answered: it is told again after the yes)
@@ -260,20 +259,6 @@ namespace OpenSmash.FriendsCore
             if (f.Claimed) { f.SteamId = 0; f.Claimed = false; }
             Release(before);
             if (before.Length > 0) NoReports(f);
-        }
-
-        /// <summary>an address that the PC of a friend whom this player knows gave for somebody, and the PC there names that very Steam
-        /// account by itself: that is them. The word of one who only added this player is not enough</summary>
-        void Vouched(Presence.Word w)
-        {
-            if (w.Kind != "who" || !ulong.TryParse(w.Text.Split('\n')[0], NumberStyles.None, null, out ulong id) || id == 0) return;
-            var f = Data.List.FirstOrDefault(x => x.By.Length > 0 && x.SteamId == id && !x.Claimed && AddressOf(x.Code, _port)?.Address.Equals(w.From.Address) == true);
-            if (f == null || Data.IsBlocked(f.Name) || Data.Find(f.By) is not { Came: false, By.Length: 0 }) return;
-            f.By = "";
-            if (_askers.TryGetValue(f.Code, out var open) && open.Kind == "them") { Asked(f.Code, "added", false); Close(open); }
-            Message = f.Name + " is on your list: a friend of yours knows their address, and their PC says the same.";
-            Save();
-            Changed();
         }
 
         // Someone who has this PC's address wants to be in the list, or a friend seems to have another address, key or Steam account.

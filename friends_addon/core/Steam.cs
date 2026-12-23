@@ -185,7 +185,7 @@ namespace OpenSmash.FriendsCore
             TellList(line, f, code, to);
         }
 
-        /// <summary>somebody whose address another friend's PC gave: it is told who this is. When both say the account that the other one knows, no question is needed (Vouched)</summary>
+        /// <summary>somebody whose address another friend's PC gave: it is told who this is. Their player is asked once whether it is them: a number alone proves nobody</summary>
         void Vouch(Friend f, IPEndPoint to)
         {
             if (_presence is not { } line || _self.Id == 0 || !Finds || f.SteamId == 0 || f.Claimed || !StillMe(_self.Id)) return;

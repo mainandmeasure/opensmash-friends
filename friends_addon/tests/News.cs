@@ -113,6 +113,7 @@ static class NewsTests
         var bare = who.Select(l => Engine.SessionLines(new[] { l }, Array.Empty<string>(), 9, true)).ToArray();
         Check(bare.All(l => !Regex.IsMatch(l, "Q|MR|X\\b") && l.Contains("(name)")), "the game's lines about players never known here hold no name: " + bare.FirstOrDefault(l => Regex.IsMatch(l, "Q|MR") || !l.Contains("(name)")));
         string[] kept = { "[net] ldn: state 1 -> 2", "[rb] handshake: this game (player 1) proposes the match seed", "[net] ldn: cannot join (timeout)", "[rb] online: agreed after 1.2 s" };
+        Check(Engine.Unnamed("[net] some new line about Q") == "[net] (another line)", "a line of a kind not known yet says nothing");
         Check(kept.All(l => Engine.Unnamed(l) == l), "its other lines stay as they are");
         if (soundOnly) { Console.WriteLine(_bad == 0 ? "news: all passed" : "news: " + _bad + " FAILED"); return _bad == 0 ? 0 : 1; }
 

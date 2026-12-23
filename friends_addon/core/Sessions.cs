@@ -115,7 +115,10 @@ namespace OpenSmash.FriendsCore
         public static string Unnamed(string line)
         {
             line = Regex.Replace(line, @"(\btag )"".*""", "$1(name)");
-            if (!line.StartsWith("[net] ") || !Regex.IsMatch(line, @" (joined|left) room .* as | left room | joined as node |created by |'s (room|network)\b| speaks netplay |: refused .* in room ")) return line;
+            if (!line.StartsWith("[net] ")) return line;
+            // (of the others only the kinds that are known to have no name in them)
+            if (Regex.IsMatch(line, @"^\[net\] (ldn: (state|cannot join|rooms list)|ping |the relay |lan: (room |announcing |cannot |\d)|hosting the relay|joined (room|the lobby) |UPnP|room code |rooms of |socket|setsockopt|penalty|rollback's|no lobby ticket)")) return line;
+            if (!Regex.IsMatch(line, @" (joined|left) room .* as | left room | joined as node |created by |'s (room|network)\b| speaks netplay |: refused .* in room ")) return "[net] (another line)";
             string without = Regex.Replace(line, @"^(\[net\] (?:relay: (?:refused )?|ldn: (?:network created by |joining )?|lan: (?:found |heard )?|match: )?)(.+)(?= (?:joined|left) room | joined as node | \(\d+ players at most|'s (?:room|network)\b| in room | speaks netplay )", "$1(name)");
             return without == line ? "[net] (a line about a player)" : without;
         }

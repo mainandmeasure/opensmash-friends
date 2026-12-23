@@ -109,12 +109,19 @@ static class NewsTests
         string lines = Engine.SessionLines(Enumerable.Range(0, 2000).Select(i => i % 4 == 0 ? "[net] ping " + i : i % 4 == 1 ? "[net] ping " + i * 3 : "[x" + i % 7 + (char)('a' + i % 26) + "] Alex at 203.0.113.7").Append("plain words that no line of the game begins with"), new[] { "Alex" }, 100, true);
         Check(lines.Split('\n').Length <= 101 && lines.Contains("times)") && !lines.Contains("Alex") && !lines.Contains("203.0") && !lines.Contains("plain words"), "a session log: short, repeated lines once, no names, addresses or free text");
         string[] who = { "[net] relay: Q joined room p-ABC as 10.13.1.1", "[net] relay: Q left room p-ABC", "[net] relay: refused Q in room p-ABC: full", "[net] ldn: network created by Q joined room (2 players at most)", "[net] ldn: MR.X joined as node 1", "[net] ldn: joining Q's network: ok",
-            "[net] lan: found Q's room p-A on this network at 10.0.0.1; joining", "[net] lan: heard Q's room p-A (2 players) at 10.0.0.1:5", "[net] match: Q's room is open", "[net] Q speaks netplay version 2: joining it in version 2", "[rb] name tags: this game's player plays with tag \"Q \"x\"\" (slot 1): sent with its choice" };
+            "[net] lan: found Q's room p-A on this network at 10.0.0.1; joining", "[net] lan: heard Q's room p-A (2 players) at 10.0.0.1:5", "[net] match: Q's room is open", "[net] Q joined room 1 on x as Q", "[net] Q speaks netplay version 2: joining it in version 2", "[rb] name tags: this game's player plays with tag \"Q \"x\"\" (slot 1): sent with its choice" };
         var bare = who.Select(l => Engine.SessionLines(new[] { l }, Array.Empty<string>(), 9, true)).ToArray();
         Check(bare.All(l => !Regex.IsMatch(l, "Q|MR|X\\b") && l.Contains("(name)")), "the game's lines about players never known here hold no name: " + bare.FirstOrDefault(l => Regex.IsMatch(l, "Q|MR") || !l.Contains("(name)")));
         string[] kept = { "[net] ldn: state 1 -> 2", "[rb] handshake: this game (player 1) proposes the match seed", "[net] ldn: cannot join (timeout)", "[rb] online: agreed after 1.2 s" };
         Check(Engine.Unnamed("[net] some new line about Q") == "[net] (another line)", "a line of a kind not known yet says nothing");
         Check(kept.All(l => Engine.Unnamed(l) == l), "its other lines stay as they are");
+        // ---- a PC that vanishes from an arena
+        IPEndPoint left = new(IPAddress.Parse("127.0.0.2"), 1), rightPc = new(IPAddress.Parse("127.0.0.3"), 1); LobbyVoice va = null, vb = null; bool cut = false;
+        va = new LobbyVoice((_, p) => { if (!cut) vb?.Receive(left, p); }); vb = new LobbyVoice((_, p) => { if (!cut) va.Receive(rightPc, p); });
+        void Beat() { va.Refresh(new() { [rightPc] = "B" }, true, new() { [rightPc] = "s" }); if (!cut) vb.Refresh(new() { [left] = "A" }, true, new() { [left] = "s" }); }
+        for (int i = 0; i < 4; i++) Beat(); bool met = va.Names == "B" && va.Gone(200, 5000).Count == 0; cut = true; Thread.Sleep(260); Beat();
+        Check(met && va.Gone(200, 5000) is [{ Met: true }] && new LobbyVoice((_, _) => { }).Gone(0, 0).Count == 0, "arena voice: who vanished without a word is known by their silence"); va.Dispose(); vb.Dispose();
+
         if (soundOnly) { Console.WriteLine(_bad == 0 ? "news: all passed" : "news: " + _bad + " FAILED"); return _bad == 0 ? 0 : 1; }
 
         // ---- one PC and others beside it

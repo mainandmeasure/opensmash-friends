@@ -18,7 +18,8 @@ namespace OpenSmash.FriendsCore
         {
             public string Name = "";
             public ulong Session, Last;
-            public long Heard;
+            public long Heard, Alive = Environment.TickCount64;   // (Alive: when it was last there, or first expected)
+            public bool Met;
             public int Slot = -1;
             public VoiceQueue Audio = new();
             public VoiceTune.Balance Balance = new();
@@ -53,6 +54,13 @@ namespace OpenSmash.FriendsCore
 
         static bool Active(Peer p) => p.Heard != 0 && Environment.TickCount64 - p.Heard < Life;
         public string Names { get { lock (_gate) return string.Join(", ", _peers.Values.Where(Active).Select(p => p.Name).OrderBy(s => s)); } }
+
+        /// <summary>who was here and says nothing any more, and who never came: their PC is gone, or no way leads there</summary>
+        public List<(IPEndPoint To, bool Met)> Gone(int met = 10000, int never = 20000)
+        {
+            long now = Environment.TickCount64;
+            lock (_gate) return _peers.Where(p => now - p.Value.Alive > (p.Value.Met ? met : never)).Select(p => (p.Key, p.Value.Met)).ToList();
+        }
 
         public void Refresh(Dictionary<IPEndPoint,string> friends, bool announce, Dictionary<IPEndPoint,string>? secrets = null)
         {
@@ -117,7 +125,8 @@ namespace OpenSmash.FriendsCore
                 if (n == 1) { p.Heard = 0; p.Audio = new(); p.Slot = -1; return; }
                 if (n == 0 && !Active(p) && _peers.Values.Count(Active) >= 7) return;
                 if (n > 0 && !Active(p)) return;
-                p.Heard = Environment.TickCount64;
+                p.Heard = p.Alive = Environment.TickCount64;
+                p.Met = true;
                 p.Slot = clear[24] - 1;
                 if (n > 0 && VoiceCodec.Unpack(clear[Meta..].ToArray(), out var number, out var pcm) && pcm != null)
                     p.Audio.Put(number, pcm);
@@ -180,6 +189,7 @@ namespace OpenSmash.FriendsCore
         string _arena = "", _arenaKey = "";
         readonly Dictionary<string, (string Mark, string Key, DateTime At)> _arenas = new();   // by address
         readonly Dictionary<string, DateTime> _arenaTold = new();
+        readonly Dictionary<string, long> _arenaQuiet = new();   // by address: not counted as there until then
         readonly Near _doorway = new();
         /// <summary>(tests: which arena a game is in)</summary>
         public Func<int, uint>? ArenaOf { get; set; }
@@ -204,6 +214,7 @@ namespace OpenSmash.FriendsCore
             group.Funny = VoiceTune.Read(Data.VoiceTune).Funny;
             var peers = new Dictionary<IPEndPoint,string>();
             var secrets = _inArena ? new Dictionary<IPEndPoint,string>() : null;
+            if (_inArena) foreach (var (to, met) in group.Gone()) _arenaQuiet[to.Address.ToString()] = Environment.TickCount64 + (met ? 20000 : 120000);   // (the microphone does not wait for a PC that vanished)
             foreach (var f in Data.List)
                 if (f.By.Length == 0 && f.Seen != null && !Data.IsBlocked(f.Name) && f.Code.Length > 0 &&
                     !Data.BlockedAddress(f.Code) && AddressOf(f.Code, _port) is { } to &&
@@ -255,7 +266,7 @@ namespace OpenSmash.FriendsCore
                     foreach (string told in _arenaTold.Keys.ToList())   // (who was told that this player is there hears that they left)
                         if (IPEndPoint.TryParse(told, out var to)) _ = still.TellAsync(to, "arena", "-", () => _arena.Length == 0 && Talk_(to), 3);
                 _arenaKey = mark.Length == 0 ? "" : Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
-                _arenaTold.Clear();
+                _arenaTold.Clear(); _arenaQuiet.Clear();
             }
             if (_arena.Length == 0 || _presence is not { } line) return;
             foreach (var f in Data.List)
@@ -280,11 +291,12 @@ namespace OpenSmash.FriendsCore
             bool news = !_arenas.TryGetValue(ip, out var was) || was.Mark != parts[0] || was.Key != parts[1];
             _arenas[ip] = (parts[0], parts[1], DateTime.UtcNow);
             _presence?.Answer(w, "ok");
-            if (news) VoicePulse(true);
+            if (news) { _arenaQuiet.Remove(ip); VoicePulse(true); }
         }
 
         bool Together(IPEndPoint to, Dictionary<IPEndPoint,string> secrets)
         {
+            if (_arenaQuiet.TryGetValue(to.Address.ToString(), out long quiet) && Environment.TickCount64 < quiet) return false;
             if (_arena.Length == 0 || !_arenas.TryGetValue(to.Address.ToString(), out var they) || they.Mark != _arena || DateTime.UtcNow - they.At > TimeSpan.FromSeconds(100)) return false;
             bool first = string.CompareOrdinal(_arenaKey, they.Key) < 0;
             secrets[to] = _arena + "|" + (first ? _arenaKey + they.Key : they.Key + _arenaKey);

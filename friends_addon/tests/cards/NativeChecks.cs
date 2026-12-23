@@ -411,12 +411,12 @@ public static class NativeChecks
                     Choose("listen");
                     Choose("flat");
                     Record(Row("listen")[3] == "Normal", "Return to ordinary spectator audio");
-                    Record(!HasAction("Join Voice Room"),
+                    Record(!HasAction("Join Voice"),
                         "No voice join without a room");
 
                     v.VoiceRoom = Guid.NewGuid().ToString("N");
 
-                    NoCommand(() => Select("Join Voice Room"),
+                    NoCommand(() => Select("Join Voice"),
                         "Joining waits for confirmation");
 
                     Record(Header()[4].Contains("automatic voice chat",
@@ -429,29 +429,29 @@ public static class NativeChecks
                     Record(!v.AutoVoice,
                         "Declining preserves explicit automatic voice off");
 
-                    string staleJoin = ActionFor("Join Voice Room");
+                    string staleJoin = ActionFor("Join Voice");
                     v.VoiceRoom = Guid.NewGuid().ToString("N");
 
                     NoCommand(() => Choose(staleJoin),
                         "Reject changed room before redraw");
 
-                    staleJoin = ActionFor("Join Voice Room");
+                    staleJoin = ActionFor("Join Voice");
                     v.VoiceRoom = Guid.NewGuid().ToString("N");
                     _ = Page();
 
                     NoCommand(() => Choose(staleJoin),
                         "Reject changed room after redraw");
 
-                    Select("Join Voice Room");
+                    Select("Join Voice");
                     v.VoiceRoom = Guid.NewGuid().ToString("N");
 
                     NoCommand(() => Choose("yes"),
                         "Reject changed room during confirmation");
 
-                    Select("Join Voice Room");
+                    Select("Join Voice");
                     string oldYes = Page()[1][1], oldNo = Page()[2][1];
                     Choose("no");
-                    Select("Join Voice Room");
+                    Select("Join Voice");
                     Choose(oldNo);
                     Record(Header()[4].Contains("automatic voice chat"), "Old No cannot dismiss another prompt");
                     NoCommand(() => Choose(oldYes), "Old Yes cannot confirm a new question");
@@ -463,19 +463,19 @@ public static class NativeChecks
                     v.AutoVoice = false;
 
                     VoiceCommandCheck(
-                        "Join Voice Room", "groupjoin", true);
+                        "Join Voice", "groupjoin", true);
 
                     // Simulate authoritative state arriving after dispatch.
                     v.AutoVoice = true;
                     v.GroupOn = true;
                     v.GroupMuted = false;
 
-                    Record(!HasAction("Join Voice Room") &&
-                        HasAction("Mute Microphone") &&
-                        HasAction("Leave Voice Room"),
+                    Record(!HasAction("Join Voice") &&
+                        HasAction("Mute Mic") &&
+                        HasAction("Leave Voice"),
                         "Joined room exposes active controls");
 
-                    string staleMute = ActionFor("Mute Microphone");
+                    string staleMute = ActionFor("Mute Mic");
                     v.GroupMuted = true;
 
                     NoCommand(() => Choose(staleMute),
@@ -483,30 +483,30 @@ public static class NativeChecks
 
                     NoCommand(() =>
                     {
-                        Select("Unmute Microphone");
+                        Select("Unmute Mic");
                         Choose("no");
                     }, "Declining unmute preserves microphone off");
 
                     Record(v.GroupMuted == true,
                         "Microphone remains muted");
 
-                    Select("Unmute Microphone");
+                    Select("Unmute Mic");
                     v.GroupMuted = false;
 
                     NoCommand(() => Choose("yes"),
                         "Reject stale unmute confirmation");
 
                     VoiceCommandCheck(
-                        "Mute Microphone", "groupmute", false);
+                        "Mute Mic", "groupmute", false);
 
                     v.GroupMuted = true;
 
                     VoiceCommandCheck(
-                        "Unmute Microphone", "groupunmute", true);
+                        "Unmute Mic", "groupunmute", true);
 
                     v.GroupMuted = false;
 
-                    Select("Leave Voice Room");
+                    Select("Leave Voice");
                     v.GroupOn = false;
                     v.GroupMuted = false;
 
@@ -517,7 +517,7 @@ public static class NativeChecks
                     v.GroupMuted = true;
 
                     VoiceCommandCheck(
-                        "Leave Voice Room", "groupleave", true);
+                        "Leave Voice", "groupleave", true);
 
                     v.GroupOn = false;
                     v.GroupMuted = false;

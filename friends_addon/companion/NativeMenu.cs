@@ -552,7 +552,7 @@ namespace OpenSmash.Launcher
                     if (!v.Online || v.Call.Length != 0) return;
 
                     VoiceAction(
-                        "groupjoin", "Join Voice Room", "",
+                        "groupjoin", "Join Voice", "",
                         "Talk with friends in your lobby",
                         "\uE720",
                         v.AutoVoice
@@ -566,14 +566,14 @@ namespace OpenSmash.Launcher
 
                 VoiceAction(
                     muted ? "groupunmute" : "groupmute",
-                    muted ? "Unmute Microphone" : "Mute Microphone",
+                    muted ? "Unmute Mic" : "Mute Mic",
                     muted ? "Muted" : "On",
                     muted ? "Let friends hear you" : "Stop sending your voice",
                     muted ? "\uE720" : "\uE74F",
                     muted ? "Turn your microphone back on?" : null);
 
                 VoiceAction(
-                    "groupleave", "Leave Voice Room", "",
+                    "groupleave", "Leave Voice", "",
                     "Leave voice chat in this lobby",
                     "\uE778",
                     v.AutoVoice

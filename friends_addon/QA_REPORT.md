@@ -1,3 +1,10 @@
+# OpenSmash Friends 3.4 local checks, 2026-12-23
+
+- Main suite passed 118 checks with a stand-in game. The launcher was open, so the tray-exit check was skipped.
+- A hidden, muted game with a synthetic host profile and a loopback friend displayed Hang Out. Mute persisted, unmute asked for confirmation, and Listen Through showed Player 2 after selection. The peer received Wave and Great Teammate. The harness closed the test process after the checks.
+- Cards passed 186 checks. Group voice passed 19 simulated checks, including stereo direction and KO fallback for spectators.
+- Two-PC play, real headsets and live Discord still need verification.
+
 # OpenSmash Friends 3.3.0 QA record
 
 Local Windows testing on 2026-12-23, with no game of the player's running.

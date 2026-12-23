@@ -151,7 +151,7 @@ static class P
         // ---- the page: a press is for the one it was drawn for
         var link = new Told(); string root = Path.Combine(Path.GetTempPath(), "friends window " + Guid.NewGuid().ToString("N")[..6]); Directory.CreateDirectory(root);
         FriendRow Row(string name, string code, ulong steam = 0) => new() { Name = name, Code = code, SteamId = steam };
-        FriendsView See(params FriendRow[] rows) => new() { Friends = rows.ToList(), Steam = new() { Row("Same", "", 11), Row("Same", "", 22) }, ClipAsked = true, SteamAsked = true, State = FriendsState.Standalone, NetState = FriendsState.NetOk, Free = true };
+        FriendsView See(params FriendRow[] rows) => new() { GuideSeen = true, Friends = rows.ToList(), Steam = new() { Row("Same", "", 11), Row("Same", "", 22) }, ClipAsked = true, SteamAsked = true, State = FriendsState.Standalone, NetState = FriendsState.NetOk, Free = true };
         var wtype = type.Assembly.GetType("OpenSmash.Launcher.FriendsWindow", true)!;
         link.View = See(Row("Alex", "A-1"), Row("Bo", "B-2"), Row("Cy", "C-3"));
         var win = (Form)Activator.CreateInstance(wtype, link, root, SystemIcons.Application, (Action)(() => { }))!;
@@ -195,20 +195,18 @@ static class P
         Check(link.Sent.All(x => x.Name != "Cy"), "a row that moved under the mouse is not chosen");
         link.Sent.Clear(); Paint(); press = At("fr:vis"); Down("fr:vis"); link.View.Public = true; Paint(); Up(press); int flipped = link.Sent.Count; press = At("fr:host"); Down("fr:host"); Up(press);
         Check(flipped == 0 && link.Sent.Count == 1 && link.Sent[0] is { Op: "host", Note: "public" }, "MAKE PUBLIC that became MAKE PRIVATE under the mouse does nothing; HOST says which kind was shown");
-        // Group voice is opt-in, and each action belongs to the room and mute state drawn.
-        New(Row("Alex", "A-1")); link.View.VoiceRoom = "room-a"; Paint(); link.Sent.Clear();
-        Check(On("fr:groupjoin") && !On("fr:groupmute") && link.Sent.Count == 0, "group voice offers JOIN without joining automatically");
-        press = At("fr:groupjoin"); Down("fr:groupjoin"); Up(press);
-        Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "groupjoin", Id: "room-a" }, "JOIN voice sends the drawn room identity");
-        link.Sent.Clear(); Down("fr:groupjoin"); link.View.VoiceRoom = "room-b"; Paint(); Up(press);
-        Check(link.Sent.Count == 0, "changed room under a JOIN press does nothing");
-        link.View.GroupOn = true; Paint(); press = At("fr:groupmute"); Down("fr:groupmute"); Up(press);
+        // Voice starts by itself: no JOIN button. MUTE belongs to the room and mute state drawn.
+        New(Row("Alex", "A-1")); link.View.AutoVoice = true; link.View.VoiceRoom = "room-a"; Paint(); link.Sent.Clear();
+        Check(On("fr:voiceauto:off") && !On("fr:groupjoin") && !On("fr:groupmute") && link.Sent.Count == 0, "voice starts by itself: no button to join, only the switch");
+        link.View.GroupOn = true; link.View.VoiceRoom = "room-b"; Paint(); press = At("fr:groupmute"); Down("fr:groupmute"); Up(press);
         Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "groupmute", Id: "room-b" }, "MUTE sends the drawn room identity");
-        link.Sent.Clear(); Down("fr:groupmute"); link.View.GroupMuted = true; Paint(); Up(press);
+        link.Sent.Clear(); Down("fr:groupmute"); link.View.VoiceRoom = "room-c"; Paint(); Up(press);
+        Check(link.Sent.Count == 0, "changed room under a press does nothing");
+        Down("fr:groupmute"); link.View.GroupMuted = true; Paint(); Up(press);
         Check(link.Sent.Count == 0, "changed mute state under a press does nothing");
-        Down("fr:groupmute"); Up(At("fr:groupmute")); Down("fr:groupleave"); Up(At("fr:groupleave"));
-        Check(link.Sent.Select(c => c.Op).SequenceEqual(new[] { "groupunmute", "groupleave" }) && link.Sent.All(c => c.Id == "room-b"), "UNMUTE and LEAVE keep the drawn room identity");
-        link.View.VoiceRoom = ""; Paint(); Check(!On("fr:groupjoin") && !On("fr:groupleave"), "no private voice room: no group controls");
+        Down("fr:groupmute"); Up(At("fr:groupmute"));
+        Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "groupunmute", Id: "room-c" }, "UNMUTE keeps the drawn room identity");
+        link.View.GroupOn = false; link.View.VoiceRoom = ""; Paint(); Check(!On("fr:groupmute"), "no voice running: no MUTE");
         link.View.Recent = new() { new() { Name = "New friend", Code = "N-1", Ask = "request-1", Detail = "wants to be your friend" } };
         page.GetType().GetMethod("Click")!.Invoke(page, new object[] { "fr:tab:1" }); Paint(); link.Sent.Clear();
         Check(On("fr:addrecent") && On("fr:decline"), "friend request exposes ACCEPT and DECLINE actions");

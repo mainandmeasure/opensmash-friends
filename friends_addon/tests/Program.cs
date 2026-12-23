@@ -253,8 +253,13 @@ try
     bool Got(string id) { lock (heard) return heard.Any(h => h.StartsWith("OSF3 got " + id)); }
     string CodeAt(int last) => Friends.RoomCode(IPAddress.Parse("127.0.0." + last), 39420);
     FriendRow? Row(string name) => tab.View.Friends.FirstOrDefault(x => x.Name == name);
+    // (who adds this player is on the list by itself, ten of them in half a day; after that each one is asked about)
+    int friends0 = tab.View.Friends.Count;
+    for (int i = 20; i < 30; i++) using (var one = new UdpClient(new IPEndPoint(IPAddress.Parse("127.0.0." + i), port))) { Word(one, "add", "Came" + i); await Until(() => Row("Came" + i) != null, 4); }
+    Check(tab.View.Friends.Count == friends0 + 10 && Row("Came24")!.Code == CodeAt(24), "who adds this player is on the list by itself, with their address");
+    for (int i = 20; i < 30; i++) { Do("remove", "Came" + i); await Until(() => Row("Came" + i) == null, 4); }
     Word(stranger, "add", "Zed\u202e"); 
-    Check(await Until(() => tab.View.Recent.Any(x => x.Name == "Zed" && x.Code == CodeAt(4) && x.Detail.StartsWith("wants to be your friend"))) && Row("Zed") == null, "who added me is asked about, with their address, and not added by themselves");
+    Check(await Until(() => tab.View.Recent.Any(x => x.Name == "Zed" && x.Code == CodeAt(4) && x.Detail.StartsWith("wants to be your friend"))) && Row("Zed") == null, "more than ten in half a day: asked about, with their address, and not added by themselves");
     Word(stranger, "add", "Zed2"); Word(stranger, "msg", "hi"); Word(stranger, "key", new string('A', 32)); Word(stranger, "in", room1 + "|Zed"); await Task.Delay(400);
     Check(await Until(() => tab.View.Recent.Where(x => x.Code == CodeAt(4) && x.Ask.Length > 0).ToList() is [{ Name: "Zed2" }]) && !tab.View.Recent.Any(x => x.Name == "Zed") && tab.View.Friends.All(x => x.Unread == 0) && strangerHeard == 0, "another name from there: one question, in the place of the first; and nothing else of a stranger is taken or answered");
     Word(stranger, "add", "Zed"); await Until(() => tab.View.Recent.Any(x => x.Name == "Zed" && x.Ask.Length > 0));

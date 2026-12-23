@@ -448,7 +448,7 @@ namespace OpenSmash.FriendsCore
                             if (AddressOf(f.Code, _port) is { } to)
                             {
                                 _presence.Ping(to);
-                                if (f.By.Length > 0) { if (!playing) Vouch(f, to); continue; }
+                                if (f.By.Length > 0) continue;   // (an address that this player has not confirmed is told nothing but that it is here)
                                 Greet(f, to);   // (beside a game too: a few bytes a minute, until they have each other)
                                 if (!playing) { Reveal(f, to); ShowPicture(f, to); AskReport(f, to); AskLogs(f, to); }
                             }
@@ -472,7 +472,7 @@ namespace OpenSmash.FriendsCore
             foreach (var i in _invites.Where(i => i.Code == code).ToList()) Drop(i);
             foreach (var key in _offered.Keys.Where(k => k.StartsWith(code + "|")).ToList()) _offered.Remove(key);
             _claims.Remove(code); _knowTold.Remove(code); _askers.Remove(code + " steam"); _shell.EndAsk(code + " steam");
-            _hosting.Remove(code); _links.Remove(code); _asked.Remove(code); _met.Remove(code); _met.Remove(code + KeyMark); _met.Remove(code + VouchMark);
+            _hosting.Remove(code); _links.Remove(code); _asked.Remove(code); _met.Remove(code); _met.Remove(code + KeyMark);
             if (!Data.LastHost && Data.LastCode == code) { Data.ForgetLast(); Save(); }
         }
 

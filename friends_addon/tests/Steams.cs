@@ -153,7 +153,7 @@ static class Steams
             Word(2, "meet", Is(2003) + "\n" + Code(5)); Check(await Until(() => Row("Cy") is { SteamId: Base + 2003 } c && c.Code == Code(5)), "a Steam friend introduced by a friend of both is added by themselves");
             Word(2, "meet", Is(2003) + "\n" + Code(6)); await Task.Delay(400); Check(Row("Cy")!.Code == Code(5), "an address that is known is not changed by that");
             lock (here) here.Add(5); await Until(() => Row("Cy")!.Up); await Task.Delay(1500); int Personal() => new[] { "who", "key", "know", "pic", "msg", "call", "here", "away", "plays" }.Sum(k => Heard(5, k).Length);
-            Check(Row("Cy")!.Detail.Contains("address from Alex S's PC") && Personal() == 0, "the entry says whose PC gave the address, and only the online status goes there");
+            Check(Row("Cy")!.Detail.Contains("address from Alex S's PC") && Personal() == 0, "the entry says whose PC gave the address, and only the online status goes there: " + string.Join(", ", new[] { "who", "key", "know", "pic", "msg", "call", "here", "away", "plays" }.Where(k => Heard(5, k).Length > 0)));
             // (what comes from there is not shown as theirs)
             using (UdpClient lobby2 = new(new IPEndPoint(IPAddress.Parse("127.0.0.2"), 39420)), lobby5 = new(new IPEndPoint(IPAddress.Parse("127.0.0.5"), 39420)))
             {
@@ -174,10 +174,8 @@ static class Steams
             Word(6, "know", "00AB.0.1." + 2001.ToString("X8"));
             Check(await Until(() => Heard(2, "meet").Contains(Is(2005) + "\n" + Code(6)) && Heard(6, "meet").Contains(Is(2001) + "\n" + Code(2))) && early == 0, "two friends are given each other's address only when each is on the other's Steam list");
             Word(6, "who", Is(2005) + "\nEve\nx"); Word(3, "who", Is(2006) + "\nFlo\nx"); await Task.Delay(500); Check(Asks(Code(3), "their Steam account?") == null, "a friend with an account that is known names another: not taken, not asked");
-            Word(4, "add", "Somebody\n" + Is(2004)); Check(await Until(() => tab.View.Recent.Any(r => r.Name == "Dan" && r.Code == Code(4) && r.Detail.StartsWith("wants to be your friend"))) && Row("Dan") == null, "a request that names a Steam friend is asked about under that name, not taken");
-            string first4 = Asks(Code(4), "wants to be")!.Ask; Word(4, "add", "Someone Else\n" + Is(3333)); await Until(() => tab.View.Recent.Any(r => r.Name == "Someone Else" && r.Ask.Length > 0)); Do("befriend", "Dan", first4, Code(4)); await Until(() => tab.View.Message.Contains("changed just now"));
-            Check(Row("Dan") == null && Row("Someone Else") == null && !tab.View.Recent.Any(r => r.Name == "Dan"), "the same PC says it is somebody else: a yes to the question before counts no more"); Word(4, "add", "Somebody\n" + Is(2004)); await Until(() => tab.View.Recent.Any(r => r.Name == "Dan" && r.Ask.Length > 0));
-            Do("befriend", "Dan", Asks(Code(4), "wants to be")!.Ask, Code(4)); Check(await Until(() => Row("Dan") is { SteamId: Base + 2004 }), "ADD: with the account");
+            Word(4, "add", "Somebody\n" + Is(2004)); Check(await Until(() => Row("Dan")?.Code == Code(4)) && Saved("Dan") is { SteamId: Base + 2004, Claimed: true }, "who adds this player and names an account of their Steam list is on the list under that name; the account stays their word");
+            await Task.Delay(2500); Check(Heard(4, "know").Length == 0, "and until that is confirmed this player's Steam list is not told there");
 
             // ---- keys
             string k1 = new string('A', 32), k2 = new string('B', 32), first = Word(3, "key", k1); await Until(() => Got(first)); string second = Word(3, "key", k2);

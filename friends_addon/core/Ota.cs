@@ -77,7 +77,7 @@ namespace OpenSmash.FriendsCore
             catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { return null; }
         }
 
-        static bool Signed(byte[] data, byte[] signature, string key)
+        internal static bool Signed(byte[] data, byte[] signature, string key)
         {
             try
             {
@@ -93,7 +93,7 @@ namespace OpenSmash.FriendsCore
         static bool Allowed(Uri u, Uri start) => start.Scheme == "http" ? u.Authority == start.Authority && u.Scheme == "http"
             : u.Scheme == "https" && u.IsDefaultPort && (u.Host == "github.com" || u.Host.EndsWith(".githubusercontent.com", StringComparison.Ordinal));
 
-        static async Task Get(HttpClient http, string url, long max, Stream to, Action<long>? done, CancellationToken stop)
+        internal static async Task Get(HttpClient http, string url, long max, Stream to, Action<long>? done, CancellationToken stop)
         {
             Uri start = new(url), at = start;
             for (int hop = 0; hop < 6; hop++)
@@ -121,7 +121,7 @@ namespace OpenSmash.FriendsCore
             throw new HttpRequestException("too many detours");
         }
 
-        static HttpClient Http() => new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
+        internal static HttpClient Http() => new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
         /// <summary>the newest published release; null when it has no good signature. Throws HttpRequestException or OperationCanceledException without a network.</summary>
         public static async Task<Release?> Look(string from, string[] keys, CancellationToken stop)

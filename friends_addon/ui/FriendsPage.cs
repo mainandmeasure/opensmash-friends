@@ -256,6 +256,7 @@ namespace OpenSmash.Launcher
             else if (id == "fr:more") _more = true;
             else if (id.StartsWith("fr:go:")) { Tab(0); _screen = id[6..]; if (_screen == "add") Send("enter"); else if (_screen == "games") LookForGames(); }
             else if (id.StartsWith("fr:page:")) _h.OpenPage(id[8..]);
+            else if (id.StartsWith("fr:kart")) PlayKart();
             else if (id.StartsWith("fr:game")) GameClick(id);
             else if (id.StartsWith("fr:web:") && GameLibrary.More.Any(m => m.Repo == id[7..]))
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/" + id[7..] + "/releases/latest") { UseShellExecute = true })?.Dispose(); _note = "Opened in your browser. When it is set up, press Look Again."; }

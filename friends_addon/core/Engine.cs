@@ -209,6 +209,7 @@ namespace OpenSmash.FriendsCore
             {
                 Friends = Data.Sorted().Select(f => (f, now: Doing(f))).OrderBy(x => x.now.Place).Select(x => (x.f, x.now, since: Since(x.f.Name, x.now.Game))).Select(x => { var (f, now, since) = x; return new FriendRow
                 {
+                    Open = f.Code.Length > 0 && (IsHosting(f.Code) || InArena(f.Code) || StateOf(f.Code).StartsWith("HOSTING") || _invites.Any(i => i.Name == f.Name)),
                     Pending = Waits(f), Place = now.Place, Doing = now.Doing, Game = now.Game, Art = now.Art, Since = since,
                     LastOnline = now.Place < 3 ? "" : f.Seen is DateTime was ? "Last online " + Ago(was) : f.Code.Length > 0 && Waits(f) ? "Waits for their ACCEPT" : f.Code.Length == 0 ? "No address yet" : "",
                     Name = f.Name, Code = f.Code, Note = f.Note, Room = f.Room, Favorite = f.Favorite, SteamId = f.SteamId, AddSteam = f.SteamId != 0 && _steam != null && !OnSteam(f.SteamId), Unread = Talk.Unread(f.Name), Picture = f.Picture, SteamAsk = SteamAsked(f)?.Id ?? "", SteamName = SteamAsked(f) is { } sq ? SteamName(sq.Steam) : "", Report = ReportOf(f), ReportOpens = f.Report.Length > 0, ReportBad = f.ReportBad > 0, Sends = f.Sends,

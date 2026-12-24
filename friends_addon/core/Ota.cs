@@ -248,7 +248,7 @@ namespace OpenSmash.FriendsCore
 
     public sealed partial class Engine
     {
-        static readonly TimeSpan UpdateEvery = TimeSpan.FromHours(1), UpdateAgain = TimeSpan.FromHours(1);
+        static readonly TimeSpan UpdateEvery = TimeSpan.FromMinutes(10), UpdateAgain = TimeSpan.FromHours(1);
         /// <summary>the add-on's folder; "": no updates (tests)</summary>
         public string Addon { get; set; } = "";
         Release? _release;
@@ -433,8 +433,8 @@ namespace OpenSmash.FriendsCore
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
 
-        /// <summary>OpenSmash was opened: is there a newer version? (the last look can be nearly an hour ago)</summary>
-        public void LookNow() { if (_updateAt > DateTime.UtcNow && _updateAt - DateTime.UtcNow < UpdateEvery - TimeSpan.FromMinutes(5)) _updateAt = DateTime.UtcNow; }
+        /// <summary>OpenSmash was opened: is there a newer version? (the last look can be some minutes ago)</summary>
+        public void LookNow() { if (_updateAt > DateTime.UtcNow && _updateAt - DateTime.UtcNow < UpdateEvery - TimeSpan.FromMinutes(1)) _updateAt = DateTime.UtcNow; }
 
         void InstallUpdate(bool reopen)
         {

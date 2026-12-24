@@ -125,7 +125,7 @@ namespace OpenSmash.Launcher
 
         // ---- the screen
 
-        static string KindOf(GameEntry g) => g.Kind switch { "Recomp" => "On this PC", "Switch" => "Nintendo Switch", "Switch 2" => "Nintendo Switch 2", _ => "Added by you" };
+        static string KindOf(GameEntry g) => g.Kind switch { "Recomp" => "On this PC", "Switch" => "Switch", "Switch 2" => "Switch 2", _ => "Added by you" };
         static string Ago(DateTime at)
         {
             var d = DateTime.UtcNow - at.ToUniversalTime();
@@ -281,6 +281,15 @@ namespace OpenSmash.Launcher
             Library.SetEmulator(game.Kind, ask.FileName);
             foreach (var o in _games.Where(o => o.Kind == game.Kind)) o.Emulator = ask.FileName;
             return true;
+        }
+
+        const string KartName = "Mario Kart World";
+        /// <summary>a friend is in Mario Kart: it opens here too, and its own friends page brings the two together</summary>
+        void PlayKart()
+        {
+            string exe = _link.View.KartExe;
+            var game = _games.FirstOrDefault(o => o.File.Equals(exe, StringComparison.OrdinalIgnoreCase)) ?? new GameEntry { Id = "kart", Name = KartName, Kind = "Recomp", File = exe, Folder = Path.GetDirectoryName(exe) ?? "" };
+            PlayGame(game);
         }
 
         void PlayGame(GameEntry game)

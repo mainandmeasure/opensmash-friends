@@ -35,6 +35,7 @@ namespace OpenSmash.FriendsCore
         public bool ReportOpens { get; set; }       // ... and there is one to read
         public bool ReportBad { get; set; }
         public string Sends { get; set; } = "";     // reports of this PC go to them: "" (never asked for), asked, yes, no
+        public bool Open { get; set; }              // there is something of theirs to join: a lobby, an arena or an invite
         public string Picture { get; set; } = "";   // a fighter, "#..." a picture of their own, or ""
     }
 

@@ -541,6 +541,8 @@ namespace OpenSmash.Launcher
             _h.AddHit("fr:leave", 0, _h.HeaderPx * _h.S, _w, _hh);
 
             var acts = _more ? Choices(r).Where(c => c.Id.Length > 0 && !Acts(v, r).Any(a => a.Id == c.Id && a.Id is not ("fr:edit" or "fr:fav"))).ToList() : Acts(v, r).Where(a => a.Id is not ("fr:edit" or "fr:fav")).ToList();
+            if (_tab == 0 && !r.Open) acts.RemoveAll(a => a.Id == "fr:join");   // (nothing to join: no button that only says so)
+            if (!_more && _tab == 0 && r.Game == KartName && v.KartExe.Length > 0) acts.Insert(0, ("fr:kart", "Open Mario Kart"));
             if (!_more && _tab == 0) acts.Insert(acts.Count - 1, ("fr:more", "More"));
             const float w = 600, line = 74;
             float h = 300 + acts.Count * line + 24, x = X(500), y = Y(Math.Max(16, 415 - h / 2));

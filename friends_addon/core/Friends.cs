@@ -36,6 +36,8 @@ namespace OpenSmash.FriendsCore
         public string Picture { get; set; } = "";   // what their PC says it is (Pictures.cs)
         public string Plays { get; set; } = "";     // their name in the game, by which its reports know them
         public bool Came { get; set; }              // they added this player, who has done nothing with them yet: they are asked in, not let in (Join.cs)
+        public string Sent { get; set; } = "";      // the number in the friend request that went to them: whoever answers with it had that message
+        public string Answer { get; set; } = "";    // the number of their request, which this player approved: told to their PC with "add"
         public string By { get; set; } = "";        // whose PC gave the address, until this player said that it is them (Steam.cs)
         public bool Claimed { get; set; }           // the Steam account is their PC's word only: this player has not said that it is theirs
         public List<ulong> NotTheirs { get; set; } = new();   // ... or has said that these are not
@@ -379,6 +381,25 @@ namespace OpenSmash.FriendsCore
 
         /// <summary>what COPY MY CODE copies: a name and an address in one line</summary>
         public static string Card(string name, string code, ulong steam = 0) => "OpenSmash friend: " + (name.Length > 0 ? name + " " : "") + code + (steam != 0 ? " Steam " + steam : "");
+
+        /// <summary>a friend request for a chat: words for the reader, and what Friends reads in brackets</summary>
+        public static string Request(string name, string code, ulong steam, string number, string url) =>
+            "Let's play Smash together! Copy this whole message, then press Approve." + (url.Length > 0 ? " No Friends yet? Get it first: " + url : "")
+            + " [OSF " + code + " " + steam + " " + number + " " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(name)) + "]";
+
+        /// <summary>such a request anywhere in a copied text; Code is "" when there is none, or more than one</summary>
+        public static (string Name, string Code, ulong Steam, string Number) ReadRequest(string text)
+        {
+            if (text is not { Length: > 0 and <= 4000 }) return ("", "", 0, "");
+            var all = Regex.Matches(text, @"\[OSF ([0-9A-Z]{5}-[0-9A-Z]{5}) (0|7656119[0-9]{10}) ([0-9A-F]{16}) ([A-Za-z0-9+/=]{4,180})\]");
+            if (all.Count != 1 || CodeOf(all[0].Groups[1].Value) is not { Length: > 0 } code) return ("", "", 0, "");
+            try
+            {
+                string name = Talk.Clean(new System.Text.UTF8Encoding(false, true).GetString(Convert.FromBase64String(all[0].Groups[4].Value))).Trim();
+                return name.Length is 0 or > 32 ? ("", "", 0, "") : (name, code, ulong.Parse(all[0].Groups[2].Value), all[0].Groups[3].Value);
+            }
+            catch (Exception e) when (e is FormatException or ArgumentException) { return ("", "", 0, ""); }
+        }
 
         /// <summary>such a line, or a room code or address alone, from the clipboard; ("", "", 0) when it is something else</summary>
         public static (string Name, string Code, ulong Steam) ReadCard(string text)

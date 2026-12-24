@@ -32,7 +32,7 @@ static class P
         FriendRow F(string name, int place, string game = "", string doing = "", int unread = 0, bool star = false, string state = "") => new() { Name = name, Code = "0FW00-28KK" + name[0], Place = place, Up = place < 3, Away = place == 2, Game = game, Doing = doing, Unread = unread, Favorite = star, State = state.Length > 0 ? state : place < 3 ? "ONLINE" : "OFFLINE", Since = place == 0 ? DateTime.UtcNow.AddMinutes(-41) : default, LastOnline = place == 3 ? "Last online 2 h ago" : "", Detail = "Played together 3 days" };
         var link = new Told { View = new FriendsView { GuideSeen = true, ClipAsked = true, SteamAsked = true, State = FriendsState.Integrated, NetState = FriendsState.NetOk, Free = true, Online = true, Sound = true, AutoVoice = true, Ports = true, Tray = true, MyName = "Player", Version = "0.0.0" } };
         link.View.Friends = new() { F("Alex", 0, "Mario Kart World", "In a race", 2, true), F("Bo", 1), F("Cy", 2), F("Dora", 0, "Super Smash Bros. Ultimate", "In a Battle Arena", state: "IN AN ARENA"), F("Emil", 3), F("Fay", 3) };
-        link.View.Steam = new() { new() { Name = "Gus", SteamId = 3, Detail = "On your Steam list", Up = true } };
+        link.View.Steam = new() { new() { Name = "Gus", SteamId = 3, Detail = "On your Steam list" }, new() { Name = "Hana", SteamId = 4, State = "WAITING", Detail = "waits" }, new() { Name = "Ivo", SteamId = 5, State = "FRIEND", Up = true } };
         var window = (Form)Activator.CreateInstance(it.GetType("OpenSmash.Launcher.FriendsWindow", true)!, link, to, SystemIcons.Application, (Action)(() => { }))!;
         window.ClientSize = new Size(1600, 900);
         var page = window.GetType().GetProperty("Page")!.GetValue(window)!;
@@ -45,6 +45,7 @@ static class P
         void Look(string name) { Frames(70); Save(name); }
         void Key(Keys k) => page.GetType().GetMethod("Key")!.Invoke(page, new object[] { new KeyEventArgs(k) });
         void Click(string id) => page.GetType().GetMethod("Click")!.Invoke(page, new object[] { id });
+        string[] Spots() => ((System.Collections.IEnumerable)page.GetType().GetField("_spots", All)!.GetValue(page)!).Cast<object>().Select(s => (string)s.GetType().GetProperty("Id")!.GetValue(s)!).ToArray();
         string Focus() => (string)page.GetType().GetField("_focus", All)!.GetValue(page)!;
 
         Frames(6); Save("home_in"); Look("home");
@@ -60,12 +61,19 @@ static class P
         for (int i = 0; i < 12; i++) { Key(Keys.Down); Frames(3); } Look("tab5_down");
         Key(Keys.Escape); Frames(2); Key(Keys.Escape); Frames(2);
         for (int i = 1; i <= 3; i++) { Click("fr:guide:" + i); Look("guide" + i); } Click("fr:guide:0");
+        // a request that came is the first thing on Add Friend: one press answers it, one press asks somebody from Steam
+        link.View.Recent.Insert(0, new FriendRow { Name = "June", Code = "J-1", Ask = "ask1", Detail = "wants to be your friend" });
+        Click("fr:go:add"); Look("add_asked"); var adds = Spots(); Check(adds[0] == "fr:approve:ask1" && adds.Contains("fr:addsteam:3") && adds.Contains("fr:addsteam:4") && !adds.Contains("fr:addsteam:5"), "Add Friend: who asks first, then Steam friends who are not friends yet: " + string.Join(" ", adds));
+        link.Sent.Clear(); Click("fr:approve:ask1"); Click("fr:addsteam:3");
+        Check(link.Sent.Select(s => s.Op).SequenceEqual(new[] { "befriend", "save", "steamcard" }) && link.Sent[0].Id == "ask1" && link.Sent[2].SteamId == 3, "one press each: " + string.Join(" ", link.Sent.Select(s => s.Op)));
+        link.View.Recent.RemoveAt(0); Key(Keys.Escape); Frames(2);
         // nobody is signed in to OpenSmash: nothing else can be reached
         var gate = window.GetType().GetField("Gate", All)!;
         Click("fr:go:menu"); gate.SetValue(window, (true, false, "")); Look("signin"); Check(Focus() == "fr:signin", "not signed in: only Sign In is there " + Focus());
         foreach (var k in new[] { Keys.Down, Keys.Right, Keys.X, Keys.Up }) { Key(k); Frames(2); } Check(Focus() == "fr:signin", "no key leads around it " + Focus());
         gate.SetValue(window, (true, true, "")); Look("signin_waits"); gate.SetValue(window, (true, false, "Cannot reach the accounts server")); Look("signin_trouble");
         gate.SetValue(window, (false, false, "")); Frames(5); Check(Focus() != "fr:signin", "signed in: the page as it was " + Focus()); Key(Keys.Escape); Frames(2);
+        window.GetType().GetField("Name1", All)!.SetValue(window, "Marky"); Click("fr:go:menu"); Look("menu_account"); Check(Spots().Any(s => s.StartsWith("fr:signout")), "Settings: Sign Out, for another account"); Key(Keys.Escape); Frames(2);
         // the games: made-up ones
         string shots = Path.Combine(to, "made"); Directory.CreateDirectory(shots);
         var games = new List<GameEntry>();

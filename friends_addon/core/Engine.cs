@@ -140,6 +140,7 @@ namespace OpenSmash.FriendsCore
             finally { _portsBusy = false; }
             _portsHeld = _ports.State is PortState.Open or PortState.ByHand or PortState.Shared || _portsHeld && _playing;
             if (_ports.State != before) { Note("router: " + _ports.State); Changed(); }
+            _ = SeeSelf();
             if (_ports.State == PortState.Open && _ports.Renew < TimeSpan.FromSeconds(20))
             {   // (shorter than the timer's ten seconds allow for)
                 await Task.Delay(_ports.Renew);
@@ -601,10 +602,11 @@ namespace OpenSmash.FriendsCore
             if (!Data.SmartInvites) return;
             string text = _shell.ReadClipboard();
             var (kind, code, room, expires) = Friends.ReadInvite(text);
+            if (kind == Friends.InviteKind.None && Friends.ReadRequest(text) is { Code.Length: > 0 } request) { Requested(request.Name, request.Code, request.Steam, request.Number); return; }
             if (kind == Friends.InviteKind.None && text.TrimStart().StartsWith("OpenSmash friend:"))
             {   // (a friend's code, from a chat: one press adds them)
                 var card = Friends.ReadCard(text);
-                if (card.Name.Length > 0 && card.Code.Length > 0 && card.Code != MyCode() && (card.Steam == 0 || card.Steam != _self.Id) && !Data.BlockedAddress(card.Code) && !Data.List.Any(f => f.Code == card.Code)) Claim(card.Name, card.Code, card.Steam);
+                if (card.Name.Length > 0 && card.Code.Length > 0) Requested(card.Name, card.Code, card.Steam, "");
                 return;
             }
             if (kind != Friends.InviteKind.Good || room == Data.Key || code == MyCode() || Data.BlockedAddress(code)) return;
@@ -1076,8 +1078,9 @@ namespace OpenSmash.FriendsCore
                 case "befriend": Befriend(c.Name, c.Code, c.Id); break;
                 case "refuse": Refuse(c.Code, c.Id); break;
                 case "mine":
+                    if (MyCode().Length == 0) await SeeSelf(true);
                     string card = MyCode();
-                    Message = card.Length == 0 ? "Your address is not known yet: press TEST PORTS, or host a lobby once." : Copy(Friends.Card(MyName(), card, _self.Id)) ? "Your friend code is copied. It holds your IP address: give it to friends only. Who adds you is asked about here." : "The clipboard is busy: try again.";
+                    Message = card.Length == 0 ? "No internet right now. Check your connection, then try again." : Copy(Friends.Card(MyName(), card, _self.Id)) ? "Your friend code is copied. It holds your IP address: give it to friends only. Who adds you is asked about here." : "The clipboard is busy: try again.";
                     break;
                 case "picture": ChoosePicture(c.Pixels); break;
                 case "reports":
@@ -1167,11 +1170,14 @@ namespace OpenSmash.FriendsCore
                 case "discord": await InviteBy("discord://", "Discord", front); break;
                 case "steam": if (c.SteamId != 0) await InviteBy("steam://friends/message/" + c.SteamId, "the Steam chat with " + c.Name + " (Ctrl+V, Enter)", front); break;
                 case "steamcard":
-                    string own = MyCode();
                     if (c.SteamId == 0) break;
-                    if (own.Length == 0) { Message = "Your address is not known yet: press TEST PORTS, or host a lobby once."; break; }
-                    if (!Copy(Friends.Card(MyName(), own, _self.Id))) { Message = "The clipboard is busy: try again."; break; }
-                    SteamPage("steam://friends/message/" + c.SteamId, "Your friend code is copied: paste it in the Steam chat with " + c.Name + " (Ctrl+V, Enter). It holds your IP address.");
+                    if (MyCode().Length == 0) await SeeSelf(true);
+                    string own = MyCode();
+                    if (own.Length == 0) { Message = "No internet right now. Check your connection, then press Add again."; break; }
+                    if (Data.List.FirstOrDefault(f => f.SteamId == c.SteamId) is not { } asked || MyName() is not { Length: > 0 } called) break;
+                    if (asked.Sent.Length == 0) { asked.Sent = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)); Save(); }   // (the same one until it is answered: an earlier message counts too)
+                    if (!Copy(Friends.Request(called, own, _self.Id, asked.Sent, FriendsUrl()))) { Message = "The clipboard is busy: try again."; break; }
+                    SteamPage("steam://friends/message/" + c.SteamId, "Now paste it in the chat with " + asked.Name + ": Ctrl+V, then Enter.");
                     break;
                 case "steamadd": if (Account(c.SteamId)) SteamPage("steam://friends/add/" + c.SteamId, "Steam sends " + c.Name + " your friend request."); break;
                 case "mods": await SwitchMods(front); break;
@@ -1224,7 +1230,7 @@ namespace OpenSmash.FriendsCore
             if (f.Code != before) { f.By = ""; f.Theirs = ""; f.KnownAs = ""; if (f.Claimed) { f.SteamId = 0; f.Claimed = false; } Release(before); NoReports(f); }
             if (c.Claim && Link(f, c.SteamId, false)) f.Named = SteamName(f.SteamId) is { Length: > 0 } card && card != name;   // (a friend code's account: asked about when their PC says it too)
             if (c.Id.Length > 0 && _askers.Values.FirstOrDefault(a => a.Id == c.Id && a.Code == f.Code && a.Kind == "new") is { Steam: not 0 } q && Link(f, q.Steam, false)) Data.NoAuto.Remove(q.Steam);   // (ADD FRIEND on somebody who asked: with the account they name, which is asked about by itself when their PC says it too)
-            if (f.Code.Length > 0) { Data.Refused.Remove(f.Code); _shell.EndAsk(f.Code); }
+            if (f.Code.Length > 0) { Data.Refused.Remove(f.Code); _shell.EndAsk(f.Code); if (_numbers.Remove(f.Code, out var number)) f.Answer = number; }
             f.Note = c.Note.Length > 80 ? c.Note[..80] : c.Note;
             f.Room = Friends.CleanRoom(c.Room);
             Save();

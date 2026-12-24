@@ -406,7 +406,7 @@ namespace OpenSmash.Launcher
                     if (p.Ask.Length > 0)
                     {
                         _sub = "wants to be your friend";
-                        Add("yes", "Accept", "", "Only if you know that it is them", "\uE73E", () => { _host.Do(new FriendsCommand { Op = "befriend", Name = who, Code = p.Code, Id = p.Ask }); Back(); });
+                        Add("yes", "Approve", "", "You are then on each other's friends list", "\uE73E", () => { _host.Do(new FriendsCommand { Op = "befriend", Name = who, Code = p.Code, Id = p.Ask }); Back(); });
                         Add("no", "No", "", "", "\uE711", () => { _host.Do(new FriendsCommand { Op = "refuse", Name = who, Code = p.Code, Id = p.Ask }); Back(); });
                     }
                     else _sub = Pending(who) ? "Request sent" : Stranger(who) ? "" : "is your friend";

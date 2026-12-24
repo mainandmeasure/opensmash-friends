@@ -110,6 +110,10 @@ namespace OpenSmash.Launcher
             AccountSignIn();
         }
         void IFriendsHost.SignIn() => FriendsSignIn();
+#if FRIENDS_HAS_AccountSignOut
+        string IFriendsHost.SignedInAs => AccountMode && _account!.SignedIn ? _account.Me.Username : "";
+        void IFriendsHost.SignOut() { if (!_accountBusy) AccountSignOut(); }
+#endif
 #endif
         bool IFriendsHost.CanGoBack => true;
         Form IFriendsHost.Window => this;

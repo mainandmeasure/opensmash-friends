@@ -27,7 +27,7 @@ static class NewsTests
         public void AsksReport(string f, string c) { } public void EndReport(string f) { } public (string, bool, bool) Health() => ("none", true, true); public void OpenVoice() { } public void CopyPrivate(string t) => Copied = t;
         public void OpenChat(string f) { } public void Asks(string a, string b, string c, string d, string e, string f, string g) => Got.Add("asks " + d); public void Renamed(string a, string b) { } public void EndAsk(string s) { } public void CloseChat(string f) { }
         public void GameStarted(int id) { } public void Listen(bool on) { }
-        public void Changed() { } public string ReadClipboard() => ""; public void Open(string url) => Got.Add("open " + url); public void Notify(Invite i) { } public void CameOnline(string f) { } public void EndNotice(string id) { }
+        public void Changed() { } public string Clip = ""; public string ReadClipboard() => Clip; public void Open(string url) => Got.Add("open " + url); public void Notify(Invite i) { } public void CameOnline(string f) { } public void EndNotice(string id) { }
         public void Offer(string v, string h, string n, bool a) { } public bool InUse() => false; public bool Away() => false;
         public void Said(string f, ChatLine l) { } public void ChatChanged() { } public void CallChanged(string f, CallState s) { } public Action<byte[]> OpenSound(Action<byte[]> send) => null; public void CloseSound() { }
     }
@@ -217,6 +217,38 @@ static class NewsTests
         var e2 = home.Get(() => new Engine(Path.Combine(box, "game"), data, shell, port) { Net = new NetCheck { Result = "ok" } });
         Check(home.Get(() => e2.View()) is { AutoVoice: true, Funny: VoiceFx.All, GuideSeen: true, Logs: false } && home.Broke == "", "all of it is still so after a restart " + home.Broke);
         home.Get(() => { e2.Dispose(); return 0; });
+
+        // ---- a friend request through the Steam chat: one Add here, one Approve there
+        const ulong Account = 76561197960265728UL; string steam = Path.Combine(box, "Steam"), site = "8.8.4.4";
+        Put(Path.Combine(steam, "userdata", "1000", "config", "localconfig.vdf"), "\"UserLocalConfigStore\"\n{\n\t\"friends\"\n\t{\n\t\t\"PersonaName\"\t\t\"Me On Steam\"\n\t\t\"2001\"\n\t\t{\n\t\t\t\"name\"\t\t\"Cousin\"\n\t\t}\n\t\t\"2002\"\n\t\t{\n\t\t\t\"name\"\t\t\"Pal\"\n\t\t}\n\t}\n}\n");
+        var stun = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));   // (stands in for the server that says which address it sees)
+        Task.Run(async () => { while (true) try { var r = await stun.ReceiveAsync(); var a = new byte[32]; a[0] = 1; a[1] = 1; a[3] = 12; Array.Copy(r.Buffer, 4, a, 4, 16); a[21] = 0x20; a[23] = 8; a[25] = 1;
+            var ip = IPAddress.Parse(site).GetAddressBytes(); byte[] cookie = { 0x21, 0x12, 0xA4, 0x42 }; for (int i = 0; i < 4; i++) a[28 + i] = (byte)(ip[i] ^ cookie[i]); stun.Send(a, a.Length, r.RemoteEndPoint); } catch (Exception) { return; } });
+        Environment.SetEnvironmentVariable("SSBU_ONLINE_STUN", "127.0.0.1:" + ((IPEndPoint)stun.Client.LocalEndPoint).Port); Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STEAM", steam + "|1000");
+        Put(Path.Combine(box, "game", "netplay_address.txt"), ""); lock (said) said.Clear(); shell.Got.Clear();
+        var e3 = home.Get(() => new Engine(Path.Combine(box, "game"), data, shell, port) { Net = new NetCheck { Result = "ok" } });
+        FriendsView Now() => home.Get(() => e3.View()); void Press(FriendsCommand c) => home.Do(() => e3.Do(c, front)); void Copy(string t) { shell.Clip = t; home.Get(() => { e3.ClipboardChanged(); return 0; }); }
+        home.Get(() => { e3.Tick(); return 0; }); Check(Until(() => Now().Steam.Count == 2), "the Steam friends are listed");
+        Press(new() { Op = "save", Name = "Cousin", SteamId = Account + 2001 }); Press(new() { Op = "steamcard", Name = "Cousin", SteamId = Account + 2001 });
+        var sent = Friends.ReadRequest(shell.Copied);
+        Check(sent is { Name: "Me On Steam", Steam: Account + 1000, Number.Length: 16 } && sent.Code == Friends.RoomCode(IPAddress.Parse(site), 39420) && shell.Got.Contains("open steam://friends/message/" + (Account + 2001)), "ADD on a Steam friend: the request is copied and their chat opens, also when the router does not tell the address: " + shell.Copied);
+        Check(Friends.ReadRequest("Cousin, 20:14\n" + shell.Copied + "\n") == sent && Friends.ReadRequest(shell.Copied + shell.Copied).Code == "" && Friends.ReadRequest(shell.Copied.Replace("[OSF", "[OS")).Code == "", "it is read with what Steam puts around it; two at once, or half of one, are not");
+        Tell(11, "add", "Cousin\n0\n" + new string('A', 16)); Thread.Sleep(300);
+        Check(Now().Friends.Single(f => f.Name == "Cousin").Code == "", "a number that was made up opens nothing");
+        shell.Got.Clear(); Tell(11, "add", "Anything\n0\n" + sent.Number);
+        Check(Until(() => Now().Friends.Single(f => f.Name == "Cousin").Code == Code(11)) && shell.Got.Contains("added Cousin") && Now().Recent.All(r => r.Code != Code(11)), "they approved: they are a friend here at once, by the name in the list, and nothing is asked: " + string.Join(", ", shell.Got));
+        Tell(12, "add", "Thief\n0\n" + sent.Number); Thread.Sleep(300); Check(Now().Friends.Single(f => f.Name == "Cousin").Code == Code(11), "the number counts once");
+
+        shell.Got.Clear(); lock (said) said.Clear(); Peer(13);
+        Copy(Friends.Request("Whatever", Code(13), Account + 2002, "0123456789ABCDEF", ""));
+        FriendRow Wants() => Now().Recent.FirstOrDefault(r => r.Code == Code(13) && r.Ask.Length > 0);
+        Check(shell.Got.Contains("asks " + Code(13)) && Wants()?.Name == "Pal" && Now().Friends.All(f => f.Name != "Pal"), "their request was copied: it is asked, by the name on Steam, and nobody is added before the yes: " + string.Join(", ", shell.Got));
+        Press(new() { Op = "befriend", Name = "Pal", Code = Code(13), Id = Wants()?.Ask ?? "" }); home.Get(() => { e3.Tick(); return 0; });
+        Check(Now().Friends.Single(f => f.Name == "Pal") is { SteamId: Account + 2002 } pal && pal.Code == Code(13) && Until(() => Sent(13, "add").Any(t => t == "Me On Steam\n" + (Account + 1000) + "\n0123456789ABCDEF")), "APPROVE: they are a friend here, and their PC is told with the number: " + string.Join("|", Sent(13, "add")));
+        shell.Got.Clear(); Copy(Friends.Request("Whatever", Code(13), Account + 2002, "0123456789ABCDEF", "")); Copy(shell.Copied); Check(shell.Got.Count == 0, "copied again, or the player's own: nothing is asked");
+        Copy(Friends.Request("Stranger", Code(14), 0, "0123456789ABCDEF", "")); Press(new() { Op = "refuse", Name = "Stranger", Code = Code(14), Id = Now().Recent.First(r => r.Code == Code(14)).Ask });
+        Check(Now().Friends.All(f => f.Code != Code(14)) && Now().Recent.All(r => r.Code != Code(14)) && Sent(14, "add").Length == 0, "NO: nobody is added and nothing goes out");
+        Check(home.Broke == "", "nothing broke " + home.Broke); home.Get(() => { e3.Dispose(); return 0; }); stun.Dispose(); Environment.SetEnvironmentVariable("SSBU_ONLINE_STUN", null); Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STEAM", "off");
         foreach (var u in peers.Values) u.Dispose();
         Directory.Delete(box, true);
         Console.WriteLine(_bad == 0 ? "news: all passed" : "news: " + _bad + " FAILED");

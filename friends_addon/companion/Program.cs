@@ -636,7 +636,7 @@ namespace OpenSmash.Launcher
             if (Quiet || Tell(name, yes == "ACCEPT" ? "wants to be your friend" : title, Sounds.Request, "Answer under Online, Friends")) return;
             // (a friend request is answered on the card; whether an address or an account is really theirs, where all of it is to be read)
             bool plain = yes == "ACCEPT";
-            Card("ask " + slot, name, plain ? "wants to be your friend" : title, plain ? "You are then on each other's friends list" : "", plain ? yes : "LOOK", plain ? "NO" : "LATER", Sounds.Request, 20,
+            Card("ask " + slot, name, plain ? "wants to be your friend" : title, !plain ? "" : text.StartsWith("Approve if") ? text : "You are then on each other's friends list", plain ? "APPROVE" : "LOOK", plain ? "NO" : "LATER", Sounds.Request, 20,
                 word => { if (word == "open" || !plain && word == "yes") ShowFriends(); else if (plain) Send(new FriendsCommand { Op = word == "yes" ? "befriend" : "refuse", Name = name, Code = code, Id = id }); }, Face(name));
         }
         public void AsksReport(string friend, string code)

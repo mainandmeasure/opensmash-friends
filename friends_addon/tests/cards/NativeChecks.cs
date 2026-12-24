@@ -270,7 +270,7 @@ public static class NativeChecks
                     row.Ask = "x";
                     Open();
                     Choose("askP2");
-                    Same("A request: yes, no, or never", "Accept", "No", "Block");
+                    Same("A request: yes, no, or never", "Approve", "No", "Block");
                     Choose("yes");
                     v.Recent.Clear();
                 }

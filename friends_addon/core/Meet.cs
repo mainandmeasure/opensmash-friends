@@ -35,12 +35,24 @@ namespace OpenSmash.FriendsCore
         readonly Dictionary<string, Asker> _askers = new();   // by code; " steam" behind it: about the account
         static readonly string[] Questions = { "wants to be your friend", "has a new address?", "set up anew?", "their Steam account?", "is it really them?" };
         static int QuestionOf(string kind) => Array.IndexOf(new[] { "new", "address", "key", "steam", "them" }, kind);
+        const string Requests = "Approve if they sent you this message";
         const string Changed0 = "That changed just now, so nothing was done. Look again, then press it.";
 
         static string ShortName(string name) { name = Talk.Clean(name ?? "").Trim(); return name.Length > NameMax ? "" : name; }
 
         /// <summary>this PC's room code: from the router when it told its address, else as the game wrote it when it last hosted</summary>
-        string MyCode() => PrivatePlay.Reachable(_ports.Address) ? Friends.RoomCode(IPAddress.Parse(_ports.Address), PrivatePlay.Port) : Friends.MyCode(_root);
+        string MyCode() => PrivatePlay.Reachable(_ports.Address) ? Friends.RoomCode(IPAddress.Parse(_ports.Address), PrivatePlay.Port)
+            : _seen.Length > 0 ? Friends.RoomCode(IPAddress.Parse(_seen), PrivatePlay.Port) : Friends.MyCode(_root);
+
+        string _seen = "";      // this PC's address as the internet sees it (Seen.cs), when the router does not tell it
+        DateTime _seenAt;
+        /// <summary>every half hour, and when it is needed now: so that nobody has to host a lobby first to be given to a friend</summary>
+        async Task SeeSelf(bool now = false)
+        {
+            if (_disposed || PrivatePlay.Reachable(_ports.Address) || DateTime.UtcNow - _seenAt < (now ? TimeSpan.FromSeconds(5) : TimeSpan.FromMinutes(30))) return;
+            _seenAt = DateTime.UtcNow;
+            if (await Seen.Ask() is { Length: > 0 } seen && !_disposed && seen != _seen) { _seen = seen; Changed(); }
+        }
 
         static string Proof(string key, string number, string code) =>
             Convert.ToHexString(HMACSHA256.HashData(Encoding.ASCII.GetBytes(key), Encoding.ASCII.GetBytes("OpenSmash move|" + number + "|" + code)));
@@ -67,7 +79,7 @@ namespace OpenSmash.FriendsCore
             else if (f.Mine.Length == 0 && MyName() is { Length: > 0 } name)
             {
                 _met[code] = DateTime.UtcNow;
-                Tell(line, f, code, to, "add", _self.Id != 0 ? name + "\n" + _self.Id : name, 1, _ => { });
+                Tell(line, f, code, to, "add", f.Answer.Length > 0 ? name + "\n" + _self.Id + "\n" + f.Answer : _self.Id != 0 ? name + "\n" + _self.Id : name, 1, _ => { });
             }
         }
 
@@ -150,9 +162,9 @@ namespace OpenSmash.FriendsCore
             switch (w.Kind)
             {
                 case "add":
-                    if (at.Count > 0) break;
-                    int line = w.Text.IndexOf('\n');
-                    Claim(line < 0 ? w.Text : w.Text[..line], code, line >= 0 && ulong.TryParse(w.Text.AsSpan(line + 1), NumberStyles.None, null, out ulong steam) ? steam : 0);
+                    var said = w.Text.Split('\n');
+                    if (said.Length == 3 && Answered(said[2], code) || at.Count > 0) break;   // (first the number: another friend can live behind the same address)
+                    Claim(said[0], code, said.Length > 1 && ulong.TryParse(said[1], NumberStyles.None, null, out ulong steam) ? steam : 0);
                     break;
 
                 case "key":
@@ -210,8 +222,40 @@ namespace OpenSmash.FriendsCore
             }
         }
 
+        readonly Dictionary<string, string> _numbers = new();   // by code: the number of a request that is asked about
+
+        /// <summary>a friend request that this player copied from a chat: asked about, never taken by itself</summary>
+        void Requested(string name, string code, ulong steam, string number)
+        {
+            if (code == MyCode() || steam != 0 && steam == _self.Id || Data.BlockedAddress(code) || Data.List.FirstOrDefault(f => f.Code == code) is { By: "" }) return;
+            Data.Refused.Remove(code);   // (they copied it themselves: a no of before does not count)
+            if (_numbers.Count > 50) _numbers.Clear();
+            if (number.Length > 0) _numbers[code] = number; else _numbers.Remove(code);
+            Claim(name, code, steam, true);
+        }
+
+        /// <summary>the number that went to one friend's chat came back: they approved, and that is their address</summary>
+        bool Answered(string number, string code)
+        {
+            if (number.Length != 16) return false;
+            var f = Data.List.FirstOrDefault(x => x.Sent.Length == 16 && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(x.Sent), Encoding.UTF8.GetBytes(number)));
+            if (f == null || Data.IsBlocked(f.Name)) return false;
+            Settle(f, code);
+            f.Sent = ""; f.Came = false;
+            Data.Refused.Remove(code);
+            Asked(code, "", false);
+            _askers.Remove(code);
+            _shell.EndAsk(code);
+            Message = f.Name + " approved: you are friends now.";
+            Note("a friend request was approved");
+            Save();
+            _shell.Added(f.Name, code);
+            Tick();
+            return true;
+        }
+
         /// <summary>someone says who they are, and perhaps which Steam account is theirs</summary>
-        void Claim(string name, string code, ulong steam)
+        void Claim(string name, string code, ulong steam, bool ask = false)
         {
             name = ShortName(name);
             if (Account(steam) && steam != _self.Id)
@@ -222,7 +266,7 @@ namespace OpenSmash.FriendsCore
             }
             else _claims.Remove(code);
             if (_claims.Count > 50) _claims.Clear();
-            if (!Welcome(name, code)) Ask(name, code);
+            if (ask || !Welcome(name, code)) Ask(name, code);
         }
 
         /// <summary>who added this player is on this list too, by itself. False: that is asked first, or not done at all</summary>
@@ -291,11 +335,13 @@ namespace OpenSmash.FriendsCore
             var (title, text, yes, said) = kind switch
             {
                 "key" => (name + " set up Friends anew?", "Their PC gives another key than before. YES only if you know that they installed it again, or have another PC.", "YES", name + "'s PC was set up anew? See RECENT PLAYERS."),
+                "address" when mine!.Code.Length == 0 && _numbers.ContainsKey(code) => (name + " wants to be your friend", Requests, "ACCEPT", name + " wants to be your friend: press APPROVE."),
                 "address" when mine!.Code.Length == 0 => ("Is it really " + name + "?", name + " added you, and is on your list without an address. YES if it is them: then you can join, message and call each other." + steam, "YES", name + " added you. Is it them? See RECENT PLAYERS."),
                 "address" => (name + " has a new address?", "Someone with that name writes from another address than you have. UPDATE only if you know it is them." + steam, "UPDATE", name + " writes from an address you do not have: see RECENT PLAYERS."),
                 "steam" => ("Is " + name + " " + SteamName(account) + " on Steam?", "Their PC says so. YES only if you know it: then friends of both of you can be added by themselves.", "YES", name + "'s PC says they are " + SteamName(account) + " on Steam: see RECENT PLAYERS."),
                 "them" => ("Is it really " + name + "?", $"Something came for you from the address that {mine!.By}'s PC gave for {name}. YES only if you know that it is them: then their messages, calls and invites arrive.", "YES", "Is it really " + name + " who writes to you? See RECENT PLAYERS."),
-                _ => (name + " wants to be your friend", "ACCEPT puts you on each other's friends list." + steam, "ACCEPT", name + " wants to be your friend: ACCEPT on RECENT PLAYERS."),
+                "new" when _numbers.ContainsKey(code) => (name + " wants to be your friend", Requests, "ACCEPT", name + " wants to be your friend: press APPROVE."),
+                _ => (name + " wants to be your friend", "ACCEPT puts you on each other's friends list." + steam, "ACCEPT", name + " wants to be your friend: press APPROVE."),
             };
             Message = said;
             if (!quiet && kind != "steam") _shell.Asks(slot, ask.Id, name, code, title, text, yes);
@@ -359,9 +405,11 @@ namespace OpenSmash.FriendsCore
             string before = f.Code;
             if (before != code && f.Claimed) { f.SteamId = 0; f.Claimed = false; }
             f.Came = false;
+            bool request = _numbers.Remove(code, out var number);
+            f.Answer = number ?? "";
             f.Code = code; f.By = ""; f.Theirs = q?.Key ?? ""; f.KnownAs = ""; f.Moved = 0;   // (what was agreed with the PC before does not count for this one)
             _keyed.RemoveWhere(k => k.StartsWith(f.Name + "|"));
-            if (q is { Steam: not 0 } && Link(f, q.Steam, false)) Data.NoAuto.Remove(q.Steam);
+            if (q is { Steam: not 0 } && Link(f, q.Steam, request && OnSteam(q.Steam))) Data.NoAuto.Remove(q.Steam);   // (a request: this player copied it from that friend's chat and says that it is them)
             if (before != code) { Release(before); NoReports(f); }
             Asked(code, "added", false);
             Data.Refused.Remove(code);

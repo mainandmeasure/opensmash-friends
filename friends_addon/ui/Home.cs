@@ -124,7 +124,7 @@ namespace OpenSmash.Launcher
                 if (_spots.Any(p => p.Id == over) && !Marked(over)) { _focus = over; Tap("move"); }
             }
             if (_spots.Count > 0 && !_spots.Any(p => Marked(p.Id)))
-                _focus = _last.TryGetValue(Where, out var was) && _spots.FirstOrDefault(p => Same(p.Id) == Same(was)) is { Id: not null } again ? again.Id : new[] { "fr:accept:", "fr:tile", "fr:go:add" }.Select(b => _spots.Where(p => Where == "0/0" && p.Id.StartsWith(b)).OrderBy(p => p.R.X).FirstOrDefault().Id).FirstOrDefault(i => i != null) ?? _spots[0].Id;
+                _focus = _last.TryGetValue(Where, out var was) && _spots.FirstOrDefault(p => Same(p.Id) == Same(was)) is { Id: not null } again ? again.Id : new[] { "fr:accept:", "fr:approve:", "fr:tile", "fr:go:add" }.Select(b => _spots.Where(p => Where == "0/0" && p.Id.StartsWith(b)).OrderBy(p => p.R.X).FirstOrDefault().Id).FirstOrDefault(i => i != null) ?? _spots[0].Id;
             if (_spots.FirstOrDefault(p => Marked(p.Id)) is { Id: not null } now) _focus = now.Id;
             _last[Where] = _focus;
         }
@@ -605,11 +605,14 @@ namespace OpenSmash.Launcher
                     Rowed(v.Friends.OrderByDescending(f => f.Unread > 0).ThenBy(f => f.Place), r => r.Unread > 0 ? "New message" : r.Place < 3 ? Mood.Line(r) : "Offline", "fr:chat");
                     return ("Messages", all, "No friends yet. Add one first.");
                 case ("add", _):
+                    foreach (var r in v.Recent.Where(r => r.Ask.Length > 0 && r.Detail.StartsWith("wants to be your friend"))) all.Add(new("fr:approve:" + r.Ask, r.Name, "Wants to be your friend", "Approve", 0, r));
+                    foreach (var r in v.Steam.Where(r => r.State != "FRIEND").OrderByDescending(r => r.State == "WAITING"))
+                        all.Add(new("fr:addsteam:" + r.SteamId, r.Name, r.State == "WAITING" ? "Waits for their Approve. Press to send it again" : "From your Steam friends", r.State == "WAITING" ? "Asked" : "Add", 0, r));
+                    if (all.Count > 0) all.Add(new("", "Other Ways", Kind: 3));
                     all.Add(new("fr:mine", "Copy My Code", "Send it to your friend. It holds your internet address: friends only.", Glyph: "copy", Ink: Look.Blue));
                     all.Add(new("fr:add", "Enter a Friend's Code", "Copied already? It is filled in for you.", Glyph: "add", Ink: Color.FromArgb(240, 120, 0)));
-                    if (v.Steam.Count > 0) all.Add(new("fr:tab:3", "Steam Friends", "Add someone from your Steam list", v.Steam.Count.ToString(), Glyph: "people", Ink: Look.Green));
-                    int asks = v.Recent.Count(r => r.Ask.Length > 0);
-                    all.Add(new("fr:tab:1", "Recent Players", asks > 0 ? "Someone wants to be your friend" : "People you played with", asks > 0 ? asks + " new" : v.Recent.Count.ToString(), Glyph: "clock", Ink: Look.Red));
+                    int asks = v.Recent.Count(r => r.Ask.Length > 0 && !r.Detail.StartsWith("wants to be your friend"));
+                    all.Add(new("fr:tab:1", "Recent Players", asks > 0 ? "A friend's PC changed: is it them?" : "People you played with", asks > 0 ? asks + " new" : v.Recent.Count.ToString(), Glyph: "clock", Ink: Look.Red));
                     return ("Add Friend", all, "");
                 case ("more", _):
                     foreach (var m in GameLibrary.More.Where(m => !_games.Any(o => o.Repo.Equals(m.Repo, StringComparison.OrdinalIgnoreCase) || o.Name == m.Name)))
@@ -621,6 +624,7 @@ namespace OpenSmash.Launcher
                     all.Add(new("fr:tab:5", "Friends Settings", "Who sees you, sounds, voice chat, notices", Glyph: "people", Ink: Look.Green));
                     all.Add(new("fr:tab:4", "Best Setup", "The best settings for this PC", Glyph: "star", Ink: Color.FromArgb(245, 160, 0)));
                     all.Add(new("fr:tab:2", "Blocked Players", "", v.Blocked.Count > 0 ? v.Blocked.Count.ToString() : "", Glyph: "block", Ink: Look.Red));
+                    if (_h.SignedInAs is { Length: > 0 } me) all.Add(new("fr:signout", "Account", "Signed in as " + me, "Sign Out", Glyph: "people", Ink: Look.Blue));
                     all.Add(new("fr:guide:1", "How It Works", "Three short pages", Glyph: "help", Ink: Look.Blue));
                     all.Add(new("fr:bugform", "Report a Problem", "Tell the maker of Friends what went wrong", Glyph: "talk", Ink: Color.FromArgb(240, 120, 0)));
                     all.Add(new("fr:go:options", "All Options", "Everything OpenSmash itself can do", Glyph: "gear", Ink: Color.FromArgb(92, 92, 98)));

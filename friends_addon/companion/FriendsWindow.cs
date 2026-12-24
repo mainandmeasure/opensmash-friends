@@ -62,6 +62,8 @@ namespace OpenSmash.Launcher
         public void PlaySmash() => _openLauncher();
         internal (bool Wanted, bool Waits, string Trouble) Gate;   // (the launcher signs in; set by tests only)
         public (bool Wanted, bool Waits, string Trouble) Account => Gate;
+        internal string Name1 = "";   // (tests only, too)
+        public string SignedInAs => Name1;
         public bool CanGoBack => false;
         public Form Window => this;
         public float Press(string id) => _pressed == id ? 1 : 0;

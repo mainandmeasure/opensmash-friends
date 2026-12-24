@@ -42,6 +42,9 @@ namespace OpenSmash.Launcher
         /// <summary>OpenSmash's account, which its own site signs in. Wanted: nobody is signed in here yet; Waits: the browser is open</summary>
         (bool Wanted, bool Waits, string Trouble) Account => default;
         void SignIn() { }
+        /// <summary>whose account that is, "" when none is signed in or the launcher has no accounts; and the way to another one</summary>
+        string SignedInAs => "";
+        void SignOut() { }
     }
 
     sealed partial class FriendsPage
@@ -121,9 +124,9 @@ namespace OpenSmash.Launcher
         {
             0 => new[] { ("fr:join", "JOIN LOBBY"), ("fr:invite", "INVITE"), ("fr:chat", row.Unread > 0 ? $"MESSAGE ({row.Unread})" : "MESSAGE"),
                 v.Call.Length == 0 || v.CallWith != row.Name ? ("fr:call", "CALL") : v.Call == "Ringing" ? ("fr:answer:" + v.CallId, "ANSWER") : ("fr:hang:" + v.CallId, "HANG UP"), ("fr:edit", "EDIT"), ("fr:fav", row.Favorite ? "UNSTAR" : "STAR"), ("fr:remove", "REMOVE") },
-            1 when row.Ask.Length > 0 && row.Detail.StartsWith("wants to be your friend") => new[] { ("fr:addrecent", "ACCEPT"), ("fr:block", "BLOCK"), ("fr:decline", "DECLINE") },
+            1 when row.Ask.Length > 0 && row.Detail.StartsWith("wants to be your friend") => new[] { ("fr:addrecent", "APPROVE"), ("fr:block", "BLOCK"), ("fr:decline", "DECLINE") },
             1 => new[] { ("fr:addrecent", "ADD FRIEND"), ("fr:block", "BLOCK"), ("fr:forget", "REMOVE") },
-            3 => new[] { row.State.Length == 0 ? ("fr:sadd", "ADD FRIEND") : ("fr:steamcard", "SEND MY CODE"), ("fr:sinvite", "INVITE"), ("fr:steamfind", v.SteamFind ? "AUTO-ADD: ON" : "AUTO-ADD: OFF") },
+            3 => new[] { row.State.Length == 0 ? ("fr:sadd", "ADD FRIEND") : ("fr:steamcard", "SEND AGAIN"), ("fr:sinvite", "INVITE"), ("fr:steamfind", v.SteamFind ? "AUTO-ADD: ON" : "AUTO-ADD: OFF") },
             _ => new[] { ("fr:unblock", "UNBLOCK") },
         };
 
@@ -211,6 +214,24 @@ namespace OpenSmash.Launcher
             _chosen = dialog.FriendName;
         }
 
+        /// <summary>one press on somebody of the Steam list: the request is copied and their Steam chat opens. Sending it is the player's own step</summary>
+        void AddSteam(FriendRow them)
+        {
+            var friends = _link.View.Friends;
+            var ask = new FriendsCommand { Op = "steamcard", Name = them.Name, SteamId = them.SteamId };
+            if (friends.FirstOrDefault(f => f.SteamId == them.SteamId) is { } there)
+            {
+                if (there.Code.Length > 0) _note = there.Name + " is already your friend."; else _link.Send(ask);
+                return;
+            }
+            var typed = friends.FirstOrDefault(f => string.Equals(f.Name, them.Name, StringComparison.OrdinalIgnoreCase));
+            if (typed == null) _link.Send(new FriendsCommand { Op = "save", Name = them.Name, SteamId = them.SteamId });
+            else if (typed.SteamId != 0) { _note = "You already have a friend with that name."; return; }
+            else if (!Sure($"{typed.Name} is already in your friends. Is that this Steam friend?")) return;
+            else _link.Send(new FriendsCommand { Op = "save", Old = typed.Name, Name = them.Name, Code = typed.Code, Note = typed.Note, Room = typed.Room, SteamId = them.SteamId });
+            if (typed is not { Code.Length: > 0 }) _link.Send(ask);
+        }
+
         /// <summary>true when the id was one of the page's</summary>
         public bool Click(string id)
         {
@@ -257,6 +278,11 @@ namespace OpenSmash.Launcher
             else if (id.StartsWith("fr:voiceauto:")) Send("voiceauto", "", id.EndsWith(":on"));
             else if (id is "fr:row" or "fr:tile") { _chosen = _card = Who(row!); _more = false; }
             else if (id == "fr:signin") { _h.SignIn(); }
+            else if (id == "fr:signout")
+            {   // (the page to sign in is there right after it: with the same account or another one)
+                if (_link.View.Playing) _note = "Close your game first, then sign out.";
+                else if (Sure("Sign out of OpenSmash? Then sign in with any account you like. Your friends and settings stay.")) { _screen = ""; _h.SignOut(); }
+            }
             else if (id == "fr:more") _more = true;
             else if (id.StartsWith("fr:go:")) { Tab(0); _screen = id[6..]; if (_screen == "add") Send("enter"); else if (_screen == "games") LookForGames(); }
             else if (id.StartsWith("fr:page:")) _h.OpenPage(id[8..]);
@@ -273,6 +299,12 @@ namespace OpenSmash.Launcher
                     _link.Send(new FriendsCommand { Op = sure ? "befriend" : "refuse", Name = name, Code = code, Id = row.SteamAsk });
             }
             else if (id.StartsWith("fr:reports:")) { if (row != null) Send("reports", name, id != "fr:reports:yes", code); }
+            else if (id.StartsWith("fr:approve:"))
+            {
+                if (_link.View.Recent.FirstOrDefault(r => r.Ask == id[11..]) is { } who) _link.Send(new FriendsCommand { Op = "befriend", Name = who.Name, Code = who.Code, Id = who.Ask });
+                else _note = "That changed just now: look again.";
+            }
+            else if (id.StartsWith("fr:addsteam:")) { if (_link.View.Steam.FirstOrDefault(r => r.SteamId.ToString() == id[12..]) is { } them) AddSteam(them); }
             else if (id.StartsWith("fr:accept:")) _link.Send(new FriendsCommand { Op = "accept", Id = id[10..] });
             else if (id.Split(':') is [_, "host" or "rehost" or "vis" or "again", var shown]) Send(id.Split(':')[1] is "vis" ? "visibility" : id.Split(':')[1], note: shown);
             else switch (id)
@@ -294,18 +326,7 @@ namespace OpenSmash.Launcher
                 case "fr:steamfind": _link.Send(new FriendsCommand { Op = "steamfind", SteamId = _link.View.SteamMe }); break;
                 case "fr:mods": case "fr:update": case "fr:autoupdate": Send(id[3..]); break;
                 case "fr:sadd":   // (one press: Steam has the name, and the address comes by itself or with a code)
-                    if (row == null) break;
-                    if (_link.View.Friends.FirstOrDefault(f => f.SteamId == row.SteamId) is { } there) { _note = there.Name + " is already your friend."; break; }
-                    if (_link.View.Friends.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) is { } typed)
-                    {
-                        if (typed.SteamId != 0) _note = "You already have a friend with that name.";
-                        else if (Sure($"{typed.Name} is already in your friends. Is that this Steam friend?")) _link.Send(new FriendsCommand { Op = "save", Old = typed.Name, Name = name, Code = typed.Code, Note = typed.Note, Room = typed.Room, SteamId = row.SteamId });
-                        break;
-                    }
-                    bool send = _link.View.MyCode.Length > 0 && Sure($"Add {name} and send them your friend code?\n\nIt is copied, and your Steam chat with them opens: paste it there (Ctrl+V, Enter). It holds your IP address. When they copy it, their Friends offers to add you, and you are asked here. Nothing else to type.");
-                    _link.Send(new FriendsCommand { Op = "save", Name = name, SteamId = row.SteamId });
-                    if (send) _link.Send(new FriendsCommand { Op = "steamcard", Name = name, SteamId = row.SteamId });
-                    else _note = name + " is in your friends, without an address yet. SEND MY CODE copies your code and opens your Steam chat.";
+                    if (row != null) AddSteam(row);
                     break;
                 case "fr:addrecent":
                     if (row == null) break;
@@ -329,7 +350,8 @@ namespace OpenSmash.Launcher
                         if (row.Code.Length == 0 || row.Code == mine.Code) _note = name + " is already your friend.";
                         else if (mine.Code.Length == 0 || Sure($"{name} is in your friends with another address. Use this one? Only if you know that it is them.")) _link.Send(new FriendsCommand { Op = "befriend", Name = name, Code = row.Code, Id = row.Ask });
                     }
-                    else Edit("Add friend", new FriendRow { Name = name, Code = row.Code, SteamId = row.SteamId, Ask = row.Ask }, true);
+                    else if (row.Ask.Length > 0) _link.Send(new FriendsCommand { Op = "befriend", Name = name, Code = row.Code, Id = row.Ask });   // (APPROVE is one press)
+                    else Edit("Add friend", new FriendRow { Name = name, Code = row.Code, SteamId = row.SteamId }, true);
                     break;
                 case "fr:remove": if (row != null && Sure($"Remove {name} from your friends?")) Send("remove", name); break;
                 case "fr:block": if (row != null && Sure($"Block {name}? They leave your friends and recent players. This does not stop them joining with your room code.")) Send("block", name, code: code); break;

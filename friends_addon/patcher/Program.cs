@@ -111,7 +111,7 @@ try
         File.WriteAllText(file.Key, text);
     }
     var optional = new[] { "YuzuGameRunning", "ArenaGameRunningNow", "StartPlayCore", "_privatePlay", "_launchMode", "_startingPlay", "_gameProcess", "_padPressing", "StartPlay", "OpenPlayPage",
-        "AccountMode", "AccountSignIn", "_account", "_accountBusy", "_accountError", "_accountCancel" };
+        "AccountMode", "AccountSignIn", "AccountSignOut", "_account", "_accountBusy", "_accountError", "_accountCancel" };
     var names = members.SelectMany(m => m.Member switch
     {
         MethodDeclarationSyntax d => d.ParameterList.Parameters.All(p => p.Default != null) ? new[] { d.Identifier.Text } : Array.Empty<string>(),

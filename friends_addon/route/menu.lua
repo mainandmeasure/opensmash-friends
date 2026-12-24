@@ -80,7 +80,7 @@ function osf.walk()
     local r = LayoutRootList[n]
     if r and r:is_enable_input() then panel = n:sub(13) break end
   end
-  if panel ~= w.panel then w.panel, w.since, w.step = panel, now, 0 osf.log("arena screen: " .. panel) end
+  if panel ~= w.panel then w.panel, w.since, w.step, w.took = panel, now, 0, nil osf.log("arena screen: " .. panel) end
   if not w.began then   -- (once in a game: who comes back from an arena wants to choose)
     if osf.get("walked") ~= "" then return finish("it was walked already") end
     osf.set("walked", "1")
@@ -93,7 +93,7 @@ function osf.walk()
     return
   end
   if w.waited then w.waited = nil w.began = now end
-  if now - w.began > 60000 then return finish("it took too long") end
+  if now - w.began > 90000 then return finish("it took too long") end
   if panel == "" then return end   -- (between two screens, or a message of the game's: the player answers it)
   osf.do_("walk", "-")   -- (the player's buttons wait, B ends it)
   if now - w.since < 500 or now - w.pressed < 500 then return end
@@ -112,7 +112,9 @@ function osf.walk()
   elseif panel == "search" then w.answers = answers press("A")
   elseif panel == "search_list" then
     if answers == w.answers then return end
-    if shown == 1 then if now - w.since > 1000 then press("A") end
+    if shown == 1 and not w.took then if now - w.since > 1000 and now - w.pressed > 1000 then w.took = true press("A") end
+    elseif shown == 1 then   -- (an arena that opened this moment is in the answer, but not on the screen yet: once more)
+      if now - w.pressed > 2500 then w.took = nil w.answers = answers press("X") end
     elseif shown > 1 then finish("the player picks one of " .. shown)
     elseif now - w.pressed > 4000 then w.answers = answers press("X") end
   else finish("another screen: " .. panel) end

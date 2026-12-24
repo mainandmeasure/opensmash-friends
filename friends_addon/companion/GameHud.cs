@@ -27,7 +27,7 @@ namespace OpenSmash.Launcher
 
     sealed unsafe class HudLink : IDisposable
     {
-        public const int Images = 16, Sprites = 64, Wide = 768, High = 240;
+        public const int Images = 36, Shared = 16, Sprites = 64, Wide = 768, High = 240;
         const int Head = 64, One = 56, Image = 16 + Wide * High * 4;
         MemoryMappedFile? _file;
         MemoryMappedViewAccessor? _view;
@@ -118,10 +118,18 @@ namespace OpenSmash.Launcher
         readonly Func<int, bool, List<(string Name, int Level, int Slot)>> _rows;
         readonly Func<int> _present;
         readonly Func<string> _pad;
-        readonly string?[] _labels = new string?[HudLink.Images];
+        readonly string?[] _labels = new string?[HudLink.Shared];
         int _process;
         MutePanel _shown;
         List<HudSprite> _panel = new();
+        readonly QuickLink _quick = new();
+        QuickPanel? _menu;
+        bool _menuSeen;
+        long _since;
+        /// <summary>Start held for two seconds opens the quick menu; null: not in this one</summary>
+        public IQuickHost? Quick { get; init; }
+        /// <summary>it was opened by this player before: how to is not shown any more</summary>
+        public string Learned { get; init; } = "";
         bool _changed = true;
 
         /// <param name="talks">this player is in the friends' voice chat</param>
@@ -141,6 +149,8 @@ namespace OpenSmash.Launcher
             if (_process != game)
             {
                 _process = game;
+                _since = Environment.TickCount64;
+                _menu?.Forget();
                 Array.Clear(_labels);
                 _shown = MutePanel.None;
                 _panel.Clear();
@@ -156,6 +166,7 @@ namespace OpenSmash.Launcher
                 if (on) { _link.Listen(_mute.Panel == MutePanel.Ask ? Minus : 0); if (_mute.Panel != _shown) Slide(_mute.Panel); }
             }
             if (!on) { _shown = MutePanel.None; _panel.Clear(); _changed = true; return; }
+            if (Menu(game)) return;
             if (_panel.RemoveAll(s => s.Gone != 0 && unchecked((int)((uint)Environment.TickCount - s.Gone)) > 0) > 0) _changed = true;
             int phase = _link.Phase;
             if (phase is 0 or 2 && _rows(game, phase == 0) is { Count: > 0 } rows)
@@ -209,6 +220,49 @@ namespace OpenSmash.Launcher
             }
             else if (_changed) { _changed = false; _link.Show(_panel); }
         }
+
+        // true: the quick menu has the picture
+        bool Menu(int game)
+        {
+            if (Quick is not { } host || !_quick.Attach(game)) return false;
+            _quick.Beat(host.QuickLabels);
+            _menu ??= new QuickPanel(_link, host);
+            var sprites = new List<HudSprite>();
+            bool open = _quick.Open;
+            foreach (var key in _quick.Keys())
+                if (_menuSeen && !_menu.Press(key)) { _quick.Close(); open = false; }
+            float held = _quick.Held;
+            if (open)
+            {
+                if (!_menuSeen) { _menu.Begin(); Learn(); }
+                _menu.Show(sprites, _link.Phase != 0);
+            }
+            else if (held > 0) _menu.Holding(sprites, held, 2000, _link.Phase != 0);
+            else if (Teaches()) { _menu.Teach(sprites); sprites.AddRange(_panel); }
+            _menuSeen = open;
+            _timer.Interval = open || held > 0 ? 25 : 60;
+            if (sprites.Count == 0)
+            {
+                if (_menuShown) { _menuShown = false; _menu.Close(); _changed = true; }
+                if (_link.Phase == 0 && Environment.TickCount64 - _since > 4000 && _menu.Ready(sprites)) { sprites.AddRange(_panel); _link.Show(sprites); _changed = true; }
+                return false;
+            }
+            _menuShown = true;
+            _link.Show(sprites);
+            return true;
+        }
+        bool _menuShown;
+        int _taught = -1;   // the game that was told, by its number
+
+        // Once in a game, in its menus, for some seconds; never again when it was opened once
+        bool Teaches()
+        {
+            long there = Environment.TickCount64 - _since;
+            if (Learned.Length == 0 || _taught == _process || there < 25000 || _link.Phase != 0) return false;
+            if (there > 32000 || File.Exists(Learned)) { _taught = _process; return false; }
+            return true;
+        }
+        void Learn() { if (Learned.Length > 0 && !File.Exists(Learned)) try { File.WriteAllText(Learned, "opened"); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
 
         // The game's own places for the players' pictures at the bottom (ui/layout/info/info_melee: its animation "player", a frame for
         // each number of players, and in each panel the pane set_rep_00): the middle, and how wide the picture's plate is.
@@ -318,6 +372,12 @@ namespace OpenSmash.Launcher
             _ => ("", "\u2212, the small button at the upper left")
         };
 
+        /// <summary>what is on the + button of that controller</summary>
+        internal static string PlusOf(string pad) => pad switch
+        {
+            "xbox360" => "Start", "xboxone" => "Menu", "ps3" => "Start", "ps4" or "ps5" => "Options", "keyboard" => "Enter", "" => "Start", _ => "+"
+        };
+
         /// <summary>the kind of player 1's controller by the game's log: the last one that connected</summary>
         internal static string PadOf(string log)
         {
@@ -333,7 +393,7 @@ namespace OpenSmash.Launcher
             {
                 MutePanel.Ask => ("Mute Discord?", "Press " + MinusOf(pad).Where, "Hold: always", Color.FromArgb(230, 0, 18)),
                 MutePanel.Muted => ("Discord is muted", "On again when the match is over", "", Color.FromArgb(34, 170, 90)),
-                MutePanel.Always => ("Muted in every match", "Change it in Friends, Voice Chat", "", Color.FromArgb(34, 170, 90)),
+                MutePanel.Always => ("Muted in every match", "On again after it. Hold Start to change it", "", Color.FromArgb(34, 170, 90)),
                 MutePanel.Failed => ("Discord still hears you", "It could not be muted. Mute it in Discord", "", Color.FromArgb(240, 150, 0)),
                 _ => ("Discord hears you", "Your microphone is on again", "", Color.FromArgb(40, 120, 230))
             };

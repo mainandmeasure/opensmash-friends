@@ -62,7 +62,7 @@ namespace OpenSmash.Launcher
         }
     }
 
-    sealed class Companion : ApplicationContext, IFriendsShell, IFriendsLink, IFriendsFront, IGameMenuHost
+    sealed class Companion : ApplicationContext, IFriendsShell, IFriendsLink, IFriendsFront, IGameMenuHost, IQuickHost
     {
         readonly string _root, _addon;
         readonly Engine _engine;
@@ -142,7 +142,7 @@ namespace OpenSmash.Launcher
             };
             _kartTimer.Start();
             _gameMenu = new NativeMenu(this, FriendsPlace.Folder);
-            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, () => _engine.Data.DiscordMic, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad);
+            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
             _front.Tick += (s, e) => Front();
             if (!Quiet) { _front.Start(); _switched = (_, _, _, _, _, _, _) => Front(); _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
@@ -217,6 +217,37 @@ namespace OpenSmash.Launcher
         public void Leaving(string what) { if (!Quiet && _gameMenu is not { Open: true }) (_moving ??= new MovingCard(() => (View.Starting, View.Message))).Begin(what); }
         public void Do(FriendsCommand c) => Send(c);
         bool? IGameMenuHost.Mute() => Mute();
+
+        // ---- the quick menu (Start held): what it shows and changes
+
+        QuickState IQuickHost.Quick
+        {
+            get
+            {
+                var names = View.GroupOn ? View.GroupNames.Split(", ", StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>();
+                bool mic = _voice is { } v ? !v.Muted && _engine.Data.AutoVoice : !_engine.Data.LobbyMuted && _engine.Data.AutoVoice;
+                return new QuickState(mic, Voice.Tuned.Speakers, Voice.Tuned.Funny != VoiceFx.Off, _engine.Data.DiscordMic == DiscordMute.Off,
+                    View.Friends.Where(f => !f.Pending && (f.Up || names.Contains(f.Name))).Select(f => (f.Name, NativeMenu.Short(f), names.Contains(f.Name))).OrderByDescending(f => f.Item3).ToList());
+            }
+        }
+        void IQuickHost.QuickMic(bool on)
+        {
+            Send(new FriendsCommand { Op = "mic", Yes = on });
+            foreach (var w in _chats.Values) if (_voice is { } v) w.Muted(v.Muted);
+        }
+        void Tuned(VoiceTune to) { Voice.Tuned = to; Send(new FriendsCommand { Op = "voiceset", Name = _engine.Data.Microphone, Old = _engine.Data.Speakers, Note = to.ToString() }); }
+        void IQuickHost.QuickVolume(int percent) => Tuned(Voice.Tuned with { Speakers = percent });
+        void IQuickHost.QuickFunny(bool on) => Tuned(Voice.Tuned with { Funny = on ? VoiceFx.All : VoiceFx.Off });
+        void IQuickHost.QuickDiscord(bool hears) => Send(new FriendsCommand { Op = "discordmic", Note = hears ? DiscordMute.Off : DiscordMute.Auto });
+        void IQuickHost.QuickInvite(string friend) => Send(new FriendsCommand { Op = "say", Name = friend, Note = Engine.ComePlay });
+        string IQuickHost.QuickButton { get { if (Environment.TickCount64 >= _padAt) { _padAt = Environment.TickCount64 + 5000; _pad = Pad(); _padLabels = Regex.IsMatch(GameStart.Setting(_root, "controllers.ini"), @"^layout[ \t]*=[ \t]*labels", RegexOptions.Multiline | RegexOptions.IgnoreCase); } return GameHud.PlusOf(_pad); } }
+        bool IQuickHost.QuickLabels => _padLabels;
+        long _padAt;
+        string _pad = "";
+        bool _padLabels;
+
+        // Discord's microphone in a match. Never decided: it is off there while the friends hear this player anyway, else it stays on.
+        string DiscordNow() => _engine.Data.DiscordMic is not DiscordMute.Ask and var chosen ? chosen : _engine.Group != null && _voice is { Muted: false } ? DiscordMute.Auto : DiscordMute.Off;
         public bool? Muted => _voice?.Muted;
         public (string Microphone, string Speakers) Devices => (_engine.Data.Microphone, _engine.Data.Speakers);
         public string Root => _root;
@@ -460,7 +491,7 @@ namespace OpenSmash.Launcher
         readonly SynchronizationContext _home = SynchronizationContext.Current as WindowsFormsSynchronizationContext ?? new WindowsFormsSynchronizationContext();
         void Home(Action what) => _home.Post(_ => what(), null);
         /// <summary>also while Smash runs: what is for its player in this moment</summary>
-        void SoundInGame(string what) { if (_engine.Data.Sound && !Quiet) Chime.Play(what); }
+        void SoundInGame(string what) { if (_engine.Data.Sound && !Quiet && what is not (Sounds.Online or Sounds.Info) && !_near.Fights(GameKeys.Process(GameChat.Smash()))) Chime.Play(what); }   // (none in a match, none for mere news)
         // A line over the game with its sound; false: the player is not in the game.
         bool Tell(string who, string text, string sound)
         {

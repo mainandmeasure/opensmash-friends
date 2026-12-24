@@ -171,6 +171,9 @@ namespace OpenSmash.FriendsCore
         // ---- what a page shows
 
         static IPEndPoint? AddressOf(string code, int port) => PrivatePlay.ReadRoomCode(code, out var ip, out _) && ip != null ? new IPEndPoint(ip, port) : null;
+        /// <summary>the quick menu's invite: a line to that friend. Their game shows this player's arena under Friends' Arenas by itself</summary>
+        public const string ComePlay = "Come play with me! Battle Arenas, Join Arena, Friends' Arenas";
+
         bool IsOnline(string code) => _presence != null && AddressOf(code, _port) is { } to && _presence.Online(to.Address);
         bool Stale(string code) => !_asked.TryGetValue(code, out var t) || DateTime.UtcNow - t > TimeSpan.FromMinutes(1);
         bool IsHosting(string code) => !Stale(code) && _hosting.TryGetValue(code, out var up) && up == true;
@@ -1087,6 +1090,13 @@ namespace OpenSmash.FriendsCore
                 case "bug": { var (kept, why) = await KeepBugAsync(new BugDraft { Text = c.Note }); Message = kept ? BugGoes() : why; break; }
                 case "reportcopy": await CopyReport(c.Note); break;
                 case "voice": _shell.OpenVoice(); break;
+                case "mic":   // (the quick menu's: also before anybody is there to hear it)
+                    Data.LobbyMuted = !c.Yes;
+                    if (c.Yes) Data.AutoVoice = Data.VoiceSet = true;
+                    if (Group is { } room) room.Muted = !c.Yes;
+                    _shell.SetLobbyMicrophoneMuted(!c.Yes);
+                    Save();
+                    break;
                 case "voiceset": Data.Microphone = c.Name; Data.Speakers = c.Old; Data.VoiceTune = VoiceTune.Read(c.Note).ToString(); Save(); break;
                 case "collect": SwitchCollect(); Tick(); break;
                 case "favorite": if (friend != null) { friend.Favorite = !friend.Favorite; Save(); } break;

@@ -459,7 +459,7 @@ namespace OpenSmash.Launcher
         async void LetIn(string name, string id) { var a = await Ask(new FriendsAsk { Text = "Let " + name + " from Discord into your lobby?", Yes = "Let In", No = "No" }); _host.Do(new FriendsCommand { Op = a.Yes ? "discordyes" : "discordno", Id = id }); Show(); }
         async void Sure(string text, Action yes) { if ((await Ask(new FriendsAsk { Text = text })).Yes) { yes(); Show(); } }
 
-        static string Short(FriendRow f) => f.Pending ? "Request sent" : f.Unread > 0 ? f.Unread + (f.Unread == 1 ? " new message" : " new messages")
+        internal static string Short(FriendRow f) => f.Pending ? "Request sent" : f.Unread > 0 ? f.Unread + (f.Unread == 1 ? " new message" : " new messages")
             : f.State.StartsWith("HOST") ? "In a lobby" : f.State == "IN AN ARENA" ? "In a Battle Arena" : f.Doing == "In Mario Kart" ? f.Doing : f.Game.Length > 0 ? f.Game : f.Place == 3 ? "Offline" : f.Place == 2 ? "Away" : "Online";
 
         List<Tile> Tiles()

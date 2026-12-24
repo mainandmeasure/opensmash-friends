@@ -248,6 +248,7 @@ static void tint(uint64_t pane) {
 }
 
 #include "hud.c"
+#include "quick.c"
 
 static void draw(Ctx *c, void *user) {
     for (int i = 0; i < 12; i++) if (tinted[i].pane == c->x[0]) {
@@ -488,7 +489,9 @@ __declspec(dllexport) void mod_init(const HookApi *a) {
     draw_id = a->install(DRAW, draw, NULL, &draw_o);
     if (draw_id) a->remove(draw_id);
     hud_start();
+    quick_start();
 #ifdef OSF_DEV
+    CreateThread(NULL, 0, quick_try, NULL, 0, NULL);
     strcpy(kept_at("dev", 1), "1");
     a->install(0x71036674c0ull, pad, NULL, &pad_o);
     CreateThread(NULL, 0, pads, NULL, 0, NULL);

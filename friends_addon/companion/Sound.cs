@@ -9,7 +9,6 @@ namespace OpenSmash.Launcher
 {
     static class Chime
     {
-        static byte[]? _own;
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern bool PlaySound(string? file, nint module, uint flags);
         [DllImport("winmm.dll", EntryPoint = "PlaySound")] static extern bool PlayBytes(nint data, nint module, uint flags);
         [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int mciSendString(string command, StringBuilder? answer, int size, nint window);
@@ -32,20 +31,55 @@ namespace OpenSmash.Launcher
             string file = Sounds.Find(FriendsPlace.Folder, what);
             if (file.Length == 0 && what.EndsWith(Sounds.Select) || file.Length == 0 && what.EndsWith(Sounds.Back)) return;   // (a button: the game's own sound, or none)
             _plays = true;
-            if (file.EndsWith(".wav") && PlaySound(file, 0, 0x20000 | 1 | 2)) return;   // FILENAME, ASYNC, NODEFAULT
             if (file.EndsWith(".mp3"))
             {
-                if (mciSendString("open \"" + file + "\" type mpegvideo alias osfchime", null, 0, 0) == 0 && mciSendString("play osfchime", null, 0, 0) == 0) return;
+                if (mciSendString("open \"" + file + "\" type mpegvideo alias osfchime", null, 0, 0) == 0)
+                {
+                    mciSendString("setaudio osfchime volume to 120", null, 0, 0);   // (of 1000)
+                    if (mciSendString("play osfchime", null, 0, 0) == 0) return;
+                }
             }
-            if (_pinned == 0)
+            byte[]? wave = null;
+            try { if (file.EndsWith(".wav")) wave = Softly(File.ReadAllBytes(file)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            if (wave == null)
             {
                 using var s = typeof(Chime).Assembly.GetManifestResourceStream("notify.wav")!;
-                _own = new byte[s.Length];
-                s.ReadExactly(_own);
-                _pinned = Marshal.AllocHGlobal(_own.Length);   // (Windows reads it while it plays)
-                Marshal.Copy(_own, 0, _pinned, _own.Length);
+                wave = new byte[s.Length];
+                s.ReadExactly(wave);
+                wave = Softly(wave);
             }
-            PlayBytes(_pinned, 0, 4 | 1 | 2);   // MEMORY
+            if (wave == null) return;
+            if (_pinned != 0) Marshal.FreeHGlobal(_pinned);   // (Stop has ended what played from it)
+            _pinned = Marshal.AllocHGlobal(wave.Length);   // (Windows reads it while it plays)
+            Marshal.Copy(wave, 0, _pinned, wave.Length);
+            PlayBytes(_pinned, 0, 4 | 1 | 2);   // MEMORY, ASYNC, NODEFAULT
+        }
+
+        /// <summary>a notice is heard beside the game, never over it: no sound is louder than this part of the loudest there is</summary>
+        internal const double Loudest = .11;
+        /// <summary>that WAV of 16 bits at its quiet level; null: it is another kind, which cannot be made quieter here</summary>
+        internal static byte[]? Softly(byte[] wave)
+        {
+            if (wave.Length < 44 || BitConverter.ToUInt32(wave, 0) != 0x46464952 || BitConverter.ToUInt32(wave, 8) != 0x45564157) return null;
+            int bits = 0;
+            for (long at = 12; at + 8 <= wave.Length;)
+            {
+                uint what = BitConverter.ToUInt32(wave, (int)at);
+                long size = Math.Min(BitConverter.ToUInt32(wave, (int)at + 4), wave.Length - at - 8);
+                if (what == 0x20746d66 && size >= 16) bits = BitConverter.ToUInt16(wave, (int)at + 8) is 1 or 0xFFFE ? BitConverter.ToUInt16(wave, (int)at + 22) : 0;
+                if (what == 0x61746164)
+                {
+                    if (bits != 16) return null;
+                    var all = MemoryMarshal.Cast<byte, short>(wave.AsSpan((int)at + 8, (int)(size & ~1L)));
+                    int peak = 1;
+                    foreach (short v in all) peak = Math.Max(peak, Math.Abs((int)v));
+                    double by = Math.Min(1, Loudest * 32767 / peak);
+                    for (int i = 0; i < all.Length; i++) all[i] = (short)Math.Round(all[i] * by);
+                    return wave;
+                }
+                at += 8 + size + (size & 1);
+            }
+            return null;
         }
     }
 

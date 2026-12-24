@@ -26,7 +26,7 @@ static const struct { uint64_t at; uint32_t code[4]; } HUD_CODE[] = {
     {SHOW, {0xd10103ff, 0xa90157f6, 0xa9024ff4, 0xa9037bfd}},
 };
 
-enum { HUD_IMAGES = 16, HUD_SPRITES = 64, HUD_WIDE = 768, HUD_HIGH = 240, HUD_ROOM = 0x800 };
+enum { HUD_IMAGES = 36, HUD_SPRITES = 64, HUD_WIDE = 768, HUD_HIGH = 240, HUD_ROOM = 0x800 };
 typedef struct HudSprite {
     float from[2], to[2];      /* its middle: across from the screen's middle, up from it, of 1920 x 1080 */
     float size[2];
@@ -78,7 +78,13 @@ static int hud_make(Ctx *c, uint64_t *made, const void *rgba, int wide, int high
     memcpy(keep, c->x, sizeof keep);
     hud_pixels = rgba; hud_wide = wide; hud_high = high;
     c->x[0] = (uint64_t)made; c->x[1] = (uint64_t)HUD_JPEG; c->x[2] = sizeof HUD_JPEG; c->x[3] = 1;   /* (its colours are a screen's) */
+#ifdef OSF_DEV
+    LARGE_INTEGER t0, t1, hz; QueryPerformanceFrequency(&hz); QueryPerformanceCounter(&t0);
+#endif
     api->call(c, JPEG);
+#ifdef OSF_DEV
+    { char line[80]; QueryPerformanceCounter(&t1); snprintf(line, sizeof line, "hud image %dx%d took %.2f ms", wide, high, (t1.QuadPart - t0.QuadPart) * 1000.0 / hz.QuadPart); api->log(line); }
+#endif
     hud_pixels = NULL;
     memcpy(c->x, keep, sizeof keep);
     return made[0] && peek(made[0] + 8, &a, 8) && peek(a, &b, 8) && b;
@@ -152,6 +158,7 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
     api->call(c, MAP);
     *(uint64_t *)(cb + 0x40) = ((size > HUD_SPRITES * HUD_ROOM && size - HUD_SPRITES * HUD_ROOM > end ? size - HUD_SPRITES * HUD_ROOM : end) + 0xff) & ~0xffull;
     *(uint64_t *)(p + 0x28) = p + 0x20;               /* (without the panes that are in it) */
+    int made = 0;                                     /* one picture a frame at the most: the game waits for the graphics card at each */
     if (!hud_white[0]) { static const uint32_t one[16] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u}; hud_make(c, hud_white, one, 4, 4); }
     for (int i = 0; i < count; i++) {
         const HudSprite *v = &s[i];
@@ -162,11 +169,11 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
             HudImage *im = &hud->image[v->image];
             LONG turn = im->turn;
             int k = hud_made[v->image].now;
-            if (!(turn & 1) && turn && turn != hud_made[v->image].turn && (!hud_made[v->image].since || now - hud_made[v->image].since > 400)
+            if (!made && !(turn & 1) && turn && turn != hud_made[v->image].turn && (!hud_made[v->image].since || now - hud_made[v->image].since > 400)
                 && im->wide > 0 && im->wide <= HUD_WIDE && im->high > 0 && im->high <= HUD_HIGH) {
                 /* (a copy first: the companion may begin the next one meanwhile. Only a whole one takes the place of the one before) */
                 int wide = im->wide, high = im->high;
-                hud_made[v->image].since = now | 1;
+                hud_made[v->image].since = now | 1; made = 1;
                 if (wide > 0 && wide <= HUD_WIDE && high > 0 && high <= HUD_HIGH) memcpy(pixels, im->rgba, (size_t)wide * high * 4);
                 MemoryBarrier();
                 if (im->turn == turn) {

@@ -1,0 +1,58 @@
+// Tests ... games: the player's games are found in made-up folders: recompiled ones, an emulator's, ones added by hand. No network.
+using OpenSmash.FriendsCore;
+
+static class GamesTests
+{
+    static int _bad;
+    static void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) _bad++; }
+
+    public static int Run()
+    {
+        string box = Path.Combine(Path.GetTempPath(), "osf games " + Guid.NewGuid().ToString("N")[..8]), data = Path.Combine(box, "appdata"), mine = Path.Combine(box, "friends");
+        string Put(string file, string text = "x") { file = Path.Combine(box, file); Directory.CreateDirectory(Path.GetDirectoryName(file)!); File.WriteAllText(file, text); return file; }
+        Environment.SetEnvironmentVariable("OSF_LIBRARY_DATA", data);
+        try
+        {
+            string smash = Path.GetDirectoryName(Put(@"games\smash\OpenSmash.exe"))!;
+            Put(@"games\one v1.2.0\star\star.exe"); Put(@"games\one v1.2.0\star\recomplauncher.json", """{"format":1,"name":"Star Runner","repo":"somebody/star","start":{"program":["star.exe"],"args":["--here","{install}"],"env":{"STAR_X":"1","PATH":"C:\\evil"}}}""");
+            Put(@"games\one v1.2.0\star\cover.png");
+            Put(@"games\copy\star\star.exe"); Put(@"games\copy\star\recomplauncher.json", """{"name":"Star Runner","start":{"program":["star.exe"]}}""");
+            Put(@"games\bad\recomplauncher.json", """{"name":"Out","start":{"program":["..\\..\\smash\\OpenSmash.exe"]}}"""); Put(@"games\torn\recomplauncher.json", "{ not json");
+            Put(@"games\kirby\kar.exe"); Put(@"games\kirby\VERSION", "0.2.9\n");
+            Put(@"roms\Moss Island [0100ABCDEF012000][v0].xci"); Put(@"roms\Moss Island [0100ABCDEF012800][v65536].nsp"); Put(@"roms\Legend of Tests, The - Second (World).nsp"); Put(@"roms\Extra dlc.nsp"); Put(@"roms\prod.keys"); Put(@"roms\notes.txt");
+            Put(@"appdata\eden\config\qt-config.ini", "[UI]\nPaths\\gamedirs\\1\\path=SDMC\nPaths\\gamedirs\\2\\path=" + Path.Combine(box, "roms").Replace('\\', '/') + "\n");
+            string icon = Put(@"appdata\eden\cache\game_list\0100ABCDEF012000.jpg");
+
+            var library = new GameLibrary(mine);
+            var all = library.Look(smash, "");
+            GameEntry? Of(string name) => all.FirstOrDefault(g => g.Name == name);
+            foreach (var g in all) Console.WriteLine($"     {g.Kind}: {g.Name}");
+            Check(all.Count == 5, "five games: Smash, two recompiled, two of the emulator's; no update, extra, key or broken folder");
+            Check(Of("Star Runner") is { Repo: "somebody/star" } s && s.Cover.EndsWith("cover.png") && s.Args.SequenceEqual(new[] { "--here", s.Folder }) && s.Env.ContainsKey("STAR_X") && !s.Env.ContainsKey("PATH"), "a game's own words: arguments and settings, never the search path; the picture beside it");
+            Check(all.Count(g => g.Name == "Star Runner") == 1, "a second copy is not shown again");
+            Check(!all.Any(g => g.Name == "Out"), "a program outside of its folder is refused");
+            Check(Of("Moss Island")?.Cover == icon, "the emulator's picture of a game");
+            Check(Of("The Legend of Tests: Second") != null, "a name in the usual words");
+            Check(library.Start(Of("Moss Island")!) == "emulator", "no emulator known: the player is asked");
+            Check(GameLibrary.VersionOf(Of("Star Runner")!) == "1.2.0" && GameLibrary.VersionOf(Of("Kirby Air Riders")!) == "0.2.9", "versions: of the folder's name and of the file VERSION");
+            Check(GameLibrary.IsNewer("v1.10.0", "1.9.2") && !GameLibrary.IsNewer("v1.2.0", "1.2.0") && !GameLibrary.IsNewer("nightly", "1.2.0") && !GameLibrary.IsNewer("v2.0", ""), "what is newer; nothing is said when a version is not known");
+
+            string emulator = Put(@"tools\eden.exe"); library.SetEmulator("Switch", emulator);
+            string id = Of("Moss Island")!.Id;
+            Check(library.SetCover(id, new byte[] { 1, 2, 3 }) && library.OwnCover(id), "an own cover");
+            library.WasPlayed(id); library.Hide(Of("Kirby Air Riders")!.Id);
+            string added = library.Add(Put(@"else\My Game.exe"));
+            all = new GameLibrary(mine).Look(smash, "");
+            Check(all[0].Id == id && File.ReadAllBytes(all[0].Cover).Length == 3 && all[0].Emulator == emulator, "after a restart: played last comes first, with the own cover and the emulator");
+            Check(Of("Kirby Air Riders") == null && File.Exists(Path.Combine(box, @"games\kirby\kar.exe")), "removed from the list only: the game is there");
+            Check(Of("My Game")?.Id == added, "a game added by hand");
+            library = new GameLibrary(mine); library.SetCover(id, null);
+            Check(library.Look(smash, "").First(g => g.Id == id).Cover == icon && !Directory.EnumerateFiles(Path.Combine(mine, "covers")).Any(), "the original cover again");
+            File.WriteAllText(Path.Combine(mine, "library.json"), "{ torn");
+            Check(new GameLibrary(mine).Look(smash, "").Count == 5 && File.Exists(Path.Combine(mine, "library.json.broken")), "a torn list: kept aside, and the games are found anew");
+        }
+        finally { try { Directory.Delete(box, true); } catch (IOException) { } }
+        Console.WriteLine(_bad == 0 ? "ALL PASS" : _bad + " FAILED");
+        return _bad;
+    }
+}

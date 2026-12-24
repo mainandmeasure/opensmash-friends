@@ -35,9 +35,15 @@ namespace OpenSmash.Launcher
             string kart = _link.View.KartExe;
             Task.Run(() => library.Look(root, kart)).ContinueWith(t =>
             {
-                void Take() { _looking = false; _looked = DateTime.UtcNow; if (t.IsCompletedSuccessfully) _games = t.Result; else _note = "Your games could not be read"; _h.Redraw(); }
+                void Take() { _looking = false; _looked = DateTime.UtcNow; if (t.IsCompletedSuccessfully) { _games = t.Result; Newer(_games); } else _note = "Your games could not be read"; _h.Redraw(); }
                 try { if (_h.Window.IsHandleCreated && !_h.Window.IsDisposed) _h.Window.BeginInvoke(new Action(Take)); else _looking = false; } catch (InvalidOperationException) { _looking = false; }
             }, TaskScheduler.Default);
+        }
+
+        async void Newer(List<GameEntry> games)
+        {
+            await Task.Run(() => GameLibrary.LookForNewer(games));
+            if (!_h.Window.IsDisposed) _h.Redraw();
         }
 
         // ---- covers, kept in the size they are shown
@@ -179,7 +185,7 @@ namespace OpenSmash.Launcher
                     float by = Size(p.Id, n++, .03f), hop = _starting == p.Game!.Id ? Hop() : 0;
                     Scaled(g, x, y, size, size, by, () => { Lifted(g, x, y - hop, size, size, 12 * _u, mark ? .8f : 0); Cover(g, p.Game!, x, y - hop, size, 12 * _u); });
                     Words(g, p.Game!.Name, 23, mark ? Look.Blue : Look.Ink, x - 6 * _u, y + size + 12 * _u, size + 12 * _u, 32 * _u);
-                    Words(g, p.Id.StartsWith("fr:game:last") ? Ago(p.Game.Played) : KindOf(p.Game), 19, Look.Soft, x, y + size + 43 * _u, size, 26 * _u);
+                    Words(g, p.Id.StartsWith("fr:game:last") ? Ago(p.Game.Played) : p.Game.Newer.Length > 0 ? "Update is out" : KindOf(p.Game), 19, p.Game.Newer.Length > 0 && !p.Id.StartsWith("fr:game:last") ? Look.Green : Look.Soft, x, y + size + 43 * _u, size, 26 * _u);
                     float a = Math.Max(y, Y(140)), b = Math.Min(y + size, Y(826));
                     if (b > a) _h.AddHit(p.Id, x, a, size, b - a);
                 }
@@ -220,6 +226,7 @@ namespace OpenSmash.Launcher
             _spots.Clear();
             _h.AddHit("fr:leave", 0, _h.HeaderPx * _h.S, _w, _hh);
             var acts = new List<(string Id, string Name)> { ("fr:game:play:" + game.Id, "Play"), ("fr:gamecover:" + game.Id, "Change Cover") };
+            if (game.Newer.Length > 0) acts.Insert(1, ("fr:gamenew:" + game.Id, "Get Version " + game.Newer.TrimStart('v')));
             if (Library.OwnCover(game.Id)) acts.Add(("fr:gameback:" + game.Id, "Original Cover"));
             if (game.Kind.StartsWith("Switch")) acts.Add(("fr:gameemu:" + game.Id, game.Emulator.Length > 0 ? "Emulator: " + Path.GetFileNameWithoutExtension(game.Emulator) : "Choose the Emulator"));
             if (game.Id != "smash") acts.Add(("fr:gamehide:" + game.Id, "Remove From List"));
@@ -269,6 +276,9 @@ namespace OpenSmash.Launcher
                 using (picture) using (var to = new MemoryStream()) { picture.Save(to, ImageFormat.Png); if (!Library.SetCover(key, to.ToArray())) _note = "The cover was not saved"; }
                 LookForGames(true);
             }
+            else if (id.StartsWith("fr:gamenew:"))
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/" + game.Repo + "/releases/latest") { UseShellExecute = true })?.Dispose(); _card = ""; }
+                catch (System.ComponentModel.Win32Exception) { _note = "Your browser did not open"; }
             else if (id.StartsWith("fr:gameback:")) { Library.SetCover(key, null); LookForGames(true); }
             else if (id.StartsWith("fr:gamehide:")) { Library.Hide(key); _card = ""; _games = _games.Where(o => o.Id != key).ToList(); _note = "Removed from the list. The game itself stays."; }
             else if (id.StartsWith("fr:gameemu:")) ChooseEmulator(game);

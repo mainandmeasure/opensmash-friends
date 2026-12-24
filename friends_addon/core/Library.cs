@@ -26,6 +26,7 @@ namespace OpenSmash.FriendsCore
         public string Cover { get; set; } = "";     // a picture on this PC, a program whose icon it is, or ""
         public string Repo { get; set; } = "";      // owner/name on GitHub, where its versions are
         public bool Own { get; set; }               // added by hand
+        [System.Text.Json.Serialization.JsonIgnore] public string Newer { get; set; } = "";   // the version that is out, when this one is older
         public DateTime Played { get; set; }
     }
 
@@ -147,10 +148,12 @@ namespace OpenSmash.FriendsCore
             FromRecompLauncher(all);
             var clock = Stopwatch.StartNew();
             int seen = 0;
+            var been = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string root in Around(smash)) Walk(root, 0);
             void Walk(string folder, int deep)
             {
                 if (deep > 5 || seen > 3000 || clock.ElapsedMilliseconds > 6000) return;
+                if (!been.Add(folder)) return;
                 seen++;
                 try
                 {
@@ -196,15 +199,13 @@ namespace OpenSmash.FriendsCore
         /// <summary>the folder that holds the games beside this one: up to three above it, never a whole drive or a personal folder</summary>
         static IEnumerable<string> Around(string smash)
         {
-            string best = "";
             var personal = new[] { Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.Desktop, Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }.Select(Environment.GetFolderPath).Where(p => p.Length > 0).ToList();
             var at = Directory.GetParent(Path.GetFullPath(smash).TrimEnd('\\'));
             for (int i = 0; i < 3 && at?.Parent != null; i++, at = at.Parent)
             {
                 if (personal.Any(p => SameFolder(p, at.FullName) || p.StartsWith(at.FullName.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) || at.Name.Equals("Downloads", StringComparison.OrdinalIgnoreCase) && personal.Any(p => SameFolder(p, at.Parent.FullName))) break;
-                best = at.FullName;
+                yield return at.FullName;   // (the nearest first: a big folder above never hides what is beside the game)
             }
-            if (best.Length > 0) yield return best;
         }
 
         // A recompiled game's folder: its own recomplauncher.json (that format is public), or a program that is known. One of each game:
@@ -400,6 +401,44 @@ namespace OpenSmash.FriendsCore
             return g.Cover.Length > 0 ? g.Cover : g.File;
         }
         readonly List<string> _arts = new();   // folders beside the emulators' games that have a folder Artwork
+
+        // ---- newer versions
+
+        /// <summary>the version that is here: a file VERSION, or a folder named "... v1.2.3"; "" when nothing says it</summary>
+        public static string VersionOf(GameEntry g)
+        {
+            try
+            {
+                foreach (string name in new[] { "VERSION", "version.txt" })
+                    if (new FileInfo(Path.Combine(g.Folder, name)) is { Exists: true, Length: < 200 } f && Regex.Match(System.IO.File.ReadAllText(f.FullName), @"\A\s*v?(\d+(\.\d+){1,3})\b") is { Success: true } m) return m.Groups[1].Value;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            string? at = g.Folder;
+            for (int i = 0; i < 3 && !string.IsNullOrEmpty(at); i++, at = Path.GetDirectoryName(at))
+                if (Regex.Match(Path.GetFileName(at), @"(?<![\d.])v(\d+(\.\d+){1,3})", RegexOptions.IgnoreCase) is { Success: true } m) return m.Groups[1].Value;
+            return "";
+        }
+        public static bool IsNewer(string tag, string here) =>
+            Regex.Match(tag, @"\Av?(\d+(\.\d+){1,3})\z") is { Success: true } m && Version.TryParse(m.Groups[1].Value, out var there) && Version.TryParse(here, out var mine) && there > mine;
+
+        /// <summary>asks GitHub which release of each game is the newest (its public page, once per look; nothing about the player is sent)</summary>
+        public static async System.Threading.Tasks.Task LookForNewer(IEnumerable<GameEntry> games)
+        {
+            using var http = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("OpenSmashFriends");
+            foreach (var g in games)
+            {
+                if (g.Repo.Length == 0 || VersionOf(g) is not { Length: > 0 } here) continue;
+                try
+                {
+                    using var ask = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Head, "https://github.com/" + g.Repo + "/releases/latest");
+                    using var said = await http.SendAsync(ask).ConfigureAwait(false);
+                    string tag = said.Headers.Location?.ToString().Split("/releases/tag/") is [_, var t] ? Uri.UnescapeDataString(t) : "";
+                    if (IsNewer(tag, here)) g.Newer = tag;
+                }
+                catch (Exception e) when (e is System.Net.Http.HttpRequestException or OperationCanceledException) { }
+            }
+        }
 
         // ---- the start
 

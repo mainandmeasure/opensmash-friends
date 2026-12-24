@@ -322,6 +322,7 @@ namespace OpenSmash.Launcher
             _engine.Tick();
             TellPort();
             Run(LookAtSteam(false));
+            Run(LookAtGames());
             if (!_engine.Data.Sound) Chime.Stop();
             if (_tidy && _window == null) { _tidy = false; GC.Collect(2, GCCollectionMode.Aggressive, true, true); }   // (Steam's and the game's files were read: their memory goes back)
             if (_engine.Net.Result == "checking" && !_checking) Run(Check());
@@ -714,6 +715,25 @@ namespace OpenSmash.Launcher
         readonly System.Windows.Forms.Timer _nearby = new() { Interval = 50 };   // (only during a call)
         volatile bool _hearMe;
         volatile Voice? _trial;   // the microphone of that window, while there is no call
+
+        // ---- the games' updates
+
+        DateTime _gamesLooked = DateTime.UtcNow.AddHours(-6).AddMinutes(1);   // (a minute after the start, then every six hours)
+        async Task LookAtGames()
+        {
+            if (Quiet || DateTime.UtcNow - _gamesLooked < TimeSpan.FromHours(6) || GameChat.Smash() != 0 || SteamPlace.Running() != 0) return;
+            _gamesLooked = DateTime.UtcNow;
+            string root = _root, kart = _engine.View().KartExe;
+            var news = await Task.Run(async () =>
+            {
+                var library = new GameLibrary(FriendsPlace.Folder);
+                var games = library.Look(root, kart).Where(g => g.Kind == "Recomp").ToList();
+                await Updates.Look(games);
+                return games.Where(g => g.Id != "smash" && library.FirstToldOf(g)).ToList();   // (Smash's own launcher tells and installs its updates)
+            });
+            if (news.Count == 0) return;
+            Card("gamenews", news.Count == 1 ? news[0].Name : news.Count + " games", news.Count == 1 ? "has an update" : "have updates", news.Count == 1 ? "Version " + news[0].Newer.TrimStart('v') + " is out" : string.Join(", ", news.Select(g => g.Name)), "SHOW", "LATER", Sounds.Info, 12, word => { if (word is "open" or "yes") OpenLauncher(); });
+        }
 
         // ---- Smash in the Steam library
 

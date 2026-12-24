@@ -42,7 +42,7 @@ namespace OpenSmash.Launcher
 
         async void Newer(List<GameEntry> games)
         {
-            await Task.Run(() => GameLibrary.LookForNewer(games));
+            await Task.Run(() => Updates.Look(games));
             if (!_h.Window.IsDisposed) _h.Redraw();
         }
 
@@ -226,7 +226,7 @@ namespace OpenSmash.Launcher
             _spots.Clear();
             _h.AddHit("fr:leave", 0, _h.HeaderPx * _h.S, _w, _hh);
             var acts = new List<(string Id, string Name)> { ("fr:game:play:" + game.Id, "Play"), ("fr:gamecover:" + game.Id, "Change Cover") };
-            if (game.Newer.Length > 0) acts.Insert(1, ("fr:gamenew:" + game.Id, "Get Version " + game.Newer.TrimStart('v')));
+            if (game.Newer.Length > 0 && game.Id != "smash") acts.Insert(1, ("fr:gamenew:" + game.Id, "Get Version " + game.Newer.TrimStart('v')));
             if (Library.OwnCover(game.Id)) acts.Add(("fr:gameback:" + game.Id, "Original Cover"));
             if (game.Kind.StartsWith("Switch")) acts.Add(("fr:gameemu:" + game.Id, game.Emulator.Length > 0 ? "Emulator: " + Path.GetFileNameWithoutExtension(game.Emulator) : "Choose the Emulator"));
             if (game.Id != "smash") acts.Add(("fr:gamehide:" + game.Id, "Remove From List"));
@@ -277,8 +277,12 @@ namespace OpenSmash.Launcher
                 LookForGames(true);
             }
             else if (id.StartsWith("fr:gamenew:"))
-                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/" + game.Repo + "/releases/latest") { UseShellExecute = true })?.Dispose(); _card = ""; }
+            {
+                if (game.Newer.Length == 0) { _note = game.Checked == "latest" ? game.Name + " is up to date" : "Friends can't tell for " + game.Name; return; }
+                if (game.Id == "smash") { _note = "Close the launcher and open it again: it installs by itself"; return; }
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/" + Updates.RepoOf(game) + "/releases/latest") { UseShellExecute = true })?.Dispose(); _card = ""; }
                 catch (System.ComponentModel.Win32Exception) { _note = "Your browser did not open"; }
+            }
             else if (id.StartsWith("fr:gameback:")) { Library.SetCover(key, null); LookForGames(true); }
             else if (id.StartsWith("fr:gamehide:")) { Library.Hide(key); _card = ""; _games = _games.Where(o => o.Id != key).ToList(); _note = "Removed from the list. The game itself stays."; }
             else if (id.StartsWith("fr:gameemu:")) ChooseEmulator(game);

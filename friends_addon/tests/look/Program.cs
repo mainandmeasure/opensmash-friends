@@ -89,6 +89,9 @@ static class P
         }
         page.GetType().GetField("_looked", All)!.SetValue(page, DateTime.UtcNow); page.GetType().GetField("_games", All)!.SetValue(page, games);
         window.CreateControl(); _ = window.Handle;
+        foreach (var (at, state, here, newer) in new[] { (0, "newer", "1.2.0", "v1.3.0"), (3, "latest", "0.9.1", ""), (4, "norepo", "", ""), (7, "noanswer", "2.0.0", "") }) (games[at].Checked, games[at].Version, games[at].Newer) = (state, here, newer);
+        link.View.UpdateTo = "3.8.0"; Click("fr:go:menu"); Frames(2); Click("fr:go:updates"); Look("updates"); link.Sent.Clear(); Click("fr:update"); Check(link.Sent is [{ Op: "update", Note: "now" }], "Updates: one press installs");
+        Key(Keys.Escape); Frames(2); Check(Spots().Contains("fr:go:updates"), "back: Settings"); Key(Keys.Escape); Frames(2); link.View.UpdateTo = "";
         Click("fr:go:games"); for (int i = 0; i < 20; i++) { Frames(3); Application.DoEvents(); } Look("games");
         Check(Focus().StartsWith("fr:game:last:"), "Games: the one played last is marked " + Focus());
         Key(Keys.X); Look("game_card"); Check(Focus().StartsWith("fr:game:play:"), "X: its card, Play first"); Key(Keys.Escape); Frames(2);

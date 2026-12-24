@@ -465,7 +465,7 @@ namespace OpenSmash.Launcher
             var buttons = new List<(string Id, string Glyph, string Name, Color Ink, int Badge)>
             {
                 ("fr:go:games", "play", "Games", Look.Red, 0), ("fr:go:messages", "talk", "Messages", Look.Green, v.Friends.Sum(f => f.Unread)), ("fr:go:add", "add", "Add Friend", Color.FromArgb(240, 120, 0), v.Recent.Count(r => r.Ask.Length > 0)),
-                ("fr:voice", "mic", "Mic & Sound", Color.FromArgb(0, 137, 220), 0), ("fr:go:menu", "gear", "Settings", Color.FromArgb(92, 92, 98), v.UpdateTo.Length > 0 ? 1 : 0),
+                ("fr:voice", "mic", "Mic & Sound", Color.FromArgb(0, 137, 220), 0), ("fr:go:menu", "gear", "Settings", Color.FromArgb(92, 92, 98), (v.UpdateTo.Length > 0 ? 1 : 0) + _games.Count(o => o.Newer.Length > 0)),
             };
             if (v.GroupOn && v.VoiceRoom.Length > 0) buttons.Insert(0, ("fr:groupmute" + Mark + v.VoiceRoom + Mark + (v.GroupMuted ? "muted" : "live"), "mic", v.GroupMuted ? "Unmute Me" : "Mute Me", v.GroupMuted ? Look.Red : Look.Green, 0));
             if (v.InviteId.Length > 0) buttons.Insert(0, ("fr:accept:" + v.InviteId, "join", "Join " + v.InviteFrom, Look.Blue, 1));
@@ -619,8 +619,20 @@ namespace OpenSmash.Launcher
                     foreach (var m in GameLibrary.More.Where(m => !_games.Any(o => o.Repo.Equals(m.Repo, StringComparison.OrdinalIgnoreCase) || o.Name == m.Name)))
                         all.Add(new("fr:web:" + m.Repo, m.Name, m.Why, "Open", Glyph: "down", Ink: Look.Green));
                     return ("Get More", all, "You have them all.");
+                case ("updates", _):
+                    all.Add(new(v.UpdateTo.Length > 0 ? "fr:update" : "fr:updatelook", "OpenSmash Friends", v.UpdateTo.Length > 0 ? "Version " + v.UpdateTo + " is out. The launcher closes and opens again" : v.AutoUpdate ? "Updates itself" : "Updating by itself is off",
+                        v.Update switch { "checking" => "Looking...", "loading" => v.UpdatePercent + "%", "installing" => "Installing...", _ => v.UpdateTo.Length > 0 ? "Update" : "Up to date" }, Glyph: "down", Ink: Look.Green));
+                    foreach (var o in _games.Where(o => o.Kind == "Recomp").OrderByDescending(o => o.Newer.Length > 0).ThenBy(o => o.Id != "smash").ThenBy(o => o.Checked != "latest"))
+                    {
+                        var (why, says) = Updates.Words(o);
+                        all.Add(new("fr:gamenew:" + o.Id, o.Name, why, says, Glyph: o.Checked is "norepo" or "noversion" or "noanswer" ? "help" : "play", Ink: o.Newer.Length > 0 ? Look.Green : o.Checked == "latest" ? Look.Blue : Look.Soft));
+                    }
+                    foreach (var o in _games.Where(o => o.Kind.StartsWith("Switch"))) all.Add(new("fr:gamenew:" + o.Id, o.Name, "Its updates come from the console it was copied from", "Can't check", Glyph: "help", Ink: Look.Soft));
+                    return ("Updates", all, "");
                 case ("menu", _):
                     if (v.UpdateTo.Length > 0 || v.Update.Length > 0) all.Add(new("fr:update", v.Update switch { "checking" => "Checking for Updates...", "loading" => "Loading " + v.UpdatePercent + "%", "installing" => "Installing...", _ => "Update Friends to " + v.UpdateTo }, "Your friends and settings stay", "New", Glyph: "down", Ink: Look.Red));
+                    int news = _games.Count(o => o.Newer.Length > 0);
+                    all.Add(new("fr:go:updates", "Updates", news > 0 ? "New versions are out" : "Friends and all your games", news > 0 ? news + " new" : "", Glyph: "down", Ink: Look.Green));
                     all.Add(new("fr:voice", "Mic & Sound", "Choose your microphone and speakers", Glyph: "mic", Ink: Color.FromArgb(0, 137, 220)));
                     all.Add(new("fr:tab:5", "Friends Settings", "Who sees you, sounds, voice chat, notices", Glyph: "people", Ink: Look.Green));
                     all.Add(new("fr:tab:4", "Best Setup", "The best settings for this PC", Glyph: "star", Ink: Color.FromArgb(245, 160, 0)));

@@ -292,7 +292,8 @@ namespace OpenSmash.Launcher
                 else if (Sure("Sign out of OpenSmash? Then sign in with any account you like. Your friends and settings stay.")) { _screen = ""; _h.SignOut(); }
             }
             else if (id == "fr:more") _more = true;
-            else if (id.StartsWith("fr:go:")) { Tab(0); _screen = id[6..]; if (_screen == "add") Send("enter"); else if (_screen == "games") LookForGames(); }
+            else if (id.StartsWith("fr:go:")) { Tab(0); _screen = id[6..]; if (_screen == "add") Send("enter"); else if (_screen is "games" or "menu" or "updates") LookForGames(); }
+            else if (id == "fr:updatelook") { Send("update"); LookForGames(true); }
             else if (id.StartsWith("fr:page:")) _h.OpenPage(id[8..]);
             else if (id.StartsWith("fr:kart")) PlayKart();
             else if (id.StartsWith("fr:game")) GameClick(id);
@@ -332,7 +333,8 @@ namespace OpenSmash.Launcher
                 case "fr:edit": if (row != null) Edit("Edit friend", row, false); break;
                 case "fr:steamadd": case "fr:steamcard": if (row != null) _link.Send(new FriendsCommand { Op = id[3..], Name = name, SteamId = row.SteamId }); break;
                 case "fr:steamfind": _link.Send(new FriendsCommand { Op = "steamfind", SteamId = _link.View.SteamMe }); break;
-                case "fr:mods": case "fr:update": case "fr:autoupdate": Send(id[3..]); break;
+                case "fr:update": _link.Send(new FriendsCommand { Op = "update", Note = _link.View.UpdateTo.Length > 0 ? "now" : "" }); break;
+                case "fr:mods": case "fr:autoupdate": Send(id[3..]); break;
                 case "fr:sadd":   // (one press: Steam has the name, and the address comes by itself or with a code)
                     if (row != null) AddSteam(row);
                     break;

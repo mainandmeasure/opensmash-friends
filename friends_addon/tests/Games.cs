@@ -35,6 +35,15 @@ static class GamesTests
             Check(Of("The Legend of Tests: Second") != null, "a name in the usual words");
             Check(library.Start(Of("Moss Island")!) == "emulator", "no emulator known: the player is asked");
             Check(GameLibrary.VersionOf(Of("Star Runner")!) == "1.2.0" && GameLibrary.VersionOf(Of("Kirby Air Riders")!) == "0.2.9", "versions: of the folder's name and of the file VERSION");
+            {
+                var asked = new System.Collections.Generic.List<string>(); var real = Updates.Ask; Updates.Forget();
+                Updates.Ask = repo => { asked.Add(repo); return System.Threading.Tasks.Task.FromResult(repo switch { "a/new" => "v2.0.0", "a/same" => "v1.2.0", "a/odd" => "nightly", _ => "" }); };
+                string at = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "updates " + Environment.ProcessId); GameEntry One(string folder, string repo) { System.IO.Directory.CreateDirectory(System.IO.Path.Combine(at, folder)); return new GameEntry { Id = folder, Name = folder, Kind = "Recomp", Folder = System.IO.Path.Combine(at, folder), Repo = repo }; }
+                var six = new[] { One("one-1.2.0", "a/new"), One("two-1.2.0", "a/same"), One("three", "a/new"), One("four-1.2.0", "a/odd"), One("five-1.2.0", ""), One("six-1.2.0", "a/quiet") };
+                Updates.Look(six).Wait(); Updates.Look(six).Wait(); Updates.Ask = real; Updates.Forget(); System.IO.Directory.Delete(at, true);
+                Check(string.Join(",", six.Select(g => g.Checked)) == "newer,latest,noversion,noversion,norepo,noanswer" && six[0].Newer == "v2.0.0" && asked.Count == 4, "updates: newer, latest, and what cannot be told; each page asked once " + string.Join(",", six.Select(g => g.Checked)) + " " + asked.Count);
+                Check(Updates.Words(six[2]).Says == "Can't check" && Updates.Words(six[0]).Says == "Get It" && Updates.Words(six[1]).Says == "Up to date", "updates: in words");
+            }
             Check(GameLibrary.IsNewer("v1.10.0", "1.9.2") && !GameLibrary.IsNewer("v1.2.0", "1.2.0") && !GameLibrary.IsNewer("nightly", "1.2.0") && !GameLibrary.IsNewer("v2.0", ""), "what is newer; nothing is said when a version is not known");
 
             string emulator = Put(@"tools\eden.exe"); library.SetEmulator("Switch", emulator);

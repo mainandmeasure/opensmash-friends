@@ -27,6 +27,8 @@ namespace OpenSmash.FriendsCore
         public string Repo { get; set; } = "";      // owner/name on GitHub, where its versions are
         public bool Own { get; set; }               // added by hand
         [System.Text.Json.Serialization.JsonIgnore] public string Newer { get; set; } = "";   // the version that is out, when this one is older
+        [System.Text.Json.Serialization.JsonIgnore] public string Version { get; set; } = "";
+        [System.Text.Json.Serialization.JsonIgnore] public string Checked { get; set; } = "";   // see Updates.Look; "" not yet
         public DateTime Played { get; set; }
     }
 
@@ -38,6 +40,7 @@ namespace OpenSmash.FriendsCore
             public Dictionary<string, DateTime> Played { get; set; } = new();
             public List<GameEntry> Own { get; set; } = new();
             public List<string> Hidden { get; set; } = new();
+            public Dictionary<string, string> Told { get; set; } = new();       // id: the newest version the player was told of
             public Dictionary<string, string> Emulators { get; set; } = new();  // "Switch", "Switch 2": a program chosen by hand
         }
 
@@ -93,6 +96,9 @@ namespace OpenSmash.FriendsCore
             }
         }
         public bool OwnCover(string id) { lock (_lock) return _kept.Covers.ContainsKey(id); }
+
+        /// <summary>true once for each version that is out: the player hears of it one time</summary>
+        public bool FirstToldOf(GameEntry g) { lock (_lock) { if (g.Newer.Length == 0 || _kept.Told.GetValueOrDefault(g.Id) == g.Newer) return false; _kept.Told[g.Id] = g.Newer; Save(); return true; } }
 
         public void WasPlayed(string id) { lock (_lock) { _kept.Played[id] = DateTime.UtcNow; Save(); } }
         public void SetEmulator(string kind, string program) { lock (_lock) { _kept.Emulators[kind] = program; Save(); } }
@@ -420,25 +426,6 @@ namespace OpenSmash.FriendsCore
         }
         public static bool IsNewer(string tag, string here) =>
             Regex.Match(tag, @"\Av?(\d+(\.\d+){1,3})\z") is { Success: true } m && Version.TryParse(m.Groups[1].Value, out var there) && Version.TryParse(here, out var mine) && there > mine;
-
-        /// <summary>asks GitHub which release of each game is the newest (its public page, once per look; nothing about the player is sent)</summary>
-        public static async System.Threading.Tasks.Task LookForNewer(IEnumerable<GameEntry> games)
-        {
-            using var http = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("OpenSmashFriends");
-            foreach (var g in games)
-            {
-                if (g.Repo.Length == 0 || VersionOf(g) is not { Length: > 0 } here) continue;
-                try
-                {
-                    using var ask = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Head, "https://github.com/" + g.Repo + "/releases/latest");
-                    using var said = await http.SendAsync(ask).ConfigureAwait(false);
-                    string tag = said.Headers.Location?.ToString().Split("/releases/tag/") is [_, var t] ? Uri.UnescapeDataString(t) : "";
-                    if (IsNewer(tag, here)) g.Newer = tag;
-                }
-                catch (Exception e) when (e is System.Net.Http.HttpRequestException or OperationCanceledException) { }
-            }
-        }
 
         // ---- the start
 

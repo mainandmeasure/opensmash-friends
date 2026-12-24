@@ -43,7 +43,7 @@ namespace OpenSmash.Launcher
                 string was = _screen;
                 int tab = _tab;
                 Tab(0);
-                if (was is "options" or "steamguide" || tab is 2 or 4 or 5) _screen = "menu"; else if (tab is 1 or 3) _screen = "add"; else if (was == "more") _screen = "games";
+                if (was is "options" or "steamguide" or "updates" || tab is 2 or 4 or 5) _screen = "menu"; else if (tab is 1 or 3) _screen = "add"; else if (was == "more") _screen = "games";
             }
             Tap("back");
             _h.Redraw();

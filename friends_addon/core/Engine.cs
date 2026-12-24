@@ -1184,7 +1184,7 @@ namespace OpenSmash.FriendsCore
                     break;
                 case "steamadd": if (Account(c.SteamId)) SteamPage("steam://friends/add/" + c.SteamId, "Steam sends " + c.Name + " your friend request."); break;
                 case "mods": await SwitchMods(front); break;
-                case "update": await UpdateButton(front, false); break;
+                case "update": await UpdateButton(front, c.Note == "now" && _release != null); break;   // (one press where it says what happens)
                 case "updatenow": case "updatelater":   // (a notification is for one package: by now it can be another)
                     if (c.Id.Length > 0 && _release?.Sha256 != c.Id) { Message = "That version of Friends is not the newest any more: press UPDATE to look again."; break; }
                     if (c.Op == "updatenow") await UpdateButton(front, true); else if (_release is { } rl) Later(rl);

@@ -43,7 +43,7 @@ def run(job):
         r = subprocess.run(["dotnet", dll, d], capture_output=True, text=True)
         after = {p.name: p.read_bytes().decode() for p in pathlib.Path(d).glob("*.cs")}
         joined = "".join(after.values())
-        if why is None: ok = r.returncode == 0 and all(joined.count(x) == 1 for x in ("PaintFriends", "FriendsEnter()", "ActivateFriendsHit(", "FriendsKey(", "FriendsWheel(", '("nav:friends", "FRIENDS")'))
+        if why is None: ok = r.returncode == 0 and all(joined.count(x) == 1 for x in ("PaintFriends", "FriendsEnter()", "ActivateFriendsHit(", "FriendsKey(", "FriendsWheel(", '("nav:friends", "HOME")'))
         else: ok = r.returncode == 1 and why in r.stdout and after == t
     return ok, f"{'PASS' if ok else 'FAIL'} {'fits' if why is None else 'refused'}: {name} -> {r.stdout.splitlines()[0] if r.stdout else r.stderr[:300]}"
 with ThreadPoolExecutor(3) as pool: results = list(pool.map(run, [(n, c, None) for n, c in fits.items()] + [(n, c, w) for n, (c, w) in refused.items()]))

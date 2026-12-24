@@ -51,7 +51,7 @@ namespace OpenSmash.FriendsCore
         public LobbyVoice(Action<IPEndPoint,byte[]> send) => _send = send;
 
         /// <summary>jokes with the voices heard here (VoiceFx)</summary>
-        public volatile int Funny = VoiceFx.Some;
+        public volatile int Funny = VoiceFx.Some, Volume = 100;   // (Volume: percent, the game's own setting in Mario Kart)
 
         static bool Active(Peer p) => p.Heard != 0 && Environment.TickCount64 - p.Heard < Life;
         public void Speakers(List<(string Name, int Level, int Slot)> rows)
@@ -171,7 +171,7 @@ namespace OpenSmash.FriendsCore
                     p.Audio.Measure(pcm);
                     p.Fx.Apply(pcm);
                     var (gain, pan) = ears.Mix(slot);
-                    p.Balance.Add(pcm, mix, gain, pan);
+                    p.Balance.Add(pcm, mix, gain * Volume / 100, pan);
                 }
             }
         }
@@ -233,6 +233,7 @@ namespace OpenSmash.FriendsCore
             if (pulse) _pulse = Environment.TickCount64 + 1000;
             if (_inArena) { LookAtArena(); if (Group != group) return; }
             group.Funny = VoiceTune.Read(Data.VoiceTune).Funny;
+            group.Volume = Racing ? _kart.Current?.Volume ?? 100 : 100;
             var peers = new Dictionary<IPEndPoint,string>();
             var secrets = _inArena ? new Dictionary<IPEndPoint,string>() : null;
             if (_inArena) foreach (var (to, met) in group.Gone()) _arenaQuiet[to.Address.ToString()] = Environment.TickCount64 + (met ? 0 : 60000);   // (the microphone does not wait for a PC that vanished)

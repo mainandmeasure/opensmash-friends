@@ -59,6 +59,8 @@ static class KartTests
             const string mine = "AAAAAAAAAAAAAAAA", ana = "BBBBBBBBBBBBBBBB", bo = "CCCCCCCCCCCCCCCC";
             Game($"KART1\ntime={now}\nroom=0\nme={mine}\nwith={ana},{bo}\n");
             Check(k.Current is { } race && race.Me == mine && race.Shares(ana) && race.Shares(bo) && !race.Shares(mine) && !race.Shares("DDDDDDDDDDDDDDDD") && !race.Shares(""), "who shares the race");
+            foreach (var (said, volume) in new[] { ("", 100), ("volume=40\n", 40), ("volume=0\n", 100), ("volume=101\n", 100), ("volume=-5\n", 100), ("volume=x\n", 100) })
+            { Game($"KART1\ntime={now}\nroom=0\nme={mine}\nwith={ana}\n{said}"); Check(k.Current?.Volume == volume, "friends' volume " + volume); }
             Game($"KART1\ntime={now}\nroom=1\nme={mine}\nwith={ana}\n");
             Check(k.Current is { Me: "", With: "" }, "a friend room has the server's own voice");
             Game($"KART1\ntime={now}\nroom=0\nme={mine}\nwith={ana},x\n");

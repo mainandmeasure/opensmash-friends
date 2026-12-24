@@ -152,6 +152,13 @@ static class KartTests
             Receive(id); Receive(id); Receive("AAAAAAAAAAAAAAAA");
             Check(File.ReadAllLines(FileOf("told")).Length == 2 && shell.Got.Count == 0, "one invite, no card in Kart, retries and flood held");
             Check(Kart.Hex(friend.KartId) && Friends.Open(root).List.SingleOrDefault()?.KartId == friend.KartId, "opaque id saved");
+            // ---- who a friend is in Mario Kart, told by their own PC and kept
+            Check(Kart.Tag("play.example.net|Gil_1") != "" && Kart.Tag("play.example.net|Gi") == "" && Kart.Tag("|Gil") == "" && Kart.Tag("play.example.net|Gil|x") == "" && Kart.Tag("play.example.net|G l") == "", "a gamertag with its server");
+            Do("HearKart", new Presence.Word(to,"karttag","4444444444444444","play.example.net|Gil_1"));
+            engine.PollKart();
+            Check(Friends.Open(root).List.SingleOrDefault()?.KartTag == "play.example.net|Gil_1" && File.ReadAllText(FileOf("friends")).Contains($"tag={friend.KartId}|play.example.net|Gil_1\n"), "the gamertag is kept and the game told");
+            Do("HearKart", new Presence.Word(to,"karttag","5555555555555555","play.example.net|bad name"));
+            Check(friend.KartTag == "play.example.net|Gil_1", "a damaged gamertag changes nothing");
             // ---- voice in a race: with a confirmed friend of the same lobby, without Smash and without a room
             object Do(string what, params object[] with) => typeof(Engine).GetMethods(flags).Single(m => m.Name == what && !m.IsStatic && m.GetParameters().Length == with.Length && m.GetParameters().Zip(with).All(x => x.First.ParameterType.IsInstanceOfType(x.Second))).Invoke(engine,with);
             string Field(string what) => (string)typeof(Engine).GetField(what,flags).GetValue(engine);

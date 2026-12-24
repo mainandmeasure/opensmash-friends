@@ -230,7 +230,7 @@ namespace OpenSmash.FriendsCore
             if (words[1] == "got") { if (_sent.TryGetValue(words[2], out var said) && said.Ip.Equals(from.Address)) said.Answer.TrySetResult(words[3]); return; }
             if (_sent.ContainsKey(words[2])) return;   // (this PC's own words, sent back by the router to its own address: a friend behind the same one)
             bool meet = words[1] is "add" or "in" or "plays" or "move" || friend && (words[1] is "key" or "who" or "know" or "meet");
-            bool picture = friend && (words[1] is "kart" or "kartstate" or "kartcheck" or "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "room" or "own" or "ses" or "bug");
+            bool picture = friend && (words[1] is "kart" or "kartstate" or "kartcheck" or "karttag" or "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "room" or "own" or "ses" or "bug");
             if (!meet && !picture && !(friend && words[1] is "msg" or "call" or "yes" or "no" or "bye" or "typing")) return;
             string text;
             try { text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(words[3])); } catch (Exception e) when (e is FormatException or ArgumentException) { return; }

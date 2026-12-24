@@ -158,6 +158,7 @@ public sealed class Kart(string folder, Func<long> clock)
             string row = $"friend={f.KartId}|{(up ? 1 : 0)}|{(p.Plays ? 1 : 0)}|{(p.Room ? 1 : 0)}|{Clean(p.Name)}|{Clean(f.Name)}\n";
             if ((size += Utf8.GetByteCount(row)) > Limit) break;
             rows.Append(row);
+            if (Tag(f.KartTag) is { Length: > 0 } tag && size + (tag.Length + 24) <= Limit) { size += tag.Length + 24; rows.Append($"tag={f.KartId}|{tag}\n"); }
         }
         invites.RemoveAll(x => x.End <= Now || !ids.Contains(x.Id));
         opened.RemoveAll(x => !ids.Contains(x.Id));
@@ -195,6 +196,12 @@ public sealed class Kart(string folder, Func<long> clock)
         if (lastTold != body && Write("told.txt", body)) lastTold = body;
     }
 
+    /// <summary>server|gamertag, or "" when it is none</summary>
+    public static string Tag(string text)
+    {
+        var a = (text ?? "").Split('|');
+        return a.Length == 2 && Host(a[0]) && Regex.IsMatch(a[1], @"\A[A-Za-z0-9_-]{3,16}\z") ? text : "";
+    }
     public static Player ParseState(string text)
     {
         if (text == "0|0|") return new();
@@ -234,13 +241,16 @@ public sealed partial class Engine
 
     public void PollKart()
     {
-        if (_disposed || !_kart.Poll()) return;
+        if (_disposed) return;
+        TellTag();
+        if (!_kart.Poll()) return;
         var g = _kart.Current;
         if ((g?.Me ?? "") != _raceMe || (g?.With ?? "") != _raceWith) { (_raceMe, _raceWith) = (g?.Me ?? "", g?.With ?? ""); VoicePulse(true); }
         var ask = _kart.Take();
         if (g == null && _sentKart.Count == 0) return;
         bool changed = false;
         if (g?.Exe is { Length: > 0 } exe && exe != Data.KartExe) { Data.KartExe = exe; changed = true; }
+        if (g != null && Kart.Tag(g.Server + "|" + g.Name) is { Length: > 0 } me && me != Data.KartMe) { Data.KartMe = me; changed = true; }
         var friends = Data.List.Where(f => f.By.Length == 0 && !Data.IsBlocked(f.Name) &&
             !Data.BlockedAddress(f.Code) && AddressOf(f.Code, _port) != null).ToList();
         string text = g == null ? "0|0|" : $"1|{(g.Room ? 1 : 0)}|{g.Name}";
@@ -252,14 +262,31 @@ public sealed partial class Engine
             if (!Allowed(f, code) || AddressOf(code, _port) is not { } to) continue;
             if (_sentKart.TryGetValue(code, out var last) && last.Text == text && _kart.Now - last.At < 25) continue;
             _sentKart[code] = (text, _kart.Now);
+            bool on = g != null;   // (the players of a lobby come and go meanwhile: only the state itself counts)
             _ = _presence.TellAsync(to, "kartstate", text, () => Allowed(f, code) &&
-                _kart.Current == g && (g == null || _sentKart.GetValueOrDefault(code).Text == text), 2);
+                (_kart.Current != null) == on && (!on || _sentKart.GetValueOrDefault(code).Text == text), 2);
         }
         if (g == null || !Data.Online) _sentKart.Clear();
         if (changed) Save();
         _kart.Publish(friends.Select(f => (f, Data.Online && IsOnline(f.Code))), Data.Sound);
         if (ask != null) _ = AskKart(ask, friends.FirstOrDefault(f => string.Equals(f.KartId, ask.To, StringComparison.OrdinalIgnoreCase)), g);
         if (g != null) CloseKartCards();
+    }
+
+    // Friends hear once who this player is in Mario Kart, also while it does not run: the two games then make them friends there
+    readonly Dictionary<string,(string Text,long Again)> _tagTold = new();
+    void TellTag()
+    {
+        if (!Data.Online || _presence is not { } line || Kart.Tag(Data.KartMe) is not { Length: > 0 } me) return;
+        foreach (var f in Data.List.ToList())
+        {
+            string code = f.Code;
+            if (_tagTold.TryGetValue(code, out var t) && t.Text == me && _kart.Now < t.Again) continue;
+            if (!Allowed(f, code) || !IsOnline(code) || AddressOf(code, _port) is not { } to) continue;
+            _tagTold[code] = (me, _kart.Now + 60);
+            _ = Tell();
+            async Task Tell() { if (await line.TellAsync(to, "karttag", me, () => Allowed(f, code) && Data.KartMe == me, 2) == "ok") _tagTold[code] = (me, _kart.Now + 21600); }
+        }
     }
 
     async Task AskKart(Kart.Request ask, Friend f, Kart.Game game)
@@ -292,6 +319,15 @@ public sealed partial class Engine
         if (w.Kind == "kartcheck")
         {
             if (w.Text == "1") _presence.Answer(w, "kart1");
+            return;
+        }
+        if (w.Kind == "karttag")
+        {
+            if (Kart.Tag(w.Text) is not { Length: > 0 } tag) return;
+            _presence.Answer(w, "ok");
+            if (f.KartTag == tag) return;
+            f.KartTag = tag;
+            Save();
             return;
         }
         if (w.Kind == "kartstate")

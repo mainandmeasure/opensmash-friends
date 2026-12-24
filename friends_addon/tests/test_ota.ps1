@@ -80,7 +80,7 @@ try {
             New-Package; if (Test-Path "$a\work") { Remove-Item "$a\work" -Recurse -Force }
             $one = Start-Process powershell "-NoProfile -ExecutionPolicy Bypass -File `"$pack\update.ps1`" -Auto -To `"$a`"" -WindowStyle Hidden -PassThru
             for ($i = 0; $i -lt 1500; $i++) { if ($when -eq 'files' -and @(Get-ChildItem $a -Directory -Filter 'previous-*' | Where-Object { Test-Path "$($_.FullName)\undo.txt" }) -or $when -eq 'build' -and (Test-Path "$a\work\companion\core")) { break }; Start-Sleep -Milliseconds 20 }
-            if ($when -eq 'build') { Start-Sleep 2 }
+            if ($when -eq 'build') { Start-Sleep -Milliseconds 300 }   # (the build itself takes about two seconds here)
             & taskkill /T /F /PID $one.Id | Out-Null; Start-Sleep 1; $mid = (Get-All) -cne $first
             $script:said = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$a\friends.ps1" -NoStart) -join ' '; $script:code = $LASTEXITCODE
             Check ($mid -and $code -eq 0 -and (Get-All) -ceq $first -and (Result) -match '^again\|.*stopped half way') "stopped while it was at the ${when}: the next start puts every file back"

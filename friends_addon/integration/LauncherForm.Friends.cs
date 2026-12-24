@@ -32,6 +32,23 @@ namespace OpenSmash.Launcher
             }
             Application.Idle += Idle;
         }
+
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int how);
+        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+        /// <summary>the launcher is open already: its window comes to the front (patcher\, 12.)</summary>
+        internal static void ShowOther()
+        {
+            foreach (var p in Process.GetProcessesByName("OpenSmash"))
+                using (p)
+                    try
+                    {
+                        if (p.Id == Environment.ProcessId || p.MainWindowHandle == IntPtr.Zero) continue;
+                        if (IsIconic(p.MainWindowHandle)) ShowWindow(p.MainWindowHandle, 9);
+                        SetForegroundWindow(p.MainWindowHandle);
+                    }
+                    catch (InvalidOperationException) { }
+        }
     }
 
     public partial class LauncherForm : IFriendsHost
@@ -46,7 +63,29 @@ namespace OpenSmash.Launcher
         float IFriendsHost.Alpha => _alpha;
         string IFriendsHost.Hover => _hover;
         float IFriendsHost.GutterPx => Gutter;
-        float IFriendsHost.HeaderPx => HeaderH;
+        float IFriendsHost.HeaderPx => 0;   // (the home draws the whole window)
+        string IFriendsHost.Root => _repo;
+        bool IFriendsHost.FromPad =>
+#if FRIENDS_HAS__padPressing
+            _padPressing;
+#else
+            false;
+#endif
+        static readonly (string Id, string Name, string Why)[] FriendsPages =
+        {
+            ("play", "Play Smash", "Vanilla, modded and offline"), ("competitive", "Ranked", "Your rank and your matches"), ("mods", "Mods", "Fighters, stages and music"),
+            ("settings", "Smash Settings", "Graphics, HDR, controllers, folders"), ("news", "News", "What is new in OpenSmash"),
+        };
+        IReadOnlyList<(string Id, string Name, string Why)> IFriendsHost.Pages => FriendsPages;
+        void IFriendsHost.OpenPage(string id) { if (FriendsPages.Any(p => p.Id == id)) ActivateNavHit("nav:" + id); }
+        void IFriendsHost.PlaySmash()
+        {
+            if (FriendsGameRuns()) return;
+            ActivateNavHit("nav:play");   // (what it says while it starts is on that page)
+#if FRIENDS_HAS_StartPlay
+            if (!FriendsBusyNow()) StartPlay();
+#endif
+        }
         bool IFriendsHost.CanGoBack => true;
         Form IFriendsHost.Window => this;
         float IFriendsHost.Hov(string id, bool on) => Hov(id, on);
@@ -57,7 +96,7 @@ namespace OpenSmash.Launcher
         Font IFriendsHost.FM(float px, bool bold) => FM(px, bold);
         Color IFriendsHost.A(Color c) => A(c);
         void IFriendsHost.Redraw() => Invalidate();
-        void IFriendsHost.Back() => GoBack();
+        void IFriendsHost.Back() => WindowState = FormWindowState.Minimized;
 
         bool FriendsBusyNow()
         {
@@ -101,6 +140,7 @@ namespace OpenSmash.Launcher
                 if (busy != _friendsBusy) { _friendsBusy = busy; _friendsLink.Send(new FriendsCommand { Op = "busy", Yes = busy }); }
             };
             _friendsTimer.Start();
+            GoView("friends");   // (the home is what the launcher opens with)
             FormClosed += (s, e) => { _friendsTimer.Dispose(); _friendsLink.Dispose(); };
         }
 

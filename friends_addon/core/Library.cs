@@ -127,6 +127,14 @@ namespace OpenSmash.FriendsCore
             ("Zelda64Recompiled.exe", "The Legend of Zelda: Majora's Mask", "Zelda64Recomp/Zelda64Recomp"), ("soh.exe", "Ship of Harkinian", "HarbourMasters/Shipwright"), ("2ship.exe", "2 Ship 2 Harkinian", "HarbourMasters/2ship2harkinian"),
             ("Starfox64.exe", "Starship", "HarbourMasters/Starship"), ("Spaghettify.exe", "SpaghettiKart", "HarbourMasters/SpaghettiKart"),
         };
+        /// <summary>GET MORE: recompiled games whose makers publish them on GitHub. None holds a game: each asks for the player's own copy</summary>
+        public static readonly (string Name, string Repo, string Why)[] More =
+        {
+            ("Mario Kart World", "adriadam10/mkw-recomp", "Needs your own copy of the Switch 2 game"), ("Kirby Air Riders", "gooner-team/kar-recomp", "Needs your own copy of the Switch 2 game"),
+            ("Mario Tennis Fever", "rafael-fj/mtf-recompiled", "Needs your own copy of the Switch 2 game"), ("The Legend of Zelda: Ocarina of Time", "Sacrappy/HeyListen", "Needs your own copy of the Switch 2 game"),
+            ("The Legend of Zelda: Majora's Mask", "Zelda64Recomp/Zelda64Recomp", "Needs your own copy of the Nintendo 64 game"), ("Ship of Harkinian", "HarbourMasters/Shipwright", "Ocarina of Time. Needs your own Nintendo 64 copy"),
+            ("Starship", "HarbourMasters/Starship", "Star Fox 64. Needs your own Nintendo 64 copy"), ("SpaghettiKart", "HarbourMasters/SpaghettiKart", "Mario Kart 64. Needs your own Nintendo 64 copy"),
+        };
         static readonly Regex Skip = new(@"backup|rollback|previous|staging|removed|isolation|portable|_repo|_test|-copy|\bcopy\b|receipt|^\.|^(node_modules|romfs|exefs|shaders?|cache|logs?|saves?|user|third_party|build-kit|python|llvm|runtime|reshade.*|mods|docs|tests|src|deps|friends_addon|windows|program files.*|users|\$recycle\.bin)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         /// <summary>smash: OpenSmash's folder. kart: Mario Kart's program when Friends knows it. Takes a moment: not on a window's thread</summary>

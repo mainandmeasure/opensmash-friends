@@ -234,7 +234,10 @@ function Update-Tab {
 
     $version = (Get-Item $official).VersionInfo.ProductVersion.Split('+')[0]
     if (Test-Path (Join-Path $root 'config\update-game-build.pending')) { return 'the OpenSmash update is not finished' }
-    $key = Get-Stamp @("$root\OpenSmash.Launcher", "$root\OpenSmash.Core", "$root\locales", "$addon\core", "$addon\ui", "$addon\integration", "$addon\patcher") @("$root\media\opensmash.ico", "$root\OpenSmash.Avalonia\Core\ThemePresets.cs")
+    # (the launcher's icon: the player's own launcher.ico in Friends' folder, else ours)
+    $icon = Join-Path $(if ($env:OPENSMASH_FRIENDS_DIR) { $env:OPENSMASH_FRIENDS_DIR } else { Join-Path $env:LOCALAPPDATA 'OpenSmashFriends' }) 'launcher.ico'
+    if (-not (Test-Path $icon)) { $icon = Join-Path $addon 'companion\opensmash.ico' }
+    $key = Get-Stamp @("$root\OpenSmash.Launcher", "$root\OpenSmash.Core", "$root\locales", "$addon\core", "$addon\ui", "$addon\integration", "$addon\patcher") @($icon, "$root\OpenSmash.Avalonia\Core\ThemePresets.cs")
     $key = "$version-" + $key.Substring(0, 24)
     $ready = Join-Path $kept "$key.exe"
     $running = [bool](Get-Process OpenSmash -ErrorAction SilentlyContinue)
@@ -261,6 +264,7 @@ function Update-Tab {
             New-Item -ItemType Directory (Join-Path $work 'OpenSmash.Avalonia\Core') -Force | Out-Null
             $presets = Join-Path $root 'OpenSmash.Avalonia\Core\ThemePresets.cs'
             if (Test-Path $presets) { Copy-Item $presets (Join-Path $work 'OpenSmash.Avalonia\Core') }
+            Copy-Item $icon (Join-Path $work 'media\opensmash.ico') -Force
             Copy-Sources $work 'core', 'patcher'
             New-Item -ItemType Directory "$work\addon" -Force | Out-Null
             Copy-Sources "$work\addon" 'ui', 'integration'

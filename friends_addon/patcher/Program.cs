@@ -35,7 +35,8 @@ try
     // 1. the header's list of pages
     var pages = One(members.Where(m => m.Member is FieldDeclarationSyntax f && f.Declaration.Variables.Any(v => v.Identifier.Text == "HeaderPages")), "the field HeaderPages");
     var news = One(pages.Member.DescendantNodes().OfType<TupleExpressionSyntax>().Where(t => t.Arguments.Count == 2 && Str(t.Arguments[0].Expression) == "nav:news"), "NEWS in HeaderPages");
-    After(pages.File, news, ", (\"nav:friends\", \"FRIENDS\")");
+    var firstPage = pages.Member.DescendantNodes().OfType<TupleExpressionSyntax>().First();
+    Before(pages.File, firstPage, "(\"nav:friends\", \"HOME\"), ");
 
     // 2. which header page a view belongs to
     var of = One(members.Where(m => m.Member is MethodDeclarationSyntax { Identifier.Text: "HeaderPageOf" }), "the method HeaderPageOf");
@@ -87,6 +88,20 @@ try
     var hints = members.SelectMany(m => m.Member.DescendantNodes().OfType<SwitchExpressionArmSyntax>().Where(a => a.Pattern is ConstantPatternSyntax c && Str(c.Expression) == "news" && Str(a.Expression).Contains("ESC")).Select(a => (m.File, a))).ToList();
     if (hints.Count == 1) Before(hints[0].File, hints[0].a, "\"friends\" => \"\\u2191 \\u2193  CHOOSE     ENTER  JOIN     ESC  BACK\",\n                ");
 
+    // 10. the home draws the whole window: the header, the Discord card and the status line belong to the other pages
+    var whole = One(members.Where(m => m.Member is MethodDeclarationSyntax { Identifier.Text: "OnPaint" } d && Calls(d, "PaintHeader")), "the method that paints the header");
+    foreach (string part in new[] { "PaintHeader", "PaintDiscordCard", "PaintStatus" })
+        foreach (var call in whole.Member.DescendantNodes().OfType<ExpressionStatementSyntax>().Where(s => s.Expression is InvocationExpressionSyntax i && i.Expression.ToString() == part && s.Parent is BlockSyntax))
+            Before(whole.File, call, "if (_view != \"friends\") ");
+
+    // 11. BACK from a page that was opened from the home, and from the first one, leads home. Nice to have
+    if (members.Where(m => m.Member is MethodDeclarationSyntax { Identifier.Text: "GoBack", Body: not null }).ToList() is [var back] && members.Any(m => m.Member is FieldDeclarationSyntax f && f.Declaration.Variables.Any(v => v.Identifier.Text == "_navBack")))
+        Before(back.File, Body((MethodDeclarationSyntax)back.Member).Statements[0], "if (_navBack.Count == 0 && _view != \"friends\") { GoView(\"friends\"); _navBack.Clear(); return; }\n            ");
+
+    // 12. one launcher: a second one brings the first to the front instead of ending without a word. Nice to have
+    var second = files.SelectMany(f => f.Value.DescendantNodes().OfType<IfStatementSyntax>().Where(i => i.Condition.ToString() == "!createdNew" && i.Statement is ReturnStatementSyntax).Select(i => (File: f.Key, i))).ToList();
+    if (second is [var one2]) Before(one2.File, one2.i, "if (!createdNew) FriendsBoot.ShowOther();\n            ");
+
     foreach (var file in edits.GroupBy(x => x.File))
     {
         string text = files[file.Key].ToFullString();
@@ -95,7 +110,7 @@ try
         if (errors.Count > 0) throw new InvalidOperationException("the edited " + Path.GetFileName(file.Key) + " does not parse: " + errors[0]);
         File.WriteAllText(file.Key, text);
     }
-    var optional = new[] { "YuzuGameRunning", "ArenaGameRunningNow", "StartPlayCore", "_privatePlay", "_launchMode", "_startingPlay", "_gameProcess" };
+    var optional = new[] { "YuzuGameRunning", "ArenaGameRunningNow", "StartPlayCore", "_privatePlay", "_launchMode", "_startingPlay", "_gameProcess", "_padPressing", "StartPlay", "OpenPlayPage" };
     var names = members.SelectMany(m => m.Member switch
     {
         MethodDeclarationSyntax d => d.ParameterList.Parameters.All(p => p.Default != null) ? new[] { d.Identifier.Text } : Array.Empty<string>(),

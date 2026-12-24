@@ -604,6 +604,10 @@ namespace OpenSmash.Launcher
                     int asks = v.Recent.Count(r => r.Ask.Length > 0);
                     all.Add(new("fr:tab:1", "Recent Players", asks > 0 ? "Someone wants to be your friend" : "People you played with", asks > 0 ? asks + " new" : v.Recent.Count.ToString(), Glyph: "clock", Ink: Look.Red));
                     return ("Add Friend", all, "");
+                case ("more", _):
+                    foreach (var m in GameLibrary.More.Where(m => !_games.Any(o => o.Repo.Equals(m.Repo, StringComparison.OrdinalIgnoreCase) || o.Name == m.Name)))
+                        all.Add(new("fr:web:" + m.Repo, m.Name, m.Why, "Open", Glyph: "down", Ink: Look.Green));
+                    return ("Get More", all, "You have them all.");
                 case ("menu", _):
                     if (v.UpdateTo.Length > 0 || v.Update.Length > 0) all.Add(new("fr:update", v.Update switch { "checking" => "Checking for Updates...", "loading" => "Loading " + v.UpdatePercent + "%", "installing" => "Installing...", _ => "Update Friends to " + v.UpdateTo }, "Your friends and settings stay", "New", Glyph: "down", Ink: Look.Red));
                     all.Add(new("fr:voice", "Mic & Sound", "Choose your microphone and speakers", Glyph: "mic", Ink: Color.FromArgb(0, 137, 220)));

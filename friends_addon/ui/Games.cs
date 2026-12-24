@@ -248,7 +248,7 @@ namespace OpenSmash.Launcher
         void GameClick(string id)
         {
             if (id == "fr:gamescan") { LookForGames(true); return; }
-            if (id == "fr:gamemore") { _h.OpenPage("getmore"); return; }
+            if (id == "fr:gamemore") { _screen = "more"; _slide = 0; return; }
             if (id == "fr:gameadd")
             {
                 using var ask = new OpenFileDialog { Title = "Add a game", Filter = "Games|*.exe;*.lnk;*.xci;*.nsp", DereferenceLinks = false };

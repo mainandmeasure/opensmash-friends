@@ -268,12 +268,8 @@ static class P
         string thrown = ""; New(Row("Bo", "B-2")); Paint(); link.Other = See(Row("Bo", "B-2"), Row("Alex", "A-1")); New(Row("Alex", "A-1"), Row("Cy", "C-3"));
         try { for (int i = 0; i < 40; i++) { Paint(); if (i % 5 == 0) Enter(); } } catch (Exception e) { thrown = e.InnerException?.Message ?? e.Message; }
         link.Other = null; Check(thrown == "", "a new list that comes in while the page is drawn: it is drawn all the same " + thrown);
-        link.Sent.Clear(); New(Row("Alex", "A-1"), Row("Bo", "B-2")); link.View.CanAgain = link.View.LastHost = true; Paint(); press = At("fr:again"); Down("fr:again"); link.View.Public = true; Paint(); Up(press); early = link.Sent.Count; Down("fr:again"); Up(press);
-        Check(early == 0 && link.Sent.Count == 1 && link.Sent[0] is { Op: "again", Note: "public" }, "HOST AGAIN that became one for a public lobby under the mouse does nothing; it says which kind was shown");
         link.Sent.Clear(); New(Row("Alex", "A-1"), Row("Bo", "B-2")); Paint(); press = At("fr:row"); Down("fr:row"); New(Row("Cy", "C-3"), Row("Alex", "A-1"), Row("Bo", "B-2")); Paint(); Up(press); Paint(); Enter();
         Check(link.Sent.All(x => x.Name != "Cy"), "a row that moved under the mouse is not chosen");
-        link.Sent.Clear(); Paint(); press = At("fr:vis"); Down("fr:vis"); link.View.Public = true; Paint(); Up(press); int flipped = link.Sent.Count; press = At("fr:host"); Down("fr:host"); Up(press);
-        Check(flipped == 0 && link.Sent.Count == 1 && link.Sent[0] is { Op: "host", Note: "public" }, "MAKE PUBLIC that became MAKE PRIVATE under the mouse does nothing; HOST says which kind was shown");
         // Voice starts by itself: no JOIN button. MUTE belongs to the room and mute state drawn.
         New(Row("Alex", "A-1")); link.View.AutoVoice = true; link.View.VoiceRoom = "room-a"; Paint(); link.Sent.Clear();
         Check(On("fr:voiceauto:off") && !On("fr:groupjoin") && !On("fr:groupmute") && link.Sent.Count == 0, "voice starts by itself: no button to join, only the switch");

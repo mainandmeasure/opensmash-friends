@@ -152,7 +152,7 @@ namespace OpenSmash.Launcher
             _key = Pill("key", "", false, () => { _asksKey = !_asksKey; KeyText(); });
             KeyText();
             Turn("near", "Proximity voice: distance and direction in matches", tuned.Near != 0, on => { Voice.Tuned = Voice.Tuned with { Near = on ? 1 : 0 }; _save.Stop(); _save.Start(); });
-            Turn("funny", "Funny voices: high near the blast zones, and surprises", tuned.Funny != 0, on => { Voice.Tuned = Voice.Tuned with { Funny = on ? VoiceFx.Some : VoiceFx.Off }; _save.Stop(); _save.Start(); });
+            Turn("funny", "Funny voices: your friends sound funny in matches", tuned.Funny != 0, on => { Voice.Tuned = Voice.Tuned with { Funny = on ? VoiceFx.Some : VoiceFx.Off }; _save.Stop(); _save.Start(); });
             Turn("hear", "Hear myself, the way friends hear me (use a headset)", false, hear);
             Words("While knocked out you can listen. Your mic returns on respawn unless you muted it.", 12, Theme.Muted);
             Pill("privacy", "WINDOWS' MICROPHONE PERMISSION", false, () => open("ms-settings:privacy-microphone"));

@@ -82,12 +82,26 @@ static class NewsTests
         // ---- the jokes
         var j = new VoiceFx(); var seen = new List<VoiceFx.Joke>();
         void Pass(Near.Scene s, int frames, int level = VoiceFx.All) { for (int i = 0; i < frames; i++) { now += 20; j.Look(s with { }, 1, level, now); var pcm = Tone(ref turn, 300); j.Apply(pcm); if (seen.Count == 0 || seen[^1] != j.Now) seen.Add(j.Now); } }
-        Pass(At(0), 5); Pass(At(0, silent: 2), 20); Pass(At(0, stocks: 2), 120);
+        Pass(At(0), 5); Pass(At(0, silent: 2), 20); Pass(At(0, stocks: 2), 140);
         Check(seen.SequenceEqual(new[] { VoiceFx.Joke.None, VoiceFx.Joke.Broadcast, VoiceFx.Joke.Arcade, VoiceFx.Joke.None }), "back from a lost stock: " + string.Join(" ", seen));
-        seen.Clear(); Pass(At(0, others: 0), 200); Check(seen.Contains(VoiceFx.Joke.Megaphone) && j.Now == VoiceFx.Joke.None, "who wins sounds like an announcer for three seconds: " + string.Join(" ", seen));
+        seen.Clear(); j = new VoiceFx(); Pass(At(0), 5); Pass(At(0, others: 0), 200); Check(seen.Contains(VoiceFx.Joke.Megaphone) && j.Now == VoiceFx.Joke.None, "who wins sounds like an announcer for three seconds: " + string.Join(" ", seen));
         seen.Clear(); j = new VoiceFx(); for (int i = 0; i < 60; i++) Pass(At(i % 10 < 5 ? i % 5 * 20 : 100 - i % 5 * 20), 3); Check(seen.Contains(VoiceFx.Joke.Panic), "running to and fro: panic, on ALL: " + string.Join(" ", seen.Distinct()));
         seen.Clear(); j = new VoiceFx(); for (int i = 0; i < 60; i++) Pass(At(i % 10 < 5 ? i % 5 * 20 : 100 - i % 5 * 20), 3, VoiceFx.Some); Check(!seen.Contains(VoiceFx.Joke.Panic), "not on ON");
         seen.Clear(); j = new VoiceFx(); Pass(At(0, stocks: 1, players: 4), 30); Check(seen[^1] == VoiceFx.Joke.Walkie, "the last stock of three or more: walkie-talkie, on ALL");
+        // (what they say comes later than what happened)
+        seen.Clear(); j = new VoiceFx(); Pass(At(0), 5); Pass(At(0, silent: 2), 20);
+        for (int i = 0; i < 250; i++) { now += 20; j.Look(At(0, stocks: 2) with { }, 1, VoiceFx.All, now); }
+        Check(j.Now == VoiceFx.Joke.None, "silent after a lost stock: nothing is used up"); Pass(At(0, stocks: 2), 10); Check(j.Now == VoiceFx.Joke.Broadcast, "the first words after it, five seconds later, have the joke");
+        j = new VoiceFx(); seen.Clear(); Pass(At(0), 5); now += 20; j.Look(At(0, others: 0), 1, VoiceFx.All, now); for (int i = 0; i < 150; i++) { now += 20; j.Look(Near.Scene.None, 1, VoiceFx.All, now); }
+        Pass(Near.Scene.None, 5); Check(j.Now == VoiceFx.Joke.Megaphone, "who wins has the announcer's voice also when they speak at the results");
+        List<VoiceFx.Joke> Talks(int level, int frames, Near.Scene s, int luck) { j = new VoiceFx(new Random(luck)); seen.Clear(); Pass(s, frames, level); return seen.Where(x => x != VoiceFx.Joke.None).ToList(); }
+        int[] all = Enumerable.Range(1, 20).Select(n => Talks(VoiceFx.All, 3000, At(0), n).Count).ToArray(), some = Enumerable.Range(1, 20).Select(n => Talks(VoiceFx.Some, 3000, At(0), n).Count).ToArray();
+        Check(all.Min() >= 2 && all.Max() <= 5 && some.Min() >= 1 && some.Max() <= 2, $"a minute of talk in a fight: {all.Min()} to {all.Max()} surprises on ALL, {some.Min()} to {some.Max()} on ON");
+        Check(Enumerable.Range(1, 20).SelectMany(n => { var t = Talks(VoiceFx.All, 6000, At(0), n); Check(t.Zip(t.Skip(1)).All(x => x.First != x.Second), "never the same surprise twice in a row"); return t; }).Distinct().Count() == 6, "every surprise comes up");
+        Check(Talks(VoiceFx.Off, 3000, At(0), 1).Count == 0 && Talks(VoiceFx.All, 3000, Near.Scene.None, 1).Count == 0, "no surprises when it is off, and none outside a fight");
+        j = new VoiceFx(new Random(5)); double low = 1000, high = 0; var part = new List<short>();
+        for (int i = 0; i < 60000; i++) { now += 20; j.Look(At(0) with { }, 1, VoiceFx.All, now); var pcm = Tone(ref turn, 300); j.Apply(pcm); if (j.Now is VoiceFx.Joke.Tiny or VoiceFx.Joke.Giant && Math.Abs(j.Semitones) > 6.9) part.AddRange(pcm); else if (part.Count > 8000) { double hz = Pitch(part); (low, high) = (Math.Min(low, hz), Math.Max(high, hz)); part.Clear(); } else part.Clear(); }
+        Check(low is > 185 and < 215 && high is > 450 and < 500, $"a tiny and a giant voice: 300 becomes {high} and {low}");
         bool loud = true; j = new VoiceFx(); var random = new Random(3);
         for (int i = 0; i < 800; i++) { now += 20; j.Look(At(random.Next(-260, 260), random.Next(-160, 220), (byte)random.Next(0, 4), random.Next(4) == 0 ? 2 : 0), 1, VoiceFx.All, now); var pcm = new short[VoiceCodec.Samples]; Array.Fill(pcm, i % 2 == 0 ? short.MaxValue : short.MinValue); try { j.Apply(pcm); } catch (Exception e) { loud = false; Console.WriteLine(e); break; } }
         Check(loud, "the loudest sound in a wild fight breaks nothing");

@@ -206,14 +206,18 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
     if (drawn) InterlockedExchange(&hud->drawn_at, (LONG)(now | 1));
 }
 
-/* A frame's last pane is known from the frame before it. (A pane that comes again does not say that the next has begun: some are
- * drawn twice in one.) */
+/* A frame's last pane is known from the frames before it. (A pane that comes again does not say that the next has begun: some are
+ * drawn twice in one.) The end of a frame is said on another thread than its panes are drawn on: on a busy computer it comes in the
+ * midst of them, or two frames' panes come between two ends. So one odd frame does not choose another pane, and ours are drawn as
+ * often as the chosen one's turn comes. */
 static volatile LONG hud_frame;
 static HookOrig frame_o;
 static int frame_id;
 static SRWLOCK hud_turn = SRWLOCK_INIT;   /* the end of a frame is said on another thread than its panes are drawn on */
 static uint64_t hud_last, hud_host;
 static int hud_lasts, hud_hosts;   /* which time in its frame that was */
+static uint64_t hud_next;          /* another pane was the last one: how often in a row */
+static int hud_nexts, hud_streak, hud_seen, hud_unseen;   /* seen: the chosen one was drawn in this frame; unseen: frames without it */
 static struct { uint64_t pane; LONG frame; int times; } hud_panes[1024];   /* how often each was drawn in this frame, also with others between */
 static volatile LONG hud_began;     /* the frame at which the buffers were begun to be watched (anew) */
 static volatile LONG hud_busy;
@@ -224,7 +228,9 @@ static int hud_times(uint64_t pane) {
     }
     return 0;
 }
-static int hud_wanted(void) { return hud && hud->count > 0 && (uint32_t)GetTickCount64() - (uint32_t)hud->there_at < 3000; }
+/* (signed: the companion's clock can be a moment ahead of this one, which is not three seconds of silence) */
+static int hud_there(void) { return (int32_t)((uint32_t)GetTickCount64() - (uint32_t)hud->there_at) < 3000; }
+static int hud_wanted(void) { return hud && hud->count > 0 && hud_there(); }
 #ifdef OSF_DEV
 #define HUD_COUNT(i) InterlockedIncrement(&hud->spare[i])
 static LONG hud_listed;
@@ -258,7 +264,8 @@ static void show(Ctx *c, void *user) {
     HUD_COUNT(2);
     AcquireSRWLockExclusive(&hud_turn);
     hud_lasts = hud_times(args[0]); hud_last = args[0];
-    int now = args[0] == hud_host && hud_lasts == hud_hosts && hud_frame - hud_began >= 6;   /* (first how far the game fills each buffer) */
+    if (args[0] == hud_host) hud_seen = 1;
+    int now = args[0] == hud_host && hud_hosts > 0 && hud_lasts % hud_hosts == 0 && hud_frame - hud_began >= 6;   /* (first how far the game fills each buffer) */
     ReleaseSRWLockExclusive(&hud_turn);
     if (now && !InterlockedExchange(&hud_busy, 1)) {
         uint64_t keep[32 + 64];   /* the game goes on as if only its own pane had been drawn */
@@ -275,8 +282,16 @@ static void frame(Ctx *c, void *user) {   /* the game's own end of a frame */
     if (hud->spare[4]) { char line[60]; snprintf(line, sizeof line, "hud %lu FRAME %ld", GetCurrentThreadId(), hud_frame); api->log(line); }
 #endif
     AcquireSRWLockExclusive(&hud_turn);
-    if (hud_last) { hud_host = hud_last; hud_hosts = hud_lasts; }
-    hud_last = 0; hud_frame++;
+    if (hud_last) {   /* (a frame without panes says nothing) */
+        hud_unseen = hud_seen ? 0 : hud_unseen + 1;
+        if (hud_last == hud_host && hud_lasts == hud_hosts) hud_streak = 0;
+        else {
+            hud_streak = hud_last == hud_next && hud_lasts == hud_nexts ? hud_streak + 1 : 1;
+            hud_next = hud_last; hud_nexts = hud_lasts;
+            if (hud_streak >= 3 || hud_unseen >= 2 || !hud_host) { hud_host = hud_last; hud_hosts = hud_lasts; hud_streak = hud_unseen = 0; }
+        }
+    }
+    hud_last = 0; hud_seen = 0; hud_frame++;
     ReleaseSRWLockExclusive(&hud_turn);
     frame_o(c);
     (void)user;
@@ -317,8 +332,8 @@ static DWORD WINAPI hud_watch(void *user) {
         none = phase ? 0 : none + 1;
         if (none && none < 4) phase = hud->phase;   /* (one look that failed is not the end of a match) */
         if (phase != hud->phase) { hud->phase_at = (LONG)((uint32_t)GetTickCount64() | 1); InterlockedExchange(&hud->phase, phase); }
-        if (hud->held_since && (uint32_t)GetTickCount64() - (uint32_t)hud->held_at > 200) hud->held_since = 0;   /* (its controller is gone) */
-        LONG asks = hud->asks && (uint32_t)GetTickCount64() - (uint32_t)hud->there_at < 3000;
+        if (hud->held_since && (int32_t)((uint32_t)GetTickCount64() - (uint32_t)hud->held_at) > 200) hud->held_since = 0;   /* (its controller is gone) */
+        LONG asks = hud->asks && hud_there();
         if (hud_pad_id && asks != padding) { padding = asks; hud->held_since = 0; if (asks) api->enable(hud_pad_id); else api->remove(hud_pad_id); }
         LONG want = hud_wanted();
         if (InterlockedExchange(&show_on, want) != want) { if (want) { memset(hud_filled, 0, sizeof hud_filled); hud_began = hud_frame; api->enable(unmap_id); api->enable(frame_id); api->enable(show_id); } else { api->remove(show_id); api->remove(frame_id); api->remove(unmap_id); } }

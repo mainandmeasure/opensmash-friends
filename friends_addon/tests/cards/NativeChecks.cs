@@ -36,6 +36,7 @@ public static class NativeChecks
                     if (command.Op == "sound") View.Sound = !View.Sound;
                     if (command.Op == "join") View.Message = "No current arena";
                     return null;
+                case "Lines": return new List<(string, string)>();
                 default: throw new InvalidOperationException();
             }
         }
@@ -45,6 +46,15 @@ public static class NativeChecks
     {
         const BindingFlags instance =
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        var hud = app.GetType("OpenSmash.Launcher.GameHud")!;
+        const BindingFlags fixedOnes = BindingFlags.Static | BindingFlags.NonPublic;
+        object Hud(string name, params object[] with) => hud.GetMethod(name, fixedOnes)!.Invoke(null, with)!;
+        (float X, float Y, float Wide)? Icon(int present, int seat) => ((float, float, float)?)Hud("Icon", present, seat);
+        check(Icon(0b11, 0) is (-494, -427, 120) && Icon(0b11, 1) is (246, -427, 120) && Icon(0b100001, 5) == Icon(0b11, 1), "The voice bars: on the two fighters' pictures, whatever their numbers");
+        check(Icon(0b1, 0) == null && Icon(0b11, 2) == null && Icon(0b11, -1) == null && Icon(0x1ff, 8) == null && Icon(0xff, 7) is (771, -452, 78), "The voice bars: nowhere for who is not in the match");
+        check(Enumerable.Range(2, 7).All(n => Enumerable.Range(0, n).Select(i => Icon((1 << n) - 1, i)!.Value.X).Aggregate((Last: -961f, Ok: true), (a, x) => (x, a.Ok && x > a.Last && x < 960)).Ok), "The voice bars: left to right for two to eight fighters");
+        check((string)Hud("PadOf", "[input] player 1: \"A (B) Pad\" (xboxone, GUID 03)\n[input] player 2: \"C\" (ps4, GUID 04)\n[input] player 1: \"D\" (ps5, GUID 05, x)\n") == "ps5" && (string)Hud("PadOf", "") == "", "The controller of player 1, by the game's log");
+        check((((string, string))Hud("MinusOf", "xboxone")).Item1 == "VIEW" && (((string, string))Hud("MinusOf", "switchpro")).Item1 == "", "The real button in the Discord question");
         var menuType = app.GetType("OpenSmash.Launcher.NativeMenu");
         var hostType = app.GetType("OpenSmash.Launcher.IGameMenuHost");
         var ctor = hostType == null ? null :
@@ -254,8 +264,7 @@ public static class NativeChecks
 
                     stage = "Exercise the help, add, voice, settings, chat, and lobby pages";
                     Back();
-                    Choose("watch");
-                    Record(Header()[4].Contains("green stands", StringComparison.Ordinal),
+                    Record(Header()[3].Contains("green stands", StringComparison.Ordinal),
                         "Show watch instructions");
                     Back();
                     Choose("add");
@@ -312,14 +321,12 @@ public static class NativeChecks
                     Choose("lobby");
                     Title("Lobby");
                     Command(ActionFor("Open a Lobby"), "host", "private");
-                    Command(ActionFor("Classic Lobby"), "classic");
+                    Record(!HasAction("Classic Lobby"), "Friends play in Battle Arenas: no Local Wireless lobby here");
                     host.View.Running = "private";
-                    string classic = ActionFor("Classic Lobby"), rehost = ActionFor("New Lobby");
+                    string rehost = ActionFor("New Lobby");
                     host.View.GameRevision++;
-                    NoCommand(() => Choose(classic), "Ignore a stale classic replacement");
                     _ = Page();
                     NoCommand(() => Choose(rehost), "Ignore a stale arena replacement after refresh");
-                    Command(ActionFor("Classic Lobby"), "classic");
                     host.View.Running = "";
                     host.View.CanAgain = true;
                     string again = ActionFor("Last Lobby");
@@ -388,19 +395,16 @@ public static class NativeChecks
                     Record(Row(ActionFor("P2"))[3] == "Friend", "Show friend after acceptance");
                     bool online = v.Online;
                     v.Online = true;
-                    saved.State = "HOST";
+                    saved.State = "IN AN ARENA";
                     Open();
+                    const string arena = "go:SEQUENCE_ONLINE_MELEE_ROOM";   // (menu.lua takes it from there)
+                    Choose("fP2");
+                    Record(Row(arena) is [_, _, "Join", "their arena", ..] && !HasAction("Join their lobby") && Page().Count(l => l[0] == "R" && l[2] == "Join") == 1, "A friend's arena: the game's own menu leads there");
+                    NoCommand(() => Choose(arena), "The game's own menu needs no command");
+                    Back();
                     Choose("more");
-                    Choose("arenas");
-                    Title("Friends' Arenas");
-                    string play = ActionFor("P2");
-                    saved.Pending = true;
-                    NoCommand(() => Choose(play), "Reject changed arena");
-                    Record(HasAction("No open arenas"), "Hide pending hosts");
-                    saved.Pending = false;
-                    Command(ActionFor("P2"), "join", "arena");
-                    Press("key", "Y", ActionFor("P2"));
-                    Record(host.Commands[^1].Note == "arenawatch" && host.Commands[^1].Code == row.Code, "Watch selected arena");
+                    Record(Row(arena)[2] == "Battle Arenas" && Page().All(l => l[1] != "arenas"), "No arena list beside the game's own");
+                    Back();
                     v.Message = "";
                     v.Online = online;
                     v.Friends.Clear();
@@ -591,15 +595,6 @@ public static class NativeChecks
 
                     v.Friends.Add(p2);
                     Back();
-                    p2.State = "HOST";
-                    p2.Place = 2;
-                    p2.Away = true;
-                    Record(HasAction("P2"), "Away hosts still offer a spectator join");
-                    Select("P2");
-                    Record(Header()[4] == "No current arena", "Show the engine's join rejection");
-                    string watch = ActionFor("P2");
-                    p2.State = "";
-                    NoCommand(() => Choose(watch), "When hosting ends a stale Watch is ignored");
                     p2.Place = 1;
                     p2.Away = false;
                     Choose("cheers");

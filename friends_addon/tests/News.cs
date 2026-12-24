@@ -123,6 +123,22 @@ static class NewsTests
         for (int i = 0; i < 4; i++) Beat(); bool met = va.Names == "B" && va.Gone(200, 5000).Count == 0; cut = true; Thread.Sleep(260); Beat();
         Check(met && va.Gone(200, 5000) is [{ Met: true }] && new LobbyVoice((_, _) => { }).Gone(0, 0).Count == 0, "arena voice: who vanished without a word is known by their silence"); va.Dispose(); vb.Dispose();
 
+        // ---- the game's own Friends' Arenas
+        string one = "[net] joined the lobby on 203.0.113.5:5 as 10.13.0.7 (lobby code smash)\n", two = "[net] joined the lobby on 203.0.113.6:5 as 10.13.0.7 (lobby code smash)\n";
+        Check(SmashList.LobbyOf("") == "" && SmashList.LobbyOf(one).Length == 16 && SmashList.LobbyOf(one) == SmashList.LobbyOf("x\n" + one.Replace("0.7", "0.9")) && SmashList.LobbyOf(one + two) == SmashList.LobbyOf(two) && SmashList.LobbyOf(one) != SmashList.LobbyOf(two)
+            && SmashList.LobbyOf(one) != SmashList.LobbyOf(one.Replace("smash)", "other)")), "arenas: the lobby server and code of a game, by its log; the last one counts");
+        Check(SmashList.Read("65536|" + SmashList.LobbyOf(one)) is (65536, _) && new[] { "", "-", "0|" + SmashList.LobbyOf(one), "99999999999|0123456789ABCDEF", "1|0123456789abcdef", "1|0123456789ABCDEF\n", "-1|0123456789ABCDEF" }.All(w => SmashList.Read(w) == null), "arenas: only a whole message counts");
+        string shown = SmashList.Text(new[] { ("Al", 2, 65536u), ("Bo\nf 1", 0, 0u) }), al = SmashList.IdOf("al").ToString("x16");
+        Check(shown == $"f {al} 2 Al\na {al} 65536\nf {SmashList.IdOf("Bo\nf 1"):x16} 0 Bo f 1\n" && Encoding.UTF8.GetByteCount(SmashList.Text(Enumerable.Range(0, 400).Select(i => (new string('é', 24) + i, 2, uint.MaxValue)))) < SmashList.Room, "arenas: the list for the game, one line each, and it fits");
+        if (OperatingSystem.IsWindows())
+        {
+            int no = 900000 + Random.Shared.Next(90000);
+            Check(!SmashList.Write(no, shown), "arenas: a game without the list is left alone");
+            using var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew("Local\\osf_list_" + no, 65536); using var see = map.CreateViewAccessor();
+            see.Write(0, 0x314C534F);
+            Check(SmashList.Write(no, shown) && SmashList.Write(no, shown) && see.ReadInt32(4) == 4 && see.ReadInt32(12) == Encoding.UTF8.GetByteCount(shown) && see.ReadByte(20) == 'f', "arenas: written whole");
+        }
+
         if (soundOnly) { Console.WriteLine(_bad == 0 ? "news: all passed" : "news: " + _bad + " FAILED"); return _bad == 0 ? 0 : 1; }
 
         // ---- one PC and others beside it

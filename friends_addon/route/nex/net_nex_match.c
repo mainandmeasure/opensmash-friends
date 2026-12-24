@@ -565,6 +565,22 @@ static uint32_t mm_find_by_gid(NexServer *s, NexConn *c, NexIn *in, NexOut *out)
     encode_session(s, out, ms, has_pid(ms, c->pid));
     return 0;
 }
+/* 48 FindMatchmakeSessionByGatheringId (OpenSmash Friends): a list of numbers (request main+0x24fd10), answered like 52 with a list
+ * of sessions (parser main+0x253820); an arena that is gone is left out. Without an answer the game says goodbye to the server. */
+static uint32_t mm_find_by_gids(NexServer *s, NexConn *c, NexIn *in, NexOut *out) {
+    uint32_t n = ni_u32(in), k = 0;
+    if (in->err || n > MAX_FOUND) return NEX_EINVAL;
+    NexSession **found = nex_tmp(&s->arena, sizeof *found * (size_t)(n + 1));
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t gid = ni_u32(in);
+        if (in->err) return NEX_EINVAL;
+        NexSession *ms = get(s, gid);
+        if (ms) found[k++] = ms;
+    }
+    no_u32(out, k);
+    for (uint32_t i = 0; i < k; i++) encode_session(s, out, found[i], has_pid(found[i], c->pid));
+    return 0;
+}
 static uint32_t mm_update_part(NexServer *s, NexConn *c, NexIn *in, NexOut *out) {
     (void)out;
     NexIn p = ni_struct(in, NULL);
@@ -904,6 +920,7 @@ NexHandler nex_match_handler(uint32_t protocol, uint32_t method) {
         case 36: return mm_generate_password;
         case 37: return mm_clear_password;
         case 41: case 49: return mm_find_by_gid;
+        case 48: return mm_find_by_gids;
         case 44: return mm_update_part;
         case 58: return mm_58;
         case 55: return ar_arena_id;

@@ -124,6 +124,7 @@ namespace OpenSmash.Launcher
             internal object? Binding;        // what was typed
         }
 
+        const string Arena = "go:SEQUENCE_ONLINE_MELEE_ROOM";   // (route\\menu.lua: "go:" and the name of one of the game's own menus)
         static readonly string[] Quick = { "GG!", "One more?", "Get rekt!", "Too easy", "Invite me", "Lag?", "Back in 2 minutes", "Last one" };
         static readonly (string Name, string Text, string Icon)[] Cheers =
         {
@@ -336,7 +337,7 @@ namespace OpenSmash.Launcher
             {
                 "listen" => "Listen Through", "cheers" => "Choose a Friend",
                 "cheer" => "React or Award",
-                "arenas" => "Friends' Arenas", "friends" => "Friends", "friend" or "quick" or "player" => Page[(Page.IndexOf(':') + 1)..], "lobby" => "Lobby", "voice" => "Voice Chat", "chat" => "Chat on Screen", "settings" => "Settings",
+                "friends" => "Friends", "friend" or "quick" or "player" => Page[(Page.IndexOf(':') + 1)..], "lobby" => "Lobby", "voice" => "Voice Chat", "chat" => "Chat on Screen", "settings" => "Settings",
                 "recent" => "Recent Players", "steam" => "Steam Friends", "blocked" => "Blocked", "setup" => "Best Setup", "help" => "How It Works", "hangout" => "Hang Out", "tourney" => "Tourney", "add" => "Add a Friend", _ => "Friends",
             };
             static string One(string s) => FriendWords.Plain(s.Replace('\x1f', ' ').Replace('\n', ' ').Replace('\r', ' '));
@@ -459,7 +460,7 @@ namespace OpenSmash.Launcher
         async void Sure(string text, Action yes) { if ((await Ask(new FriendsAsk { Text = text })).Yes) { yes(); Show(); } }
 
         static string Short(FriendRow f) => f.Pending ? "Request sent" : f.Unread > 0 ? f.Unread + (f.Unread == 1 ? " new message" : " new messages")
-            : f.State.StartsWith("HOST") ? "In a lobby" : f.Doing == "In Mario Kart" ? f.Doing : f.Game.Length > 0 ? f.Game : f.Place == 3 ? "Offline" : f.Place == 2 ? "Away" : "Online";
+            : f.State.StartsWith("HOST") ? "In a lobby" : f.State == "IN AN ARENA" ? "In a Battle Arena" : f.Doing == "In Mario Kart" ? f.Doing : f.Game.Length > 0 ? f.Game : f.Place == 3 ? "Offline" : f.Place == 2 ? "Away" : "Online";
 
         List<Tile> Tiles()
         {
@@ -644,7 +645,8 @@ namespace OpenSmash.Launcher
                     else if (v.Call == "Ringing") CallButton("answercall", "Answer", "their call");
                     else CallButton("hang", "Hang Up", v.Call);
                     Add("quick", "Quick Message", "", "Ready-made ones", "\uE945", () => Go("quick:" + who));
-                    if (!it.State.StartsWith("HOST")) Add("join", "Join", "their lobby", "Asks them for the way in", "\uE8AF", () => Friend("join", who));
+                    if (!it.State.StartsWith("HOST") && it.State != "IN AN ARENA") Add("join", "Join", "their lobby", "Asks them for the way in", "\uE8AF", () => Friend("join", who));
+                    if (it.State == "IN AN ARENA") Add(Arena, "Join", "their arena", "Choose Join Arena, then Friends' Arenas", "\uE8AF");
                     Add("fav", it.Favorite ? "Favorite" : "Not a Favorite", "", "Favorites are first on the list", it.Favorite ? "\uE735" : "\uE734", () => Friend("favorite", who));
                     if (it.AddSteam) Add("steamadd", "Add on Steam", "", "Steam asks you in a window of its own", "\uE8FA", () => Friend("steamadd", who));
                     Add("remove", "Remove", "", "You leave each other's list", "\uE74D", () => Sure("Remove " + who + " from your friends?", () => { Friend("remove", who); Back(); }));
@@ -714,15 +716,14 @@ namespace OpenSmash.Launcher
                             var tile = Add("", label, line, help, "\uE7F6", () =>
                             {
                                 if (Lobby(_host.View) != shown) { _said = "The lobby changed. Check it again."; return; }
-                                Say(op, op == "classic" ? "" : "private");
+                                Say(op, "private");
                             });
                             Bind(tile, (op, shown));
                         }
                         if (v.Running.Length > 0)
                             Host("rehost", "New Lobby", "Battle Arenas", "Close this lobby and open a new one. Everyone disconnects.");
                         else
-                            Host("host", "Open a Lobby", "Battle Arenas", "Choose Create Arena, then Public. Only this private lobby sees it.");
-                        Host("classic", "Classic Lobby", "Local Wireless", "Play with friends on 3.3. No spectators. Replaces an open lobby.");
+                            Host("host", "Open a Lobby", "Battle Arenas", "Then Create Arena. Friends find it under Join Arena, Friends' Arenas");
                     }
                     if (v.CanAgain && v.Running.Length == 0 && !v.Starting && !(v.LastHost && v.Public))
                     {
@@ -777,7 +778,7 @@ namespace OpenSmash.Launcher
                     Device("speakers", "Headset", false);
                     Amount("out", "Friends' Volume", tuned.Speakers, 300, 25, "\uE767", (t, n) => t with { Speakers = n });
                     Amount("in", "Mic Volume", tuned.Microphone, 300, 25, "\uE720", (t, n) => t with { Microphone = n });
-                    Add("sense", "Sends My Voice", tuned.Sense >= 100 ? "Always" : tuned.Sense > 65 ? "Quiet speech too" : tuned.Sense >= 35 ? "When I talk" : "When I talk loudly", "How loud you must be", "\uE9D9", () => { int s = Voice.Tuned.Sense; Voice.Tuned = Voice.Tuned with { Sense = s >= 100 ? 20 : s > 65 ? 100 : s >= 35 ? 80 : 50 }; Keep(); });
+                    Add("sense", "Sends My Voice", tuned.Sense >= 100 ? "Always" : tuned.Sense > 65 ? "Quiet speech too" : tuned.Sense >= 35 ? "When I talk" : "When I talk loudly", "How loud you must be", "\uE720", () => { int s = Voice.Tuned.Sense; Voice.Tuned = Voice.Tuned with { Sense = s >= 100 ? 20 : s > 65 ? 100 : s >= 35 ? 80 : 50 }; Keep(); });
                     Add("near", "Proximity", tuned.Near != 0 ? "On" : "Off", "In a fight far away friends are quieter, and left or right of you", "\uE81D", () => { Voice.Tuned = Voice.Tuned with { Near = Voice.Tuned.Near == 0 ? 1 : 0 }; Keep(); });
                     Add("discordmic", "Discord Mic", v.DiscordMic switch { DiscordMute.Auto => "Off in matches", DiscordMute.Off => "Stays on", _ => "Asks" }, v.DiscordMic switch { DiscordMute.Auto => "Muted in every match by itself, on again after it. Discord's own button does not show it", DiscordMute.Off => "Friends does nothing with it", _ => "Before a match you can mute it with the - button. On again after it" }, "\uE720", () => Say("discordmic"));
                     Add("funny", "Funny Voices", v.Funny switch { 0 => "Off", 1 => "On", _ => "All of it" }, v.Funny switch { 0 => "", 1 => "High near the blast zones, and some surprises", _ => "Everything, also panic and walkie-talkie" }, "\uE76E", () => Say("funny"));
@@ -900,8 +901,8 @@ namespace OpenSmash.Launcher
                         if (!copy.Undo()) { _said = "No result to undo."; return; }
                         KeepCup(copy);
                     });
-                    Add("arenas", "Friends' Arenas", "", "Join a friend to play or watch", "\uE7B3", () => Go("arenas"));
-                Add("lobby", "My Lobby", "", "Open or invite from your lobby", "\uE7F6", () => Go("lobby"));
+                    Add(Arena, "Battle Arenas", "", "The game's own. Friends' arenas are under Join Arena", "\uE7B3");
+                    Add("lobby", "My Lobby", "", "Open or invite from your lobby", "\uE7F6", () => Go("lobby"));
                     Add("reset", "New Tourney", "", "Clear the local bracket", "\uE74D", () => Sure("Clear this bracket and all its scores?", () => KeepCup(null)));
                     foreach (var player in cup.Players) Add("place" + tiles.Count, player, cup.Places.TryGetValue(player, out int place) ? "#" + place : cup.Eliminated(player) ? "Out" : "In play", cup.Next(player));
                     break;
@@ -918,13 +919,9 @@ namespace OpenSmash.Launcher
                             () => { ListenSlot = slot; Back(); });
                     }
                     break;
-                case "arenas":
-                    Arenas(true);
-                    if (tiles.Count == 0) Add("empty", "No open arenas", "Back", "Friends hosting a lobby appear here.", "\uE72B", Back);
-                    break;
                 case "hangout":
                 {
-                    _sub = "watch, talk and cheer";
+                    _sub = "In an arena, move your token to the green stands to watch";
 
                     RoomControls();
 
@@ -933,19 +930,6 @@ namespace OpenSmash.Launcher
                     Add("cheers", "React or Award", "",
                         "Choose an online friend and a message",
                         "\uE735", () => Go("cheers"));
-
-                    Arenas(false);
-
-                    Add("watch", "How to Watch", "Spectator Stands",
-                        "Press A on your token. Move it to the green stands and press A again. Move back to the ring to play.",
-                        "\uE7B3",
-                        () => _said =
-                            "Pick up your token with A, move it to the green stands and press A again.");
-
-                    Add("arenas", "Friends' Arenas", "", "Join a friend to play or watch", "\uE7B3", () => Go("arenas"));
-                Add("lobby", "My Lobby", "",
-                        "Create a Battle Arena or invite friends",
-                        "\uE7F6", () => Go("lobby"));
 
                     Add("tourney", "Tourney", "",
                         "Run a bracket and record results on this PC",
@@ -1060,38 +1044,10 @@ namespace OpenSmash.Launcher
                 var card = Friends.ReadCard(text);
                 if (card.Code.Length == 0) _said = "That is no friend code. Your friend finds theirs on this page: My Code."; else Take(card.Name, card.Code, card.Steam);
             }
-            void Arenas(bool play)
-            {
-                foreach (var f in v.Friends.Where(f =>
-                    EligibleFriend(v, f.Name, f.Code, watching: true)))
-                {
-                    string name = f.Name;
-                    string code = f.Code;
-
-                    void Join(string mode)
-                    {
-                        var now = _host.View;
-
-                        if (!EligibleFriend(now, name, code, watching: true))
-                        {
-                            _said = "That lobby changed. Check it again.";
-                            return;
-                        }
-
-                        _host.Do(new FriendsCommand { Op = "join", Name = name, Code = code, Note = play ? "arena" + mode : mode });
-                    }
-                    var watch = Person("", f, play ? "A: Play   Y: Watch" : "Join to watch",
-                        "To watch, move your token to the green Spectator Stands.",
-                        () => Join(play ? "" : "watch"));
-                    if (play) watch.More = () => Join("watch");
-
-                    Bind(watch, ("watch", play, name, code));
-                }
-            }
             void AddPages()
             {
                 Add("add", "Add a Friend", "", "From who you just played with, Steam, or by their code", "\uE8FA", () => Go("add"));
-                Add("arenas", "Friends' Arenas", "", "Join a friend to play or watch", "\uE7B3", () => Go("arenas"));
+                Add(Arena, "Battle Arenas", "", "The game's own. Friends' arenas are under Join Arena", "\uE7B3");
                 Add("lobby", "My Lobby", v.Running.Length > 0 ? "is open" : "", "A private one, with the good connection", "\uE7F6", () => Go("lobby"));
                 Add("voice", "Voice Chat", _host.Muted is { } m ? m ? "Muted" : "On" : "", "Microphone, volume, proximity, funny voices", "\uE720", () => Go("voice"));
                 Add("hangout", "Hang Out", "", "Watch your friends play, and talk", "\uE7B3", () => Go("hangout"));

@@ -4,6 +4,7 @@
 #nullable enable
 using System.Diagnostics;
 using System.Drawing;
+using System.Text.RegularExpressions;
 using System.Runtime.InteropServices;
 using OpenSmash.FriendsCore;
 
@@ -141,7 +142,7 @@ namespace OpenSmash.Launcher
             };
             _kartTimer.Start();
             _gameMenu = new NativeMenu(this, FriendsPlace.Folder);
-            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, () => _engine.Data.DiscordMic, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows);
+            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, () => _engine.Data.DiscordMic, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad);
             _front.Tick += (s, e) => Front();
             if (!Quiet) { _front.Start(); _switched = (_, _, _, _, _, _, _) => Front(); _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
@@ -597,30 +598,45 @@ namespace OpenSmash.Launcher
         VoiceForm? _voiceForm;
         readonly Near _near = new();   // proximity voice
         (int Game, int Mark) _portTold;
-        List<(string Name, int Level)> HudRows(int game, bool arena)
+        /// <summary>what player 1 holds: "" when the game's log does not say, or when its buttons were changed by hand</summary>
+        string Pad()
         {
-            var rows = new List<(string, int)>();
+            try
+            {
+                string own = GameStart.Setting(_root, "controllers.ini");
+                var set = Regex.Matches(own, @"^MINUS[ \t]*=[ \t]*(\w+)", RegexOptions.Multiline);   // (the first is the keyboard's)
+                if (set.Count > 1) return "";
+                using var log = new StreamReader(new FileStream(Path.Combine(_root, "build", "play.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+                string kind = GameHud.PadOf(log.ReadToEnd());
+                return kind.Length == 0 && Regex.IsMatch(own, @"^keyboard_player[ \t]*=[ \t]*1", RegexOptions.Multiline) && set.Count == 1 && set[0].Groups[1].Value == "Backspace" ? "keyboard" : kind;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; }
+        }
+
+        List<(string Name, int Level, int Slot)> HudRows(int game, bool arena)
+        {
+            var rows = new List<(string, int, int)>();
             if (arena)
             {
                 if (_gameMenu?.Open != true && _engine.ArenaVoice(game) && _engine.Group is { } room)
                 {
-                    if (room.Muted || _voice is { Muted: true }) rows.Add(("You", -1));
-                    else if (_voice is { Speaking: true, MicrophoneLost: false } mic) rows.Add(("You", Math.Max(1, mic.Level)));
+                    if (room.Muted || _voice is { Muted: true }) rows.Add(("You", -1, -1));
+                    else if (_voice is { Speaking: true, MicrophoneLost: false } mic) rows.Add(("You", Math.Max(1, mic.Level), -1));
                     room.Speakers(rows);
                 }
                 return rows;
             }
             var (ping, port, name) = _engine.MatchInfo(game);
             string link = GameHud.Connection(ping, port);
-            if (link.Length > 0) rows.Add((link, 0));
+            if (link.Length > 0) rows.Add((link, 0, -1));
             if (_voice is { } voice)
             {
-                if (voice.Speaking && !voice.Muted && !voice.MicrophoneLost) rows.Add(("You", Math.Max(1, voice.Level)));
+                if (voice.Speaking && !voice.Muted && !voice.MicrophoneLost) rows.Add(("You", Math.Max(1, voice.Level), voice.Scene.Local));
                 if (_engine.Group is { } group) group.Speakers(rows);
                 else if (_engine.Talk.State == CallState.On && voice.OtherLevel is > 0 and var level)
-                    rows.Add((_engine.Talk.With, level));
+                    rows.Add((_engine.Talk.With, level, voice.Scene is { Local: >= 0 } s && System.Numerics.BitOperations.PopCount((uint)s.Present) == 2 ? System.Numerics.BitOperations.TrailingZeroCount(s.Present & ~(1 << s.Local)) : -1));
             }
-            if (name.Length > 0 && !rows.Any(r => r.Item1 == name)) rows.Add((name, 0));
+            if (name.Length > 0 && !rows.Any(r => r.Item1 == name)) rows.Add((name, 0, -1));
             return rows;
         }
 

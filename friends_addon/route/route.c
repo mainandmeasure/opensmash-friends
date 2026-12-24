@@ -28,21 +28,7 @@
 #include <string.h>
 #include <windows.h>
 
-typedef struct Ctx { uint64_t x[31], sp; } Ctx;   /* (the beginning of it: hook.h) */
-typedef void (*HookFn)(Ctx *c, void *user);
-typedef void (*HookOrig)(Ctx *c);
-typedef struct HookApi {
-    uint32_t size, version;
-    int (*install)(uint64_t address, HookFn replacement, void *user, HookOrig *orig);
-    int (*install_name)(const char *name, HookFn replacement, void *user, HookOrig *orig);
-    int (*remove)(int id);
-    int (*enable)(int id);
-    long long (*calls)(int id);
-    uint64_t (*address)(const char *name);
-    void (*call)(Ctx *c, uint64_t address);
-    void (*log)(const char *text);
-    const char *(*error)(void);
-} HookApi;
+#include "friends.h"
 
 /* Game 13.0.5 */
 #define PAD_SET 0x71036674c0ull     /* (controller, buttons, left x, left y, right x, right y): what was read, kept; its slot at +8 */
@@ -282,11 +268,17 @@ typedef struct Spatial {
 } Spatial;
 typedef struct Near { char mark[4]; volatile LONG sequence; Spatial frame; } Near;
 static Near *near_out;
-static volatile LONG arena;
-static HookOrig id_orig, left_orig;
+static volatile LONG arena, joining;
+static uint64_t join_call;
+static HookOrig id_orig, left_orig, join_orig, answer_orig[2];
 #define CAMERA_ROOT 0x71052b8f00ull
 #define ARENA_ID 0x7100251f10ull    /* request 55 (service, call, &gathering, results): asked for the arena this game is in */
 #define ARENA_LEFT 0x710024b6c0ull  /* EndParticipation (service, call, &gathering, ...) */
+#define ARENA_JOIN 0x710024e600ull  /* request 39 (service, call, parameters: gathering at +0xc, results): this player goes into an arena */
+#define CALL_STATE 0x14             /* in a call: 1 on its way, 2 done, 3 refused */
+static const uint64_t JOIN_ANSWER[2] = {0x71000debf0ull, 0x71000df790ull};
+static const uint32_t ANSWER_CODE[4] = {0xf81b0ffc, 0xa9015ff8, 0xa90257f6, 0xa9034ff4};
+static const uint32_t JOIN_CODE[4] = {0x91050000, 0x14000003, 0, 0};
 static const uint32_t ID_CODE[4] = {0xd10343ff, 0xa9095ff8, 0xa90a57f6, 0xa90b4ff4}, LEFT_CODE[4] = {0xd103c3ff, 0xf90053f9, 0xa90b5ff8, 0xa90c57f6};
 static void arena_id(Ctx *c, void *user) {
     uint32_t gathering;
@@ -297,8 +289,29 @@ static void arena_id(Ctx *c, void *user) {
 static void arena_left(Ctx *c, void *user) {
     uint32_t gathering;
     (void)user;
-    if (peek(c->x[2], &gathering, 4)) InterlockedCompareExchange(&arena, 0, (LONG)gathering);
+    if (peek(c->x[2], &gathering, 4)) {
+        InterlockedCompareExchange(&joining, 0, (LONG)gathering);
+        InterlockedCompareExchange(&arena, 0, (LONG)gathering);
+    }
     left_orig(c);
+}
+/* Who joins an arena never asks for its number (only who opened it does): it is in what they ask to join. It counts when the
+ * server has said yes: a full arena or a wrong password is none. The game looks at the answer in one of two functions (one
+ * for a player alone, one for a group) and clears it at once, so it is read there. */
+static void arena_join(Ctx *c, void *user) {
+    uint32_t gathering = 0;
+    (void)user;
+    if (!peek(c->x[2] + 0xc, &gathering, 4)) gathering = 0;
+    join_call = c->x[1];
+    InterlockedExchange(&joining, (LONG)gathering);
+    join_orig(c);
+}
+static void arena_answer(Ctx *c, void *user) {
+    uint32_t state = 0;
+    LONG gathering = joining;
+    if (gathering && c->x[0] + 0x140 == join_call && peek(join_call + CALL_STATE, &state, 4) && (state == 2 || state == 3)
+        && InterlockedCompareExchange(&joining, 0, gathering) == gathering && state == 2) InterlockedExchange(&arena, gathering);
+    (*(HookOrig *)user)(c);
 }
 static uint64_t fighters;
 
@@ -397,7 +410,11 @@ __declspec(dllexport) void mod_init(const HookApi *a) {
         if (near_out && same_code(ARENA_ID, ID_CODE) && same_code(ARENA_LEFT, LEFT_CODE)) {
             int id = api->install(ARENA_LEFT, arena_left, NULL, &left_orig);
             if (id && !api->install(ARENA_ID, arena_id, NULL, &id_orig)) api->remove(id);
+            else if (id && same_code(ARENA_JOIN, JOIN_CODE) && same_code(JOIN_ANSWER[0], ANSWER_CODE) && same_code(JOIN_ANSWER[1], ANSWER_CODE)
+                     && api->install(JOIN_ANSWER[0], arena_answer, &answer_orig[0], &answer_orig[0])
+                     && api->install(JOIN_ANSWER[1], arena_answer, &answer_orig[1], &answer_orig[1])) api->install(ARENA_JOIN, arena_join, NULL, &join_orig);
         }
+        friends_start(api);
         InterlockedExchange(&over, 1);
         say("on: ", text);
         return;

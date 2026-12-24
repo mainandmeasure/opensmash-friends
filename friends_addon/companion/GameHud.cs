@@ -115,7 +115,9 @@ namespace OpenSmash.Launcher
         readonly Func<string> _mode;
         readonly Action<string> _keep;
         readonly Func<bool> _talks;
-        readonly Func<int, bool, List<(string Name, int Level)>> _rows;
+        readonly Func<int, bool, List<(string Name, int Level, int Slot)>> _rows;
+        readonly Func<int> _present;
+        readonly Func<string> _pad;
         readonly string?[] _labels = new string?[HudLink.Images];
         int _process;
         MutePanel _shown;
@@ -123,8 +125,9 @@ namespace OpenSmash.Launcher
         bool _changed = true;
 
         /// <param name="talks">this player is in the friends' voice chat</param>
-        public GameHud(string folder, bool quiet, Func<int> game, Func<string> mode, Action<string> keep, Func<bool> talks, Func<int, bool, List<(string Name, int Level)>> rows)
+        public GameHud(string folder, bool quiet, Func<int> game, Func<string> mode, Action<string> keep, Func<bool> talks, Func<int, bool, List<(string Name, int Level, int Slot)>> rows, Func<int> present, Func<string> pad)
         {
+            (_present, _pad) = (present, pad);
             _rows = rows;
             (_game, _mode, _keep, _talks) = (game, mode, keep, talks);
             if (!quiet || Stand.Length > 0) _mute = new DiscordMute(Stand.Length == 0 ? new DiscordMic() : new DiscordMic(id => { try { using var p = System.Diagnostics.Process.GetProcessById(id); return p.ProcessName == Stand; } catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; } }), Path.Combine(folder, "discord-muted.txt"));
@@ -160,9 +163,15 @@ namespace OpenSmash.Launcher
                 var sprites = new List<HudSprite>(_panel);
                 int line = 0;
                 const int Speaking = 14, Muted = 15;
-                foreach (var (name, level) in rows)
+                int present = phase == 2 ? _present() : 0;
+                foreach (var (name, level, seat) in rows)
                 {
                     if (name.Length == 0 || phase == 0 && level == 0) continue;
+                    if (level > 0 && Icon(present, seat) is { } at)
+                    {   // (who speaks in a match is seen on their own fighter, not in the corner)
+                        Wave(sprites, at, level, seat);
+                        continue;
+                    }
                     // Keep each speaker's picture when the order changes. hud.c throttles texture replacements.
                     int slot = Array.IndexOf(_labels, name, 1, Speaking - 1);
                     if (slot < 0) slot = Array.IndexOf(_labels, null, 1, Speaking - 1);
@@ -199,6 +208,38 @@ namespace OpenSmash.Launcher
                 _changed = true;
             }
             else if (_changed) { _changed = false; _link.Show(_panel); }
+        }
+
+        // The game's own places for the players' pictures at the bottom (ui/layout/info/info_melee: its animation "player", a frame for
+        // each number of players, and in each panel the pane set_rep_00): the middle, and how wide the picture's plate is.
+        static readonly float[][] Panels =
+        {
+            new float[] { -390, 350 }, new float[] { -644, -20, 604 }, new float[] { -610, -202, 206, 614 },
+            new float[] { -832, -415, 2, 420, 837 }, new float[] { -832, -498, -164, 169, 503, 837 },
+            new float[] { -832, -554, -275, 2, 280, 559, 837 }, new float[] { -832, -594, -355, -117, 121, 359, 598, 837 }
+        };
+
+        /// <summary>the picture of the fighter with that number; null when it is not in this match</summary>
+        internal static (float X, float Y, float Wide)? Icon(int present, int seat)
+        {
+            int players = System.Numerics.BitOperations.PopCount((uint)present);
+            if (seat is < 0 or > 7 || (present & (1 << seat)) == 0 || players is < 2 or > 8) return null;
+            float x = Panels[players - 2][System.Numerics.BitOperations.PopCount((uint)present & ((1u << seat) - 1))];
+            return players <= 4 ? (x - 104, -427, 120) : (x - 66, -452, 78);
+        }
+
+        // Green bars across the picture, that jump with the voice
+        static void Wave(List<HudSprite> sprites, (float X, float Y, float Wide) at, int level, int seat)
+        {
+            const int Bars = 7;
+            float loud = Math.Clamp(MathF.Sqrt(level) / 68, .18f, 1), step = at.Wide * .8f / Bars, wide = step * .56f, now = Environment.TickCount64 % 100000 / 1000f;
+            for (int i = 0; i < Bars && sprites.Count + 2 <= HudLink.Sprites; i++)
+            {
+                float middle = 1 - MathF.Abs(i - 3) / 5f, move = .55f + .45f * MathF.Sin(now * (9 + 2.3f * (i * 3 % 5)) + i * 1.9f + seat);
+                float x = at.X + (i - 3) * step, high = Math.Max(wide, at.Wide * .62f * loud * middle * move);
+                sprites.Add(HudSprite.Still(-1, x, at.Y, wide + 4, high + 4, 0xff000000, .55f));
+                sprites.Add(HudSprite.Still(-1, x, at.Y, wide, high, 0xff78ef40));
+            }
         }
 
         internal static string Connection(int ping, int port)
@@ -254,7 +295,7 @@ namespace OpenSmash.Launcher
             var s = HudSprite.Still(PanelImage, inside, PanelY, PanelWide, PanelHigh);
             if (to != MutePanel.None)
             {
-                using var b = Draw(to, _talks());
+                using var b = Draw(to, _talks(), to == MutePanel.Ask ? _pad() : "");
                 _link.Picture(PanelImage, b);
                 if (_shown == MutePanel.None) (s.FromX, s.At, s.Ms) = (outside, now, 420);
             }
@@ -264,13 +305,33 @@ namespace OpenSmash.Launcher
             _changed = true;
         }
 
+        /// <summary>what the - button of the game is on that kind of controller (the names of SDL, as in the game's log), as it is printed
+        /// there ("": a minus), and where it is</summary>
+        internal static (string Word, string Where) MinusOf(string pad) => pad switch
+        {
+            "xbox360" => ("BACK", "Back, left of the Xbox button"),
+            "xboxone" => ("VIEW", "View, left of the Xbox button"),
+            "ps3" => ("SELECT", "Select, left of the PS button"),
+            "ps4" => ("SHARE", "Share, left of the touchpad"),
+            "ps5" => ("CREATE", "Create, left of the touchpad"),
+            "keyboard" => ("BKSP", "Backspace"),
+            _ => ("", "\u2212, the small button at the upper left")
+        };
+
+        /// <summary>the kind of player 1's controller by the game's log: the last one that connected</summary>
+        internal static string PadOf(string log)
+        {
+            var all = System.Text.RegularExpressions.Regex.Matches(log, @"^\[input\] player 1: "".*"" \((\w+), GUID ", System.Text.RegularExpressions.RegexOptions.Multiline);
+            return all.Count > 0 ? all[^1].Groups[1].Value : "";
+        }
+
         /// <summary>in the manner of the game's own: a dark bar with a slanted end and a red edge</summary>
-        internal static Bitmap Draw(MutePanel what, bool talks)
+        internal static Bitmap Draw(MutePanel what, bool talks, string pad = "")
         {
             const int w = HudLink.Wide, h = 192;   // (4 : 1, as it is shown)
             var (title, line, button, edge) = what switch
             {
-                MutePanel.Ask => ("Mute Discord?", talks ? "Your friends hear you in Voice Chat" : "On again when the match is over", "Hold: always", Color.FromArgb(230, 0, 18)),
+                MutePanel.Ask => ("Mute Discord?", "Press " + MinusOf(pad).Where, "Hold: always", Color.FromArgb(230, 0, 18)),
                 MutePanel.Muted => ("Discord is muted", "On again when the match is over", "", Color.FromArgb(34, 170, 90)),
                 MutePanel.Always => ("Muted in every match", "Change it in Friends, Voice Chat", "", Color.FromArgb(34, 170, 90)),
                 MutePanel.Failed => ("Discord still hears you", "It could not be muted. Mute it in Discord", "", Color.FromArgb(240, 150, 0)),
@@ -291,9 +352,18 @@ namespace OpenSmash.Launcher
             float x = 92;
             if (what == MutePanel.Ask)
             {
-                g.FillEllipse(white, x, 34, 78, 78);
                 using var dark = new SolidBrush(Color.FromArgb(24, 24, 28));
-                g.FillRectangle(dark, x + 20, 68, 38, 10);
+                if (MinusOf(pad).Word is { Length: > 0 } word)
+                {
+                    g.FillRectangle(white, x - 8, 48, 94, 50);
+                    using var key = Theme.Body(23, true);
+                    g.DrawString(word, key, dark, new RectangleF(x - 14, 48, 106, 52), mid);
+                }
+                else
+                {
+                    g.FillEllipse(white, x, 34, 78, 78);
+                    g.FillRectangle(dark, x + 20, 68, 38, 10);
+                }
                 g.DrawString(button, small, white, x + 100, 122 + 6);
                 g.DrawString(title, big, white, x + 92, 8);
                 using var tiny = Theme.Body(25);

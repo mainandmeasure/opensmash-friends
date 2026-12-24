@@ -137,6 +137,7 @@ function Build-Route($to) {
     $code = 0
     foreach ($part in 'route', 'menu', 'lobby') {
         $units = @($part)
+        if ($part -eq 'route') { $units += 'friends' }
         if ($part -eq 'lobby') { $units += 'tunnel', 'nex\net_nex_core', 'nex\net_nex_match', 'nex\net_nex_ranked' }
         $sources = @($units | ForEach-Object { Join-Path $addon "route\$_.c" })
         $flags = @('/nologo', '/O2', '/MT', '/W3', '/LD', '-D_CRT_SECURE_NO_WARNINGS=') + $(if (Test-Path $sdk) { '/winsysroot', $sdk }) + $sources + @("/Fo$to/", "/Fe$to\osf_$part.dll", '-fuse-ld=lld', '/link', '/incremental:no') + $(if (Test-Path $sdk) { "/winsysroot:$sdk" })

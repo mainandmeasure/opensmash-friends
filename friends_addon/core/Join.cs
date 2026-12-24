@@ -36,6 +36,11 @@ namespace OpenSmash.FriendsCore
             Changed();
         }
 
+        // A friend's Battle Arena in the game's own Online menu: the game itself leads there
+        string ArenaWay(string name, string code) => !Playing() ? name + " is in a Battle Arena: press PLAY, then Online > Smash > Battle Arenas > Join Arena > Friends' Arenas."
+            : _lobby.Length > 0 && !ArenaListed(code) ? name + " is in a Battle Arena on another server region: choose the same one in Settings > Online."
+            : name + " is in a Battle Arena: in the game, Online > Smash > Battle Arenas > Join Arena > Friends' Arenas.";
+
         /// <summary>JOIN LOBBY on a friend's row</summary>
         async Task JoinFriend(Friend friend, IFriendsFront front, bool watch, bool arena)
         {
@@ -84,6 +89,7 @@ namespace OpenSmash.FriendsCore
                     {
                         "asked" => friend.Name + " was told that you want to join: their INVITE lets you in.",
                         "public" => friend.Name + "'s lobby is public: PLAY, then Local Wireless > Rooms List.",
+                        _ when InArena(code) => ArenaWay(friend.Name, code),
                         _ => friend.Name + " has no private lobby open. INVITE opens one for both of you.",
                     };
                     Changed();

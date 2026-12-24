@@ -187,7 +187,7 @@ namespace OpenSmash.FriendsCore
             if (code.Length == 0) return "";
             string says = _presence != null && AddressOf(code, _port) is { } to ? _presence.StateOf(to.Address) : "";
             if (IsHosting(code)) return "HOSTING" + (_links.TryGetValue(code, out var l) ? $"  ·  {l.Ping} MS" + (l.Lost > 0 ? $"  ·  {l.Lost}% LOST" : "") : "");
-            return says == "hosting" ? "HOSTING" : says == "playing" ? "IN A GAME" : says == "idle" ? IsAway(code) ? "AWAY  ·  Zzz" : GameOf(code) is { Length: > 0 } game ? "PLAYING " + game.ToUpperInvariant() : "ONLINE"
+            return says == "hosting" ? "HOSTING" : says == "playing" ? InArena(code) ? "IN AN ARENA" : "IN A GAME" : says == "idle" ? IsAway(code) ? "AWAY  ·  Zzz" : GameOf(code) is { Length: > 0 } game ? "PLAYING " + game.ToUpperInvariant() : "ONLINE"
                 : _hosting.TryGetValue(code, out var up) && up == null ? "CHECKING" : "OFFLINE";
         }
 
@@ -450,7 +450,7 @@ namespace OpenSmash.FriendsCore
                     {
                         _presence = new Presence(_port, ip => _ips.Contains(ip.ToString())) { Unsure = ip => _unsure.Contains(ip.ToString()) };
                         _presence.Invited += r => _home.Post(_ => GotInvite(r), null);
-                        _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "plays" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (w.Kind is "ask" or "rep" or "own" or "ses" or "bug") Reported(w); else if (w.Kind is "kart" or "kartstate" or "kartcheck") HearKart(w); else if (w.Kind == "knock") Knocked(w); else if (w.Kind == "arena") { if (!Unconfirmed(w.From.Address)) Arena(w); } else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
+                        _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "plays" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (w.Kind is "ask" or "rep" or "own" or "ses" or "bug") Reported(w); else if (w.Kind is "kart" or "kartstate" or "kartcheck") HearKart(w); else if (w.Kind == "knock") Knocked(w); else if (w.Kind == "arena") { if (!Unconfirmed(w.From.Address)) Arena(w); } else if (w.Kind == "room") { if (!Unconfirmed(w.From.Address)) Room(w); } else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
                         Talk.Line = _presence;
                     }
                     catch (SocketException) { Message = "Online status is unavailable: UDP port " + _port + " is in use. Copied invites still work."; }

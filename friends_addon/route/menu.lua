@@ -50,10 +50,11 @@ osf.patch["menu/main/main_menu_footer"] = function(m)
   local update = m.update
   m.update = function(self, ...)
     osf.tick()
-    if osf.online and osf.get("arena") == "1" and state and SEQUENCE_ONLINE_MELEE_ROOM and STATE_TERM then
-      osf.set("arena", "")
-      root_type = SEQUENCE_ONLINE_MELEE_ROOM
-      state:set(STATE_TERM)
+    if osf.online and osf.get("arena") == "1" then osf.set("arena", "") osf.set("go", "SEQUENCE_ONLINE_MELEE_ROOM") end
+    if osf.online and osf.get("go") ~= "" and state and STATE_TERM then
+      local to = _G[osf.get("go")]
+      osf.set("go", "")
+      if to then root_type = to state:set(STATE_TERM) end
     end
     return update(self, ...)
   end
@@ -83,7 +84,6 @@ osf.patch["menu/main/main_menu_layer_online"] = function(m)
       end
     end
     to(button.ONLINE_SHARE, "friends", "Your friends: who is online, messages, invites and voice.", "Friends")
-    to(button.ONLINE_WATCH, "hangout", "Watch your friends play, and hang out with them.")
     to(button.ONLINE_TOURNAMENT, "tourney", "Run a tourney in your own lobby: everyone else watches.")
     return r
   end
@@ -256,6 +256,7 @@ local function page_main()
     local decided = selector:get_decided_button_id()
     if decided ~= BUTTON_ID_NONE then
       local row = row_of(decided)
+      if row and row.key:find("^go:SEQUENCE_") then osf.set("go", (row.key:sub(4):gsub(":.*", ""))) break end   -- (one of the game's own menus)
       if row and row.key ~= "" then
         if row.types ~= "" then write(row, row.types, row.typed) else osf.event("choose", row.key) end
       end

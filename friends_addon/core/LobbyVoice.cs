@@ -54,10 +54,10 @@ namespace OpenSmash.FriendsCore
         public volatile int Funny = VoiceFx.Some;
 
         static bool Active(Peer p) => p.Heard != 0 && Environment.TickCount64 - p.Heard < Life;
-        public void Speakers(List<(string Name, int Level)> rows)
+        public void Speakers(List<(string Name, int Level, int Slot)> rows)
         {
             lock (_gate) foreach (var p in _peers.Values)
-                if (Active(p) && !Scene.Muted(p.Slot) && p.Audio.Speaking is > 0 and var level) rows.Add((p.Name, level));
+                if (Active(p) && !Scene.Muted(p.Slot) && p.Audio.Speaking is > 0 and var level) rows.Add((p.Name, level, p.Slot));
         }
         public string Names { get { lock (_gate) return string.Join(", ", _peers.Values.Where(Active).Select(p => p.Name).OrderBy(s => s)); } }
 
@@ -216,6 +216,8 @@ namespace OpenSmash.FriendsCore
 
         public void VoicePulse(bool immediate = false)
         {
+            if (_disposed) return;
+            if (Environment.TickCount64 >= _roomsNext) { _roomsNext = Environment.TickCount64 + 1000; WatchRooms(); }
             if (Group == null) TurnOnVoice();
             if (Group is not { } group) return;
             if (_presence == null || !Data.Online || !(_inArena ? _arena.Length > 0 : _private && _ours != null) || _game is not { HasExited: false })
@@ -270,7 +272,7 @@ namespace OpenSmash.FriendsCore
 
         void LookAtArena()
         {
-            uint now = !Data.AutoVoice || _private || _game is not { HasExited: false } game ? 0 : ArenaOf?.Invoke(game.Id) ?? (OperatingSystem.IsWindows() ? _doorway.Arena(game.Id) : 0);
+            uint now = !Data.AutoVoice || _private || _game is not { HasExited: false } ? 0 : _room;
             string mark = now == 0 ? "" : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("OpenSmash Friends arena 1|" + GameStart.Setting(_root, "online_server.txt") + "|" + now)))[..16];
             if (mark != _arena)
             {
@@ -312,9 +314,12 @@ namespace OpenSmash.FriendsCore
         bool Together(IPEndPoint to, Dictionary<IPEndPoint,string> secrets)
         {
             if (_arenaQuiet.ContainsKey(to.Address.ToString())) return false;
-            if (_arena.Length == 0 || !_arenas.TryGetValue(to.Address.ToString(), out var they) || they.Mark != _arena || DateTime.UtcNow - they.At > TimeSpan.FromSeconds(100)) return false;
+            if (_arena.Length == 0 || !_arenas.TryGetValue(to.Address.ToString(), out var they) || DateTime.UtcNow - they.At > TimeSpan.FromSeconds(100) || Elsewhere(to)) return false;
+            // (the mark holds the text of the server setting, which two PCs can write differently: the same arena on the same server is as good)
+            if (they.Mark != _arena && !(Here is { Arena: not 0 } here && Data.List.Any(f => f.By.Length == 0 && f.Code.Length > 0 && to.Equals(AddressOf(f.Code, _port)) && There(f.Code) == here))) return false;
+            string mark = string.CompareOrdinal(_arena, they.Mark) < 0 ? _arena : they.Mark;
             bool first = string.CompareOrdinal(_arenaKey, they.Key) < 0;
-            secrets[to] = _arena + "|" + (first ? _arenaKey + they.Key : they.Key + _arenaKey);
+            secrets[to] = mark + "|" + (first ? _arenaKey + they.Key : they.Key + _arenaKey);
             return true;
         }
 

@@ -7,6 +7,8 @@ static ULONGLONG clock_now;
 #include "../route/route.c"
 #undef GetTickCount64
 
+static void nothing(Ctx *c) { (void)c; }
+void friends_start(const HookApi *a) { (void)a; }   /* (tests\test_friends.c has that part) */
 static int bad, removes, remove_says = 1, hooks_ok = 1;
 static char logged[8000];
 static HookFn pad_fn, scan_fn;
@@ -100,8 +102,6 @@ static void run(double s) { for (int i = 0; i < s * 1000 / 16 && !over; i++) { r
 #define SAID(x) (strstr(logged, x) != NULL)
 static char *env(const char *n) { static char b[64]; return GetEnvironmentVariableA(n, b, sizeof b) ? b : NULL; }
 
-static Ctx held;
-static uint64_t PADS(uint64_t b, int x, int y) { memset(&held, 0, sizeof held); held.x[1] = b; held.x[2] = (uint64_t)(int64_t)x; held.x[3] = (uint64_t)(int64_t)y; clock_now += 16; menu_pad(&held); return held.x[1]; }
 
 int main(void) {
     first_thread = GetCurrentThreadId(); inside = CreateEventA(NULL, 0, 0, NULL); go_on = CreateEventA(NULL, 0, 0, NULL);
@@ -113,7 +113,7 @@ int main(void) {
     Check(!g.presses && !over, "before the title screen nothing is pressed");
     strcpy(g.scene, "TitleScene"); run(40);
     Check(g.ldn == 3 && over && SAID("done") && !g.blind, "host: from the title screen to an open room");
-    Check(removes == 1 && read1(0x41) == 0x41, "then nothing is walked (one callback stays, for the FRIENDS panel) and the controller is the player's");
+    Check(removes == 2 && read1(0x41) == 0x41, "then nothing is walked and the controller is the player's");
 
     begin("join", "TitleScene"); found(1, HOST_ADDRESS, 5); run(60);
     Check(g.ldn == 5 && SAID("done") && !g.blind, "join: into the host's room");
@@ -205,15 +205,15 @@ int main(void) {
     scan(); scan(); run(5); Check(g.ldn == 5, "and then it is tried again");
 
     /* once is once, and no hook is left half on */
-    begin("host", "TitleScene"); Check(!env("OSF_ROUTE") && !env("SSBU_MODS"), "OSF_ROUTE is gone from the environment at once: a restart from the settings walks nothing");
+    begin("host", "TitleScene"); Check(env("OSF_ROUTE") && !strcmp(env("OSF_ROUTE"), "near"), "a restart from the settings has friends in the menus, and walks nothing");
     begin("", "TitleScene"); Check(!pad_fn && !scan_fn && env("SSBU_MODS"), "without OSF_ROUTE nothing is hooked, and another's mods folder stays");
     begin("A~MainMenuScene,ZR", "TitleScene"); Check(!pad_fn && !env("OSF_ROUTE"), "not understood: nothing is hooked, the environment is clean");
     int none = 1; for (int i = 0; i < 6; i++) { uint32_t *code = (uint32_t *)(uintptr_t)CODE[i].at + 3; *code ^= 1; begin("host", "TitleScene"); none &= !pad_fn && !scan_fn && !env("OSF_ROUTE") && SAID("another game version"); *code ^= 1; }
     Check(none, "other code at any one of the six places: nothing is hooked, the environment is clean");
     t.version = 2; begin("host", "TitleScene"); Check(!pad_fn && !env("OSF_ROUTE"), "another mod interface: nothing is hooked"); t.version = 1;
     t.size = 24; begin("host", "TitleScene"); Check(!pad_fn && !env("OSF_ROUTE"), "a shorter one too"); t.size = sizeof t;
-    begin("host", "TitleScene"); hooks_ok = 0; SetEnvironmentVariableA("OSF_ROUTE", "host"); over = on = 0; pad_id = scan_id = 0; mod_init(&t); Check(!on && over && !env("OSF_ROUTE"), "a hook that cannot be placed: nothing is walked");
-    begin("host", "TitleScene"); run(1); end("one"); end("two"); Check(removes == 1 && !SAID("two"), "ending twice is ending once");
+    begin("host", "TitleScene"); hooks_ok = 0; SetEnvironmentVariableA("OSF_ROUTE", "host"); over = on = 0; pad_id = scan_id = 0; mod_init(&t); Check(!on && over && env("OSF_ROUTE") && !strcmp(env("OSF_ROUTE"), "near"), "a hook that cannot be placed: nothing is walked");
+    begin("host", "TitleScene"); run(1); end("one"); end("two"); Check(removes == 2 && !SAID("two"), "ending twice is ending once");
     begin("host", "TitleScene"); run(3); remove_says = 0; end("x"); found(1, HOST_ADDRESS, 9); scanning_then = -1; scan();
     Check(SAID("only passes on") && scanning_then == 0 && read1(0x49) == 0x49 && !rooms.count, "a callback that cannot be turned off is said, and passes everything on unchanged");
 
@@ -249,25 +249,21 @@ int main(void) {
         P8(b, 0x10); near_sample(&snap); Check(!snap.present, "a stale pointer is a failed read, not a fault");
         fighters = 0; VirtualFree(m, 0, MEM_RELEASE);
     }
-    {   /* the FRIENDS panel: player 1's buttons */
-        static Menu shared; menu = &shared; memset(&shared, 0, sizeof shared); menu_combo = menu_holds = 0;
-        clock_now = 100000;
-        Check(sizeof(Menu) == 24 && offsetof(Menu, opened) == 8 && offsetof(Menu, fight) == 20, "OSM1 shared layout");
-        Check(PADS(1, 20000, 0) == 1 && held.x[2] == 20000 && shared.pad == (1 | 1 << 14) && !shared.opened, "closed: every button is the game's");
-        Check(PADS(BOTH_STICKS, 0, 0) == 0 && PADS(BOTH_STICKS, 0, 0) == 0 && shared.opened == 1, "both sticks: opened once, and the game does not see them");
-        shared.want = (LONG)clock_now;
-        Check(PADS(1, 0, -30000) == 0 && held.x[3] == 0 && shared.pad == (1 | 1 << 15), "open: the buttons are the panel's");
-        shared.want = 0;
-        Check(PADS(2, 0, 0) == 0 && PADS(2, 0, 0) == 0 && PADS(0, 0, 0) == 0 && PADS(2, 0, 0) == 2, "closed with B: the game gets no B from it, only the next one");
-        shared.want = (LONG)clock_now; PADS(0, 0, 0); clock_now += 1100; PADS(0, 0, 0);
-        Check(PADS(1, 0, 0) == 1, "the companion is gone: the buttons are the game's again within a second");
-        Check(PADS(0x540, 0, 0) == 0x540 && shared.opened == 1, "L and + alone open nothing"); PADS(0, 0, 0); PADS(0x4c0, 0, 0);
-        Check(shared.opened == 2, "L, R and + open it too");
-        strcpy(g.scene, "MeleeScene"); show(); int fight = in_melee(); strcpy(g.scene, "MainMenuScene"); show(); Check(fight && !in_melee(), "a fight is known by the game's screen");
-        menu_combo = menu_holds = 0; shared.want = (LONG)clock_now; PADS(0, 30000, 0); clock_now += 1400; PADS(0, 30000, 0); clock_now += 1200;
-        Check(PADS(0x41, 30000, 0) == 0x41 && held.x[2] == 30000, "a companion that ended while a stick is held: the controller is the player's again within three seconds");
-        shared.want = 0; menu_combo = menu_holds = 0; PADS(0x30, 30000, 0); clock_now += 1600; Check(PADS(0x40, 30000, 0) == 0x40, "both sticks pressed and nobody there: likewise");
-        menu = NULL;
+    {   /* which Battle Arena: who opened it, who joins it, who leaves it */
+        static uint32_t call[0x20], other[0x20], params[8], gid; static HookOrig origs[2] = {nothing, nothing};
+        uint64_t mine = (uint64_t)(uintptr_t)call, theirs = (uint64_t)(uintptr_t)other;
+        Ctx j = {0}, a = {0}, l = {0};
+        id_orig = left_orig = join_orig = nothing; arena = joining = 0; join_call = 0;
+        params[3] = gid = 65536; j.x[1] = mine; j.x[2] = (uint64_t)(uintptr_t)params; l.x[2] = (uint64_t)(uintptr_t)&gid; a.x[0] = mine - 0x140;
+        arena_id(&l, NULL); Check(arena == 65536, "arena: who opened one is in it"); arena_left(&l, NULL); Check(!arena, "arena: left");
+        arena_join(&j, NULL); Check(!arena && joining == 65536, "arena: asked to join, not in it yet");
+        call[5] = 1; arena_answer(&a, &origs[0]); Check(!arena && joining, "arena: no answer yet");
+        other[5] = 2; a.x[0] = theirs - 0x140; arena_answer(&a, &origs[1]); Check(!arena && joining, "arena: another request's answer is not taken");
+        a.x[0] = mine - 0x140; call[5] = 3; arena_answer(&a, &origs[1]); Check(!arena && !joining, "arena: refused (full, a wrong password): in none");
+        arena_join(&j, NULL); call[5] = 2; arena_answer(&a, &origs[1]); Check(arena == 65536 && !joining, "arena: let in");
+        arena_answer(&a, &origs[0]); gid = 65537; arena_left(&l, NULL); Check(arena == 65536, "arena: another one's end changes nothing");
+        gid = 65536; arena_left(&l, NULL); Check(!arena, "arena: who joined leaves it too");
+        arena_join(&j, NULL); arena_left(&l, NULL); arena_answer(&a, &origs[0]); Check(!arena, "arena: given up while joining");
     }
     printf(bad ? "%d FAILED\n" : "ALL PASS\n", bad);
     return bad != 0;

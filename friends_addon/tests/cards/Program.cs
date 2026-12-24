@@ -193,39 +193,41 @@ static class P
         if (args.Length > 2) return Pictures(type.Assembly, args[1], Check);
         int joined = 0;
         Form Card(string who) { var f = (Form)Activator.CreateInstance(type, who, SystemIcons.Application, (Action)(() => joined++))!; f.FormClosed += (s, e) => f.Dispose(); f.Show(); Application.DoEvents(); return f; }
+        float S(Form f) => (float)type.GetField("_s", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(f)!;
+        RectangleF Seen(Form f) { float s = S(f); int e = (int)(12 * s); return new(f.Left + e, f.Top + e, f.Width - 2 * e, f.Height - 2 * e); }   // (without the shadow around it)
         void Press(Form f, string which)
         {
-            var r = (RectangleF)type.GetField(which, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(f)!;
-            type.GetMethod("OnMouseClick", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(f, new object[] { new MouseEventArgs(MouseButtons.Left, 1, (int)(r.X + r.Width / 2), (int)(r.Y + r.Height / 2), 0) });
+            float s = S(f); int e = (int)(12 * s);
+            var r = (RectangleF)type.Assembly.GetType("OpenSmash.Launcher.Banner", true)!.GetMethod(which == "_yes" ? "Yes" : "No")!.Invoke(null, new object[] { s })!;
+            type.GetMethod("OnMouseClick", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(f, new object[] { new MouseEventArgs(MouseButtons.Left, 1, e + (int)(r.X + r.Width / 2), e + (int)(r.Y + r.Height / 2), 0) });
             Application.DoEvents();
         }
-        bool Apart(params Form[] all) => all.SelectMany((a, i) => all.Skip(i + 1).Select(b => (a, b))).All(x => !x.a.Bounds.IntersectsWith(x.b.Bounds));
+        bool Apart(params Form[] all) => all.SelectMany((a, i) => all.Skip(i + 1).Select(b => (a, b))).All(x => !Seen(x.a).IntersectsWith(Seen(x.b)));
         // These checks compare settled positions and immediate disposal. The live card animates both.
         Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STILL", "1");
         Form a = Card("Alex"), b = Card("Bo"), c = Card("Cy");
-        Check(Apart(a, b, c) && a.Bottom > b.Bottom && b.Bottom > c.Bottom, "three invites: three cards, one above the other");
-        if (args.Length > 1) { using var bmp = new Bitmap(a.Width, a.Height); a.DrawToBitmap(bmp, new Rectangle(Point.Empty, a.Size)); bmp.Save(args[1], ImageFormat.Png); }
+        Check(Apart(a, b, c) && a.Top < b.Top && b.Top < c.Top && Seen(a).Top < Screen.PrimaryScreen!.WorkingArea.Top + 40 * S(a) && Seen(a).Right > Screen.PrimaryScreen!.WorkingArea.Right - 40 * S(a), "three invites: three cards from the top right, one below the other");
         Check(GetForegroundWindow() == before && Form.ActiveForm == null, "none of them takes the focus");
-        Point lowest = a.Location, middle = b.Location;
+        Point first = a.Location, middle = b.Location;
         Press(a, "_no");
         Check(a.IsDisposed && joined == 0, "NOT NOW closes its card and joins nothing");
         var d = Card("Di");
-        Check(Apart(b, c, d) && d.Location == lowest, "after the lowest was closed, the next card takes its place and covers no other");
+        Check(Apart(b, c, d) && d.Location == first, "after the first was closed, the next card takes its place and covers no other");
         Press(b, "_yes");
         Check(b.IsDisposed && joined == 1 && !c.IsDisposed && !d.IsDisposed, "JOIN closes its card and joins once; the others stay");
         var e1 = Card("Ed"); var f1 = Card("Flo");
-        Check(Apart(c, d, e1, f1) && e1.Location == middle, "a gap in the middle is filled, the one after goes on top");
+        Check(Apart(c, d, e1, f1) && e1.Location == middle, "a gap in the middle is filled, the one after goes below");
         foreach (var x in new[] { c, d, e1, f1 }) x.Close();
         var gus = Card("Gus");
-        Check(gus.Location == lowest, "with none left, the next is at the bottom again");
+        Check(gus.Location == first, "with none left, the next is at the top again");
         bool Fits() => (bool)type.GetMethod("Fits")!.Invoke(null, null)!;
         int Places(int height, float s) => (int)type.GetMethod("Places", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, new object[] { height, s })!;
         var many = new List<Form> { gus }; while (Fits() && many.Count < 50) many.Add(Card("No. " + many.Count));
         var area = Screen.PrimaryScreen!.WorkingArea;
-        Check(many.Count < 50 && Apart(many.ToArray()) && many.All(x => area.Contains(x.Bounds)), "as many as fit (" + many.Count + " here): all of them whole on the screen, and one more is not wanted");
+        Check(many.Count < 50 && Apart(many.ToArray()) && many.All(x => ((RectangleF)area).Contains(Seen(x))), "as many as fit (" + many.Count + " here): all of them whole on the screen, and one more is not wanted");
         many[1].Close(); Check(Fits(), "one closed: there is room again"); foreach (var x in many) x.Close();
-        Check(Places(1040, 1f) == 5 && Places(1040, 1.5f) == 3 && Places(1040, 1.75f) == 3 && Places(100, 1f) == 0
-            && Places(187, 1f) == 0 && Places(188, 1f) == 1 && Places(376, 1f) == 2, "172 high and 16 clear: 5 at 100 %, 3 at 150 %, 3 at 175 %, including exact fits");
+        Check(Places(1040, 1f) == 6 && Places(1040, 1.5f) == 4 && Places(1040, 1.75f) == 3 && Places(100, 1f) == 0
+            && Places(161, 1f) == 0 && Places(162, 1f) == 1 && Places(324, 1f) == 2, "148 high and 14 clear: 6 at 100 %, 4 at 150 %, 3 at 175 %, including exact fits");
 
         // ---- the page: a press is for the one it was drawn for
         var link = new Told(); string root = Path.Combine(Path.GetTempPath(), "friends window " + Guid.NewGuid().ToString("N")[..6]); Directory.CreateDirectory(root);
@@ -242,37 +244,36 @@ static class P
         void Down(string what) => Mouse("OnMouseDown", At(what));
         void Up(Point p) => Mouse("OnMouseUp", p);
         void Enter() => page.GetType().GetMethod("Key")!.Invoke(page, new object[] { new KeyEventArgs(Keys.Enter) });
-        Paint(); var press = At("fr:invite"); Down("fr:invite"); Up(press);
-        Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "invite", Name: "Alex", Code: "A-1" }, "INVITE with nobody clicked yet: the first one, who is shown as chosen, with the address shown");
+        FriendRow Host(string name, string code) { var r = Row(name, code); r.Open = true; return r; }
+        // (the tiles glide to a new order: a press is for the one that is on top there, so the page comes to rest first)
+        void Card1(string name) { string id = "fr:tile\u001f" + name; for (int i = 0; i < 40; i++) { Paint(); Thread.Sleep(12); } Down(id); Up(At(id)); Paint(); }
+        bool On(string what) { try { At(what); return true; } catch (Exception) { return false; } }
+        void Home() { for (int i = 0; i < 3; i++) page.GetType().GetMethod("Click")!.Invoke(page, new object[] { "fr:tab:0" }); Paint(); }
+        New(Host("Alex", "A-1"), Row("Bo", "B-2")); Card1("Alex"); var press = At("fr:invite"); Down("fr:invite"); Up(press);
+        Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "invite", Name: "Alex", Code: "A-1" }, "a press on a friend opens their card; Invite there is for them, with the address shown");
         foreach (var what in new[] { "invite", "join" })
         {
-            link.Sent.Clear(); New(Row("Alex", "A-1"), Row("Bo", "B-2")); Paint(); press = At("fr:" + what); Down("fr:" + what); New(Row("Bo", "B-2"), Row("Alex", "A-1")); Paint(); Up(press);
-            Check(link.Sent.All(x => x.Name == "Alex"), what + ": another friend came online between the press and the release: never that one");
-            link.Sent.Clear(); Down("fr:" + what); New(Row("Bo", "B-2")); Paint(); Up(press); int none = link.Sent.Count;
-            New(Row("Alex", "A-1"), Row("Bo", "B-2")); Paint(); Down("fr:row"); Up(At("fr:row")); Paint(); link.Sent.Clear(); Down("fr:" + what); New(Row("Alex", "A-9"), Row("Bo", "B-2")); Paint(); Up(press);
+            Home(); New(Host("Alex", "A-1"), Host("Bo", "B-2")); Card1("Alex"); link.Sent.Clear();
+            press = At("fr:" + what); Down("fr:" + what); New(Host("Bo", "B-2"), Host("Alex", "A-1")); Paint(); Up(press);
+            Check(link.Sent.Count == 1 && link.Sent[0].Name == "Alex" && link.Sent[0].Op == what, what + ": the list was sorted anew between the press and the release: still the one on the card");
+            Home(); New(Host("Alex", "A-1"), Host("Bo", "B-2")); Card1("Alex"); link.Sent.Clear();
+            press = At("fr:" + what); Down("fr:" + what); New(Host("Bo", "B-2")); Paint(); Up(press); int none = link.Sent.Count;
+            Home(); New(Host("Alex", "A-1"), Host("Bo", "B-2")); Card1("Alex"); link.Sent.Clear(); press = At("fr:" + what); Down("fr:" + what); New(Host("Alex", "A-9"), Host("Bo", "B-2")); Paint(); Up(press);
             Check(none == 0 && link.Sent.Count == 0, what + ": the friend was removed, or has another address, meanwhile: nothing is done");
         }
-        New(Row("Alex", "A-1"), Row("Bo", "B-2")); Paint(); link.Sent.Clear(); New(Row("Bo", "B-2")); Enter(); int early = link.Sent.Count; Paint(); Enter();
-        Check(early == 0 && link.Sent.Count == 1 && link.Sent[0].Name == "Bo", "ENTER joins the one the page shows as chosen, not one it has not shown yet");
-        link.Sent.Clear(); New(Row("Alex", "A-1"), Row("Bo", "B-2")); Paint(); Down("fr:row"); Up(At("fr:row")); Paint(); New(Row("Alex", "A-9"), Row("Bo", "B-2")); Enter(); early = link.Sent.Count; Paint(); Enter();
-        Check(early == 0 && link.Sent.Count == 1 && link.Sent[0].Code == "A-9", "nor to an address it has not shown yet; once it has, there");
-        // more friends than fit: a row that is not on the screen is nobody to join
-        FriendRow[] Ten(string code, int alex) { var l = Enumerable.Range(0, 9).Select(n => Row("F" + n, "F-" + n)).ToList(); l.Insert(alex, Row("Alex", code)); return l.ToArray(); }
-        bool On(string what) { try { At(what); return true; } catch (Exception) { return false; } }
-        void Wheel(int delta) => page.GetType().GetMethod("Wheel")!.Invoke(page, new object[] { delta });
-        New(Ten("A-1", 0)); Paint(); Down("fr:row"); Up(At("fr:row")); Paint(); for (int i = 0; i < 3; i++) Wheel(-120);
-        Paint(); New(Ten("A-9", 0)); Paint(); link.Sent.Clear(); Enter(); bool offers = On("fr:invite") || On("fr:join") || On("fr:remove"); for (int i = 0; i < 3; i++) Wheel(120); Paint(); Enter();
-        Check(!offers && link.Sent.Count == 1 && link.Sent[0] is { Name: "Alex", Code: "A-9" }, "the chosen friend is scrolled out of sight: no button and no ENTER for him until he is seen again");
-        New(Ten("A-9", 9)); Paint(); link.Sent.Clear(); Enter(); Check(On("fr:row\u001fAlex") && link.Sent.Count == 1 && link.Sent[0].Name == "Alex", "the list is sorted anew and he goes to its end: the page goes along");
-        link.Sent.Clear(); New(Row("Alex", "")); Paint(); Enter(); Check(link.Sent.Count == 1 && link.Sent[0].Code == FriendsCommand.NoCode, "a friend shown without an address: that is said along");
-        string thrown = ""; New(Row("Bo", "B-2")); Paint(); link.Other = See(Row("Bo", "B-2"), Row("Alex", "A-1")); New(Row("Alex", "A-1"), Row("Cy", "C-3"));
+        Home(); New(Row("Alex", "A-1")); Card1("Alex"); Check(On("fr:invite") && !On("fr:join"), "nothing of theirs to join: no Join on the card");
+        New(Row("Bo", "B-2")); Paint(); Check(!On("fr:invite") && !On("fr:join"), "the friend on the card was removed: the card is gone, and nobody else takes their place on it");
+        link.Sent.Clear(); Home(); New(Host("Alex", "A-1")); Card1("Alex"); page.GetType().GetField("_focus", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(page, "fr:join\u001fAlex\u001fA-1"); Paint();
+        New(Host("Alex", "A-9")); Enter(); int early = link.Sent.Count; Paint(); Enter();
+        Check(early == 0 && link.Sent.Count == 1 && link.Sent[0] is { Op: "join", Code: "A-9" }, "ENTER does nothing for an address the page has not shown yet; once it has, it goes there");
+        link.Sent.Clear(); Home(); New(Row("Alex", "")); Card1("Alex"); Down("fr:invite"); Up(At("fr:invite"));
+        Check(link.Sent.Count == 1 && link.Sent[0].Code == FriendsCommand.NoCode, "a friend shown without an address: that is said along");
+        string thrown = ""; Home(); New(Row("Bo", "B-2")); Paint(); link.Other = See(Row("Bo", "B-2"), Row("Alex", "A-1")); New(Row("Alex", "A-1"), Row("Cy", "C-3"));
         try { for (int i = 0; i < 40; i++) { Paint(); if (i % 5 == 0) Enter(); } } catch (Exception e) { thrown = e.InnerException?.Message ?? e.Message; }
         link.Other = null; Check(thrown == "", "a new list that comes in while the page is drawn: it is drawn all the same " + thrown);
-        link.Sent.Clear(); New(Row("Alex", "A-1"), Row("Bo", "B-2")); Paint(); press = At("fr:row"); Down("fr:row"); New(Row("Cy", "C-3"), Row("Alex", "A-1"), Row("Bo", "B-2")); Paint(); Up(press); Paint(); Enter();
-        Check(link.Sent.All(x => x.Name != "Cy"), "a row that moved under the mouse is not chosen");
         // Voice starts by itself: no JOIN button. MUTE belongs to the room and mute state drawn.
-        New(Row("Alex", "A-1")); link.View.AutoVoice = true; link.View.VoiceRoom = "room-a"; Paint(); link.Sent.Clear();
-        Check(On("fr:voiceauto:off") && !On("fr:groupjoin") && !On("fr:groupmute") && link.Sent.Count == 0, "voice starts by itself: no button to join, only the switch");
+        Home(); New(Row("Alex", "A-1")); link.View.AutoVoice = true; link.View.VoiceRoom = "room-a"; Paint(); link.Sent.Clear();
+        Check(!On("fr:groupjoin") && !On("fr:groupmute") && link.Sent.Count == 0, "voice starts by itself: no button to join");
         link.View.GroupOn = true; link.View.VoiceRoom = "room-b"; Paint(); press = At("fr:groupmute"); Down("fr:groupmute"); Up(press);
         Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "groupmute", Id: "room-b" }, "MUTE sends the drawn room identity");
         link.Sent.Clear(); Down("fr:groupmute"); link.View.VoiceRoom = "room-c"; Paint(); Up(press);
@@ -283,7 +284,7 @@ static class P
         Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "groupunmute", Id: "room-c" }, "UNMUTE keeps the drawn room identity");
         link.View.GroupOn = false; link.View.VoiceRoom = ""; Paint(); Check(!On("fr:groupmute"), "no voice running: no MUTE");
         link.View.Recent = new() { new() { Name = "New friend", Code = "N-1", Ask = "request-1", Detail = "wants to be your friend" } };
-        page.GetType().GetMethod("Click")!.Invoke(page, new object[] { "fr:tab:1" }); Paint(); link.Sent.Clear();
+        page.GetType().GetMethod("Click")!.Invoke(page, new object[] { "fr:tab:1" }); Card1("New friend"); link.Sent.Clear();
         Check(On("fr:addrecent") && On("fr:decline"), "friend request exposes ACCEPT and DECLINE actions");
         Down("fr:decline"); Up(At("fr:decline"));
         Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "refuse", Name: "New friend", Code: "N-1", Id: "request-1" }, "DECLINE refuses the displayed friend request");

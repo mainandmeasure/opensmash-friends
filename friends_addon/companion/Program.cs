@@ -405,7 +405,7 @@ namespace OpenSmash.Launcher
             if (Quiet || GameChat.Smash() is not (not 0 and var game)) return Task.FromResult(FriendsQuestion.Show(_window, ask));
             if (_near.Fights(GameKeys.Process(game))) { Over.Line("", "Not during a fight: do that again when it is over"); return Task.FromResult((false, false)); }
             var answer = new TaskCompletionSource<(bool, bool)>();   // (from a shortcut: a card at the side, which leaves the game its keys)
-            Card("question", "Friends", ask.Text, "", ask.Yes.ToUpperInvariant(), ask.No.ToUpperInvariant(), Theme.Accent, Sounds.Request, 30, word => answer.TrySetResult((word == "yes", false)), open: false);
+            Card("question", "Friends", ask.Text, "", ask.Yes.ToUpperInvariant(), ask.No.ToUpperInvariant(), Sounds.Request, 30, word => answer.TrySetResult((word == "yes", false)), open: false);
             Task.Delay(31000).ContinueWith(_ => answer.TrySetResult((false, false)));
             return answer.Task;
         }
@@ -485,17 +485,16 @@ namespace OpenSmash.Launcher
             icon.BalloonTipClicked += (s, e) => Join();
             icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) Join(); };
             if (Quiet) return;
-            Card(invite.Id, invite.Name, "invites you to play Smash", Friends.Modded(invite.Room) ? "With HewDraw Remix's fighters: JOIN turns them on" : "", "JOIN", "NOT NOW", Theme.Accent, Sounds.Invite, 20,
-                word => { if (word == "yes") Join(); }, picture: Face(invite.Name), cheers: true);
+            Card(invite.Id, invite.Name, "Come play Smash!", Friends.Modded(invite.Room) ? "With HewDraw Remix. Join turns it on" : "", "JOIN", "NOT NOW", Sounds.Invite, 20,
+                word => { if (word == "yes") Join(); }, picture: Face(invite.Name));
         }
 
-        static readonly Color Green = Color.FromArgb(255, 34, 170, 94), Blue = Color.FromArgb(255, 48, 122, 224);
         string Face(string friend) => View.Friends.FirstOrDefault(f => f.Name == friend)?.Picture ?? "";
 
         /// <summary>Everything Friends tells beside the game: a card of ours. word: "yes", "no" or "open" (a press beside the buttons).
         /// Over another game or film on the whole screen, and in Windows' quiet time, no window comes up and Windows' own does not
         /// either: it waits in the notification center. Seconds: how long it stays, 0 until it is taken away.</summary>
-        void Card(string id, string who, string says, string extra, string yes, string no, Color tint, string sound, int seconds, Action<string> act, string picture = "", bool cheers = false, bool open = true, bool ownOnly = false)
+        void Card(string id, string who, string says, string extra, string yes, string no, string sound, int seconds, Action<string> act, string picture = "", bool open = true, bool ownOnly = false)
         {
             Sound(sound);
             bool welcome = InviteCard.Welcome();
@@ -505,7 +504,7 @@ namespace OpenSmash.Launcher
             {
                 var card = new InviteCard(who, _icon, () => act("yes"))
                 {
-                    Picture = picture, Root = View.Root, Says = says, Extra = extra, Yes = yes, No = no, Tint = tint, Lives = seconds * 1000, Cheers = cheers,
+                    Picture = picture, Root = View.Root, Says = says, Extra = extra, Yes = FriendsPage.Plainly(yes), No = FriendsPage.Plainly(no), Lives = seconds * 1000,
                     Pressed = ok => { string button = ok ? Sounds.Select : Sounds.Back; Sound(Sounds.IsKart(sound) ? Sounds.Kart(button) : button); }, Refused = () => act("no"), Opened = open ? () => act("open") : null,
                 };
                 _cards[id] = card;
@@ -539,7 +538,7 @@ namespace OpenSmash.Launcher
         public void Added(string friend, string code)
         {
             if (Quiet || Tell("", friend + " added you: you are on each other's list", Sounds.Request)) return;
-            Card("added " + friend, friend, "added you", "You are on each other's friends list now", "OK", "REMOVE", Theme.Accent, Sounds.Request, 12,
+            Card("added " + friend, friend, "added you", "You are on each other's friends list now", "OK", "REMOVE", Sounds.Request, 12,
                 word => { if (word == "open") ShowFriends(); else if (word == "no" && _engine.Data.Find(friend)?.Code == code) Send(new FriendsCommand { Op = "remove", Name = friend }); }, Face(friend));
         }
         public void VoiceOn(bool arena) { if (GameChat.Smash() != 0) Over.Line("", (arena ? "🎤 Voice chat with your friends in this arena" : "🎤 Voice chat with your friends in this lobby")); }
@@ -558,7 +557,7 @@ namespace OpenSmash.Launcher
         public void Crashed(string what) { if (!Quiet) Home(() => WriteBug(what)); }
         public void BugCame(string from, string folder)
         {
-            if (!Quiet) Card("bug " + folder, from, "sent a bug report", "", "OPEN", "LATER", Theme.Accent, Sounds.Request, 0,
+            if (!Quiet) Card("bug " + folder, from, "sent a bug report", "", "OPEN", "LATER", Sounds.Request, 0,
                 word => { if (word is "yes" or "open") { Engine.ReadBug(folder); Open(folder); } }, Face(from));
         }
         public void JoinWaits() { if (!Quiet) OpenLauncher(); }
@@ -620,13 +619,13 @@ namespace OpenSmash.Launcher
             if (Quiet || Tell("", title + " Online, Friends answers", Sounds.Request)) return;
             // (a friend request is answered on the card; whether an address or an account is really theirs, where all of it is to be read)
             bool plain = yes == "ACCEPT";
-            Card("ask " + slot, name, plain ? "wants to be your friend" : title, plain ? "You are then on each other's friends list" : "", plain ? yes : "LOOK", plain ? "NO" : "LATER", Theme.Accent, Sounds.Request, 20,
+            Card("ask " + slot, name, plain ? "wants to be your friend" : title, plain ? "You are then on each other's friends list" : "", plain ? yes : "LOOK", plain ? "NO" : "LATER", Sounds.Request, 20,
                 word => { if (word == "open" || !plain && word == "yes") ShowFriends(); else if (plain) Send(new FriendsCommand { Op = word == "yes" ? "befriend" : "refuse", Name = name, Code = code, Id = id }); }, Face(name));
         }
         public void AsksReport(string friend, string code)
         {
             if (Quiet || GameChat.Smash() != 0) return;   // (the page asks too)
-            Card("report " + friend, friend, "wants your bug reports", "Short, only when something goes wrong. Nothing private", "SEND THEM", "NO", Blue, Sounds.Info, 20,
+            Card("report " + friend, friend, "wants your bug reports", "Short, only when something goes wrong. Nothing private", "SEND THEM", "NO", Sounds.Info, 20,
                 word => { if (word == "open") ShowFriends(); else Send(new FriendsCommand { Op = "reports", Name = friend, Code = code, Yes = word == "yes" }); }, Face(friend));
         }
         public void EndReport(string friend) => EndCard("report " + friend);
@@ -762,7 +761,7 @@ namespace OpenSmash.Launcher
         {
             if (Quiet || GameChat.Smash() != 0) return;   // (the page shows it too)
             string first = notes.Split('\n')[0]; if (first.Length > 90) first = first[..90] + "...";
-            Card("update", "Friends " + version, "is there", first, "UPDATE NOW", "LATER", Blue, Sounds.Info, 20,
+            Card("update", "Friends " + version, "is there", first, "UPDATE NOW", "LATER", Sounds.Info, 20,
                 word => { if (word == "open") ShowFriends(); else Send(new FriendsCommand { Op = word == "yes" ? "updatenow" : "updatelater", Id = hash }); });
         }
         long _launcherAt = long.MinValue / 2;
@@ -774,12 +773,12 @@ namespace OpenSmash.Launcher
         public void Updating(string version)
         {
             if (Quiet) return;
-            Card("update", "Updating Friends", "to version " + version + ", by itself", LauncherOpen() ? "OpenSmash opens again in a minute or two" : "It takes a minute or two", "OK", "HIDE", Blue, Sounds.Info, 20, _ => { });
+            Card("update", "Updating Friends", "to version " + version + ", by itself", LauncherOpen() ? "OpenSmash opens again in a minute or two" : "It takes a minute or two", "OK", "HIDE", Sounds.Info, 20, _ => { });
         }
         public void Updated(string version)
         {
             if (Quiet || GameChat.Smash() != 0) return;
-            Card("update", "Friends " + version, "is ready", "You have the latest version", "SEE IT", "CLOSE", Green, Sounds.Info, 9, word => { if (word != "no") ShowFriends(); });
+            Card("update", "Friends " + version, "is ready", "You have the latest version", "SEE IT", "CLOSE", Sounds.Info, 9, word => { if (word != "no") ShowFriends(); });
         }
 
         public void Renamed(string before, string name)
@@ -799,7 +798,7 @@ namespace OpenSmash.Launcher
                 }
             }
             catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { }
-            Card("kart none", "Mario Kart World", "is not known here yet", "Start it once with the friends mod, then press JOIN again", "OK", "CLOSE", Green, "", 12, _ => { }, open: false, ownOnly: true);
+            Card("kart none", "Mario Kart World", "is not known here yet", "Start it once with the friends mod, then press JOIN again", "OK", "CLOSE", "", 12, _ => { }, open: false, ownOnly: true);
         }
 
         public bool KartNotice(string friend, string id, int seconds, Action<bool>? answer)
@@ -807,7 +806,7 @@ namespace OpenSmash.Launcher
             if (Quiet) return false;
             bool invite = answer != null;
             Card(id, friend, invite ? "invites you to Mario Kart World" : "opened a room in Mario Kart", "",
-                invite ? "JOIN" : "MESSAGE", invite ? "NOT NOW" : "CLOSE", Green, Sounds.Kart(invite ? Sounds.Invite : Sounds.Opened),
+                invite ? "JOIN" : "MESSAGE", invite ? "NOT NOW" : "CLOSE", Sounds.Kart(invite ? Sounds.Invite : Sounds.Opened),
                 seconds, word => { if (answer != null) { if (word is "yes" or "no") answer(word == "yes"); } else if (word == "yes") OpenChat(friend); },
                 Face(friend), open: false, ownOnly: true);
             return _cards.ContainsKey(id);
@@ -817,7 +816,7 @@ namespace OpenSmash.Launcher
         {
             if (Quiet) return;
             if (View.Playing || GameChat.Smash() != 0) return;   // (in the game the quick menu and the Friends page say who is there)
-            Card("online " + friend, friend, "is online", View.Friends.FirstOrDefault(f => f.Name == friend)?.Game is { Length: > 0 } plays ? "Playing " + plays : "", "MESSAGE", "CLOSE", Green, Sounds.Online, 7,
+            Card("online " + friend, friend, "is online", View.Friends.FirstOrDefault(f => f.Name == friend)?.Game is { Length: > 0 } plays ? "Playing " + plays : "", "MESSAGE", "CLOSE", Sounds.Online, 7,
                 word => { if (word == "yes") OpenChat(friend); else if (word == "open") ShowFriends(); }, Face(friend), ownOnly: true);
         }
 
@@ -842,7 +841,7 @@ namespace OpenSmash.Launcher
             if (Quiet) return;
             if (_chats.TryGetValue(friend, out var w) && Form.ActiveForm == w) { Sound(Sounds.Message); return; }
             if (Tell(friend, line.Text, Sounds.Message)) return;
-            Card("chat " + friend, friend, line.Text, "", "REPLY", "CLOSE", Blue, Sounds.Message, 9, word => { if (word != "no") OpenChat(friend); }, Face(friend));
+            Card("chat " + friend, friend, line.Text, "", "REPLY", "CLOSE", Sounds.Message, 9, word => { if (word != "no") OpenChat(friend); }, Face(friend));
         }
 
         public void CallChanged(string friend, CallState state)
@@ -859,7 +858,7 @@ namespace OpenSmash.Launcher
                     if (game) { Over.Line("", "📞 " + friend + " is calling: Online, Friends answers"); SoundInGame(Sounds.Call); }
                     else
                     {
-                        Card("call", friend, "is calling you", "Voice chat. A headset is best", "ANSWER", "NO", Green, Sounds.Call, 0,
+                        Card("call", friend, "is calling you", "Voice chat. A headset is best", "ANSWER", "NO", Sounds.Call, 0,
                             word => { if (word is "yes" or "no") Call(friend, word == "yes" ? "answercall" : "hang", number); else OpenChat(friend); }, Face(friend));
                     }
                 }

@@ -105,14 +105,13 @@ static class Looks
 
         {   // right click on a name
             _ = page.Handle;
-            v = View(3); link.View = v; Page("menu-page"); var f = v.Friends[0]; string id = "fr:row\u001f" + f.Name + "\u001f" + f.Code;
-            bool opened = (bool)Call(its, "Menu", id, new Point(40, 40))!, nobody = (bool)Call(its, "Menu", "fr:host:private", new Point(40, 40))!, gone = (bool)Call(its, "Menu", "fr:row\u001fNobody\u001fX", new Point(40, 40))!;
-            var menu = (ContextMenuStrip)Get(its, "_menu")!; var said = menu.Items.Cast<ToolStripItem>().Where(i => i is ToolStripMenuItem).Select(i => i.Text).ToArray();
-            using (var bmp = new Bitmap(menu.Width, menu.Height)) { menu.DrawToBitmap(bmp, new Rectangle(0, 0, menu.Width, menu.Height)); bmp.Save(Path.Combine(folder, "menu.png"), ImageFormat.Png); }
-            link.Sent.Clear(); menu.Items.Cast<ToolStripItem>().First(i => i.Text == "INVITE").PerformClick(); Application.DoEvents();
-            bool ok = opened && !nobody && !gone && new[] { "JOIN LOBBY", "INVITE", "CALL", "EDIT", "UNSTAR", "REMOVE FRIEND", "BLOCK" }.All(said.Contains) && said.Any(t => t!.StartsWith("MESSAGE")) && link.Sent.Any(c => c.Op == "invite" && c.Name == f.Name && c.Code == f.Code);
-            Console.WriteLine((ok ? "PASS " : "FAIL ") + "right click on a name: " + string.Join(", ", said) + "; INVITE goes to them; elsewhere nothing opens");
-            menu.Close();
+            v = View(3); link.View = v; Page("menu-page"); var f = v.Friends[0]; string id = "fr:tile\u001f" + f.Name + "\u001f" + f.Code;
+            bool nobody = (bool)Call(its, "Menu", "fr:go:games", new Point(40, 40))!, gone = (bool)Call(its, "Menu", "fr:tile\u001fNobody\u001fX", new Point(40, 40))!, opened = (bool)Call(its, "Menu", id, new Point(40, 40))!;
+            for (int i = 0; i < 40; i++) { Page("menu"); System.Threading.Thread.Sleep(8); }
+            var said = ((System.Collections.IEnumerable)Get(page, "_hits")!).Cast<object>().Select(o => (((string, RectangleF))o).Item1.Split('\u001f')).Where(p => p.Length == 3 && p[1] == f.Name).Select(p => p[0]).ToArray();
+            bool ok = opened && !nobody && !gone && new[] { "fr:edit", "fr:fav", "fr:block" }.All(said.Contains);
+            Console.WriteLine((ok ? "PASS " : "FAIL ") + "right click on a name opens the card of that friend: " + string.Join(", ", said) + "; elsewhere nothing opens");
+            Click("fr:leave"); Click("fr:leave");
         }
         v = View(3); v.VoiceRoom = "fixture-room"; link.View = v; Page("group-opt-in");
         v.GroupOn = true; Page("group-waiting"); v.GroupNames = "Alex, Bo, Cy"; Page("group-active");
@@ -147,31 +146,14 @@ static class Looks
             Window(picture, Path.Combine(folder, $"picture-s{(int)(s * 100)}.png"));
         }
 
-        // the invite card
+        // the notices on the Windows desktop
+        foreach (var (name, who, says, extra, yes, no) in new[] { ("invite", "Alex", "Come play Smash!", "", "Join", "Not Now"), ("modded", "Maximiliano-Bartholomew III 🔥🐢", "Come play Smash!", "With HewDraw Remix. Join turns it on", "Join", "Not Now"),
+            ("message", "Cy", "one more? I will take my time and write a long line so that it has to go on 😂", "", "Reply", "Close"), ("call", "Dora", "is calling you", "Voice chat. A headset is best", "Answer", "No") })
         foreach (float s in new[] { 1f, 2f })
         {
-            var card = (Form)Activator.CreateInstance(T("InviteCard"), "Maximiliano-Bartholomew III 🔥🐢", SystemIcons.Application, (Action)(() => { }))!;
-            foreach (var (p, what) in new[] { ("Picture", "mario"), ("Root", Environment.GetEnvironmentVariable("LOOKS_ROOT") ?? folder), ("Extra", s > 1 ? "With HewDraw Remix's fighters: JOIN turns them on" : "") }) card.GetType().GetProperty(p)!.SetValue(card, what);
-            float was = (float)Get(card, "_s")!; Set(card, "_s", s);
-            card.Size = new Size((int)(card.Width / was * s), (int)(card.Height / was * s));
-            foreach (string f in new[] { "_yes", "_no" }) { var r = (RectangleF)Get(card, f)!; Set(card, f, new RectangleF(r.X / was * s, r.Y / was * s, r.Width / was * s, r.Height / was * s)); }
-            using var bmp = new Bitmap(card.Width, card.Height);
-            using (var g = Graphics.FromImage(bmp)) { g.Clear(card.BackColor); Call(card, "OnPaint", new PaintEventArgs(g, card.ClientRectangle)); }
-            bmp.Save(Path.Combine(folder, $"card-s{(int)(s * 100)}.png"), ImageFormat.Png);
-            card.Dispose();
-        }
-
-        // the other cards of the same family
-        foreach (var (name, who, says, extra, yes, no, tint) in new[] { ("request", "Alex", "wants to be your friend", "You are then on each other's friends list", "ACCEPT", "NO", ""), ("online", "Bo", "is online", "Playing Mario Kart World", "MESSAGE", "CLOSE", "Green"),
-            ("message", "Cy", "one more? I will take my time and write a long line so that it has to go on 😂", "", "REPLY", "CLOSE", "Blue"), ("call", "Dora", "is calling you", "Voice chat. A headset is best", "ANSWER", "NO", "Green") })
-        {
-            using var card = (Form)Activator.CreateInstance(T("InviteCard"), who, SystemIcons.Application, (Action)(() => { }))!;
-            void Put(string p, object v) => card.GetType().GetProperty(p)!.SetValue(card, v);
-            Put("Picture", "mario"); Put("Root", Environment.GetEnvironmentVariable("LOOKS_ROOT") ?? folder); Put("Says", says); Put("Extra", extra); Put("Yes", yes); Put("No", no);
-            if (tint != "") Put("Tint", T("Companion").GetField(tint, All)!.GetValue(null)!);
-            using var bmp = new Bitmap(card.Width, card.Height);
-            using (var g = Graphics.FromImage(bmp)) { g.Clear(card.BackColor); Call(card, "OnPaint", new PaintEventArgs(g, card.ClientRectangle)); }
-            bmp.Save(Path.Combine(folder, "card-" + name + ".png"), ImageFormat.Png);
+            using var bmp = new Bitmap((int)(520 * s), (int)(190 * s));
+            using (var g = Graphics.FromImage(bmp)) { g.Clear(Color.FromArgb(60, 90, 120)); g.TranslateTransform(20 * s, 20 * s); T("Banner").GetMethod("Draw", All)!.Invoke(null, new object[] { g, s, who, says, extra, yes, no, "", folder, name == "call" ? 1f : 0f, 0f, 1f, 0 }); }
+            bmp.Save(Path.Combine(folder, $"notice-{name}-s{(int)(s * 100)}.png"), ImageFormat.Png);
         }
         // a question of our own, with a switch
         {

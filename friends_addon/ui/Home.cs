@@ -462,6 +462,7 @@ namespace OpenSmash.Launcher
                 ("fr:go:games", "play", "Games", Look.Red, 0), ("fr:go:messages", "talk", "Messages", Look.Green, v.Friends.Sum(f => f.Unread)), ("fr:go:add", "add", "Add Friend", Color.FromArgb(240, 120, 0), v.Recent.Count(r => r.Ask.Length > 0)),
                 ("fr:voice", "mic", "Mic & Sound", Color.FromArgb(0, 137, 220), 0), ("fr:go:menu", "gear", "Settings", Color.FromArgb(92, 92, 98), v.UpdateTo.Length > 0 ? 1 : 0),
             };
+            if (v.GroupOn && v.VoiceRoom.Length > 0) buttons.Insert(0, ("fr:groupmute" + Mark + v.VoiceRoom + Mark + (v.GroupMuted ? "muted" : "live"), "mic", v.GroupMuted ? "Unmute Me" : "Mute Me", v.GroupMuted ? Look.Red : Look.Green, 0));
             if (v.InviteId.Length > 0) buttons.Insert(0, ("fr:accept:" + v.InviteId, "join", "Join " + v.InviteFrom, Look.Blue, 1));
             float gap = 164, x0 = 800 - (buttons.Count - 1) * gap / 2;
             for (int i = 0; i < buttons.Count; i++)
@@ -574,7 +575,7 @@ namespace OpenSmash.Launcher
         }
 
         /// <summary>"JOIN LOBBY" as "Join": calm words, no shouting</summary>
-        static string Plainly(string label)
+        internal static string Plainly(string label)
         {
             if (label.StartsWith("JOIN LOBBY")) return "Join";
             if (label is "STAR") return "Favorite";

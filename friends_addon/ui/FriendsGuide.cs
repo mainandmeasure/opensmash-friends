@@ -14,7 +14,7 @@ namespace OpenSmash.Launcher
     sealed partial class FriendsPage
     {
         bool _noSteam;   // (switched off before the guide was finished)
-        int _guide;   // the page of the guide that is open: 1 to 3, 0 none
+        int _guide;   // the page of the guide that is open: 1 to 3, 0 none. The first start shows only the last one; "How It Works" has all
         const int Pages = 3;
 
         static string RouterStatus(FriendsView v) => !v.Ports ? "Automatic port forwarding is off" : v.Router switch
@@ -33,8 +33,7 @@ namespace OpenSmash.Launcher
             bool seen = _link.View.GuideSeen;
             _note = "";
             if (_gate) { _h.Back(); return; }
-            if (!seen && _guide > 1) _guide--;
-            else if (seen && _guide > 0) _guide = 0;
+            if (seen && _guide > 0) _guide = 0;
             else if (_more) _more = false;
             else if (_card.Length > 0) _card = "";
             else if (_screen.Length == 0 && _tab == 0) { _h.Back(); return; }
@@ -77,12 +76,13 @@ namespace OpenSmash.Launcher
 
         void Guide(Graphics g, FriendsView v)
         {
-            int step = Math.Clamp(_guide, 1, Pages);
+            bool first = !v.GuideSeen;
+            int step = first ? Pages : Math.Clamp(_guide, 1, Pages);
             var (sign, ink, title, text, id, label) = step switch
             {
                 1 => ("add", Color.FromArgb(240, 120, 0), "Add Your Friends", "Copy your code and send it to a friend. When they add you, you are on each other's list.\n\nYour code holds your internet address: give it to friends only.", "fr:mine", "Copy My Code"),
                 2 => ("play", Look.Red, "Play Together", "One of you makes an arena. The others find it under Friends' Arenas.\n\nVoice chat starts there by itself. Only friends hear you.\n\nHold + (or Start) in the game for your mic, the volume and your friends.", "fr:voice", "Choose My Mic"),
-                _ => ("check", Look.Green, "All Set", "Everything else runs by itself: your connection, updates and copied invites. A short log of each game goes to the maker of Friends, to repair what goes wrong. Never messages, voice, names or addresses.\n\nChange any of it in Settings.", "fr:logs", v.Logs ? "Session Logs: On" : "Session Logs: Off"),
+                _ => ("check", Look.Green, "All Set", "Everything runs by itself: your connection, updates and copied invites. A short log of each game goes to the maker of Friends, to repair what goes wrong. Never messages, voice, names or addresses.\n\nChange any of it in Settings.", "fr:logs", v.Logs ? "Session Logs: On" : "Session Logs: Off"),
             };
             float pop = Sway("guide" + step, 1, .86f, 320, 18), x = X(300), y = Y(90), w = 1000 * _u, h = 700 * _u;
             var keep = g.Save();
@@ -96,7 +96,7 @@ namespace OpenSmash.Launcher
                 FriendWords.Middle(g, part, F(27, false), _h.A(Look.Soft), X(400), ref ty, 40 * _u, 800 * _u);
                 ty += 14 * _u;
             }
-            for (int i = 1; i <= Pages; i++)
+            for (int i = 1; i <= Pages && !first; i++)
             {
                 float d = (i == step ? 18 + 2 * _breath : 14) * _u, dx = X(800 + (i - (Pages + 1) / 2f) * 40);
                 Fill(g, i == step ? Look.Mark : Look.Line, dx - d / 2, Y(756) - d / 2, d, d, d / 2);
@@ -109,7 +109,7 @@ namespace OpenSmash.Launcher
                 _rounds[what] = bh / 2;
                 Place(what, px, by, pw, bh);
             }
-            string next = step < Pages ? "fr:guide:" + (step + 1) : "fr:guide:0", go = step < Pages ? "Next" : v.GuideSeen ? "Done" : "Start Playing";
+            string next = step < Pages ? "fr:guide:" + (step + 1) : "fr:guide:0", go = step < Pages ? "Next" : !first ? "Done" : "Start Playing";
             _spots.Clear();
             One(next, go, id.Length > 0 ? 820 : 640, 320, true);
             if (id.Length > 0) One(id, label, 460, 320, false);

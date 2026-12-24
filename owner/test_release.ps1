@@ -5,6 +5,13 @@ $env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot
 $box = Join-Path ([IO.Path]::GetTempPath()) "friends release $PID"; $repo = "$box\my repo"; $key = "$box\secret\private.pem"; $script:bad = 0
 function Check($ok, $what) { if ($ok) { "PASS $what" } else { "FAIL $what  [$script:code $script:said]"; $script:bad++ } }
 function Release([string]$typed, [string[]]$a) { $ErrorActionPreference = 'Continue'; $script:said = ($typed | & powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\owner\release.ps1" @a -Key $key 2>&1 | ForEach-Object { "$_" }) -join ' | '; $script:code = $LASTEXITCODE }
+# what tests\foundation.py leaves behind when everything passed, for the files as they are now
+function Pass-Foundation {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$repo\friends_addon\update.ps1" -List | Out-Null
+    $l = [string[]]@([IO.File]::ReadAllLines("$repo\friends_addon\files.txt") | Where-Object { $_ -and -not $_.EndsWith('version.txt') }); [Array]::Sort($l, [StringComparer]::Ordinal)
+    New-Item -ItemType Directory "$repo\owner\out" -Force | Out-Null
+    [IO.File]::WriteAllText("$repo\owner\out\foundation.txt", [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($l -join "`n"))).Replace('-', '').ToLowerInvariant())
+}
 function Save($what) { $ErrorActionPreference = 'Continue'; & git.exe -C $repo add -A 2>$null; & git.exe -C $repo -c user.name=t -c user.email=t@t commit -q -m $what 2>$null | Out-Null }
 function Asked { if (Test-Path "$box\gh.txt") { @(Get-Content "$box\gh.txt") } else { @() } }
 try {
@@ -27,6 +34,8 @@ try {
     Release '' '-Setup', 'someone/some-game'; Check ($code -eq 0 -and (Get-Content $key -Raw) -ceq $pem -and @((Get-Content "$repo\friends_addon\update_source.json" -Raw | ConvertFrom-Json).keys).Count -eq 1) 'set up again: the same key'
     $env:OPENSMASH_FRIENDS_KEY_PASS = ''; Release '' '-Setup', 'someone/some-game'; Check ($code -eq 0 -and $said -notmatch 'Password of' -and -not ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes("$key.pass")).Contains('a test password'))) 'the password is remembered on this PC, and not readable'; $env:OPENSMASH_FRIENDS_KEY_PASS = 'a test password'
     Release '' '-Version', '2.9.9', '-Notes', "$box\notes.txt"; Check ($code -eq 1 -and $said -match 'never go back') 'a lower version is refused'
+    Release '' '-Version', '3.0.1', '-Notes', "$box\notes.txt"; Check ($code -eq 1 -and $said -match 'foundation test' -and -not (Test-Path "$repo\owner\out\3.0.1\update.json")) 'files that have not passed the foundation test: no release'
+    Pass-Foundation
     $env:OPENSMASH_FRIENDS_KEY_PASS = 'another password'; Release '' '-Version', '3.0.1', '-Notes', "$box\notes.txt"; Check ($code -eq 1 -and $said -match 'wrong password') 'a wrong password: nothing is signed'; $env:OPENSMASH_FRIENDS_KEY_PASS = 'a test password'
     Release '' '-Version', '3.0.1', '-Notes', "$box\notes.txt"; $out = "$repo\owner\out\3.0.1"; $first = (Get-FileHash "$out\OpenSmash_FriendsAddon.zip").Hash
     Check ($code -eq 0 -and $said -match 'signature good' -and (Get-Content "$out\update.json" -Raw | ConvertFrom-Json).sha256 -eq $first) "made and signed, and read with the players' own code ($((Get-Item "$out\OpenSmash_FriendsAddon.zip").Length) bytes)"
@@ -47,9 +56,9 @@ try {
     Release '3.0.1' '-Version', '3.0.1', '-Publish'; Check ($code -eq 1 -and $said -match 'changed since' -and -not (Asked)) 'the source changed after the package was made: not published'
     # a file that only lies on the owner's PC; a key that the players of the release before do not know
     & git.exe -C $repo tag v3.0.1 HEAD~1 2>$null; & git.exe -C $repo push -q origin v3.0.1 2>$null; [IO.File]::AppendAllText("$repo\.git\info\exclude", "`nfriends_addon/core/Mine.cs`n"); Set-Content "$repo\friends_addon\core\Mine.cs" '// mine'
-    Release '' '-Version', '3.0.2', '-Notes', "$box\notes.txt"; Save 'three'; & git.exe -C $repo push -q origin main 2>$null
+    Pass-Foundation; Release '' '-Version', '3.0.2', '-Notes', "$box\notes.txt"; Save 'three'; & git.exe -C $repo push -q origin main 2>$null
     Release '3.0.2' '-Version', '3.0.2', '-Publish'; Check ($code -eq 1 -and $said -match 'not in the repository: core\\Mine\.cs' -and -not (Asked)) 'a file in the package that is not in the repository: not published'; Remove-Item "$repo\friends_addon\core\Mine.cs"
-    $keep = $key; $key = "$box\secret\second.pem"; Release '' '-Setup', 'someone/some-game'; Release '' '-Version', '3.0.3', '-Notes', "$box\notes.txt"; Save 'four'; & git.exe -C $repo push -q origin main 2>$null
+    $keep = $key; $key = "$box\secret\second.pem"; Release '' '-Setup', 'someone/some-game'; Pass-Foundation; Release '' '-Version', '3.0.3', '-Notes', "$box\notes.txt"; Save 'four'; & git.exe -C $repo push -q origin main 2>$null
     Release '3.0.3' '-Version', '3.0.3', '-Publish'; Check ($code -eq 1 -and $said -match 'do not trust the key' -and -not (Asked)) 'signed with a key that the players of the release before do not know: not published'; $key = $keep
     Release '' '-Withdraw', '3.0.1'; Check ($code -eq 1 -and -not (Asked)) 'withdraw asks first'
     Release '3.0.1' '-Withdraw', '3.0.1'; Check ($code -eq 0 -and "$(Asked)" -match 'release edit "?v3\.0\.1"? .*--prerelease --latest=false') 'withdrawn: nobody is offered it'

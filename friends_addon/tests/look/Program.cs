@@ -61,6 +61,8 @@ static class P
         for (int i = 0; i < 12; i++) { Key(Keys.Down); Frames(3); } Look("tab5_down");
         Key(Keys.Escape); Frames(2); Key(Keys.Escape); Frames(2);
         for (int i = 1; i <= 3; i++) { Click("fr:guide:" + i); Look("guide" + i); } Click("fr:guide:0");
+        link.View.GuideSeen = false; Look("first"); Check(!Spots().Any(s => s.StartsWith("fr:guide:") && s != "fr:guide:0") && Spots().Contains("fr:guide:0"), "the first start: one page, one press to play: " + string.Join(" ", Spots()));
+        link.View.GuideSeen = true; Frames(3);
         // a request that came is the first thing on Add Friend: one press answers it, one press asks somebody from Steam
         link.View.Recent.Insert(0, new FriendRow { Name = "June", Code = "J-1", Ask = "ask1", Detail = "wants to be your friend" });
         Click("fr:go:add"); Look("add_asked"); var adds = Spots(); Check(adds[0] == "fr:approve:ask1" && adds.Contains("fr:addsteam:3") && adds.Contains("fr:addsteam:4") && !adds.Contains("fr:addsteam:5"), "Add Friend: who asks first, then Steam friends who are not friends yet: " + string.Join(" ", adds));

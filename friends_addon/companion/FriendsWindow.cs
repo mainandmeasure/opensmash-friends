@@ -19,11 +19,11 @@ namespace OpenSmash.Launcher
         readonly IFriendsLink _link;
         public FriendsPage Page { get; }
         string _hover = "", _pressed = "";
-        Bitmap? _bg;
 
         public FriendsWindow(IFriendsLink link, string root, Icon icon, Action openLauncher)
         {
             _link = link;
+            Root = root;
             _openLauncher = openLauncher;
             Color Read(string key, string fallback)
             {
@@ -54,7 +54,12 @@ namespace OpenSmash.Launcher
         public float Alpha => 1;
         public string Hover => _hover;
         public float GutterPx => 56;
-        public float HeaderPx => 64;
+        public float HeaderPx => 0;   // (the page draws the whole window)
+        public bool FromPad => false;
+        public IReadOnlyList<(string Id, string Name, string Why)> Pages => new[] { ("play", "Open the Launcher", "Play Smash, mods and settings") };
+        public void OpenPage(string id) => _openLauncher();
+        public string Root { get; }
+        public void PlaySmash() => _openLauncher();
         public bool CanGoBack => false;
         public Form Window => this;
         public float Press(string id) => _pressed == id ? 1 : 0;
@@ -95,23 +100,9 @@ namespace OpenSmash.Launcher
         {
             var g = e.Graphics;
             int W = ClientSize.Width, H = ClientSize.Height;
-            float s = S;
-            if (_bg == null || _bg.Size != ClientSize) { _bg?.Dispose(); _bg = Theme.MakeBackground(W, H, null); }
-            g.DrawImageUnscaled(_bg, 0, 0);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             _hits.Clear();
-            float at = Theme.Label(g, "OPENSMASH", FD(21 * s), Theme.Text, 40 * s, 0, 64 * s, 0.84f * s);
-            Theme.Label(g, "FRIENDS", FD(21 * s), Theme.Dim, 48 * s + at, 0, 64 * s, 0.84f * s);
-            using (var line = new Pen(Theme.Line, Math.Max(1, s))) g.DrawLine(line, 0, 64 * s, W, 64 * s);
-            float ow = 170 * s, ox = W - 80 * s - ow;
-            Theme.ButtonAnimated(g, "OPEN LAUNCHER", ox, 16 * s, ow, 32 * s, s, false, Hov("open", _hover == "open"), true, 12 * s, press: Press("open"));
-            AddHit("open", ox, 16 * s, ow, 32 * s);
-            var v = _link.View;
-            bool fine = v.State != FriendsState.Standalone && v.NetState == FriendsState.NetOk;
-            Theme.Label(g, v.State + (v.NetState == FriendsState.NetOk ? "" : "  ·  " + v.NetState), FM(11 * s, true), fine ? Theme.Ready : Theme.Warn, 0, 0, 64 * s, 0, StringAlignment.Far, ox - 20 * s);
-            Theme.CloseButton(g, W, s, _hover == "close", out var close);
-            _hits.Add(("close", close));
             Page.Paint(g, W, H);
         }
 
@@ -147,13 +138,13 @@ namespace OpenSmash.Launcher
             Invalidate();
             if (id.Length == 0 || id != HitAt(e.Location)) return;
             if (id == "close") Close();
-            else if (id == "open") _openLauncher();
+            else if (id == "min") WindowState = FormWindowState.Minimized;
             else Page.Click(id);
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { _fade.Dispose(); _bg?.Dispose(); foreach (var f in _fonts.Values) f.Dispose(); }
+            if (disposing) { _fade.Dispose(); foreach (var f in _fonts.Values) f.Dispose(); }
             base.Dispose(disposing);
         }
     }

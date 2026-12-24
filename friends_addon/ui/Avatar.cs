@@ -81,6 +81,19 @@ namespace OpenSmash.Launcher
             }
         }
 
+        /// <summary>words on as many lines as they need, each in the middle; y goes on to below them</summary>
+        public static void Middle(Graphics g, string text, Font f, Color color, float x, ref float y, float line, float room)
+        {
+            var words = UiLocale.Text(text).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < words.Length; y += line)
+            {
+                string now = words[i++];
+                while (i < words.Length && Width(g, now + " " + words[i], f) <= room) now += " " + words[i++];
+                float w = Width(g, now, f);
+                Label(g, now, f, color, x + (room - w) / 2, y, line, room + 2);
+            }
+        }
+
         public static void Label(Graphics g, string text, Font f, Color color, float x, float y, float h, float room)
         {
             foreach (var (run, emoji) in Runs(Fit(g, text, f, room)))
@@ -156,6 +169,40 @@ namespace OpenSmash.Launcher
             for (int y = 0; y < Pictures.Side; y++) Marshal.Copy(data.Scan0 + y * data.Stride, pixels, y * Pictures.Side * 2, Pictures.Side * 2);
             small.UnlockBits(data);
             return pixels;
+        }
+
+        /// <summary>the same in a circle that fills the whole picture</summary>
+        public static void Round(Graphics g, string picture, string name, string root, int size, bool there, Font letter)
+        {
+            using var shape = new GraphicsPath();
+            shape.AddEllipse(.5f, .5f, size - 1, size - 1);
+            var image = Get(picture, root);
+            // (without a picture: the first letter on a color that is always the same for that name)
+            int sum = 0; foreach (char c in name) sum = sum * 31 + c;
+            var colors = new[] { Color.FromArgb(0, 137, 220), Color.FromArgb(0, 158, 96), Color.FromArgb(236, 104, 0), Color.FromArgb(210, 44, 84), Color.FromArgb(128, 84, 200), Color.FromArgb(0, 150, 160) };
+            Color back = !there ? Color.FromArgb(176, 176, 180) : image != null ? Color.FromArgb(224, 228, 232) : colors[(sum & 0x7fffffff) % colors.Length];
+            using (var b = new SolidBrush(back)) g.FillPath(b, shape);
+            if (image != null)
+            {
+                float pad = Pictures.IsOwn(picture) ? 0 : size * 0.08f;
+                using var full = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
+                using (var to = Graphics.FromImage(full))
+                {
+                    to.InterpolationMode = InterpolationMode.HighQualityBicubic; to.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    using var how = new ImageAttributes();
+                    float l = there ? 0 : .28f;   // (offline: grey)
+                    if (!there) how.SetColorMatrix(new ColorMatrix(new[] { new[] { .22f, .22f, .22f, 0, 0 }, new[] { .43f, .43f, .43f, 0, 0 }, new[] { .07f, .07f, .07f, 0, 0 }, new[] { 0, 0, 0, 1f, 0 }, new[] { l, l, l, 0, 1f } }));
+                    how.SetWrapMode(WrapMode.TileFlipXY);
+                    to.DrawImage(image, new[] { new PointF(pad, pad), new PointF(size - pad, pad), new PointF(pad, size - pad) }, new RectangleF(0, 0, image.Width, image.Height), GraphicsUnit.Pixel, how);
+                }
+                using var paint = new TextureBrush(full, WrapMode.Clamp);
+                g.FillPath(paint, shape);
+                return;
+            }
+            string first = name.FirstOrDefault(char.IsLetterOrDigit) is var d && d != 0 ? char.ToUpperInvariant(d).ToString() : name.Trim() is { Length: > 0 } n ? System.Globalization.StringInfo.GetNextTextElement(n) : "?";
+            using var sign = new Font("Segoe UI Emoji", letter.Size, FontStyle.Regular, GraphicsUnit.Pixel);
+            using var middle = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+            g.DrawString(first, char.IsLetterOrDigit(first, 0) || first == "?" ? letter : sign, Brushes.White, new RectangleF(0, 0, size, size), middle);
         }
 
         /// <summary>there: online (else it is shown darker)</summary>

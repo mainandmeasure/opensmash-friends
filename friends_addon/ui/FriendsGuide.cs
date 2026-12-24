@@ -13,6 +13,7 @@ namespace OpenSmash.Launcher
 {
     sealed partial class FriendsPage
     {
+        bool _noSteam;   // (switched off before the guide was finished)
         int _guide;   // the page of the guide that is open: 1 to 4, 0 none
         const int Pages = 4;
 
@@ -26,191 +27,73 @@ namespace OpenSmash.Launcher
             _ => "Checking your router..."
         };
 
-        /// <summary>BACK and ESC: out of the guide to the list, and from the list out of the page</summary>
+        /// <summary>B, BACK and ESC: one step out, and from the home out of the page</summary>
         void Leave()
         {
             bool seen = _link.View.GuideSeen;
-            if (seen && _guide > 0) _guide = 0;
-            else if (!seen && _guide > 1) _guide--;
-            else { _h.Back(); return; }
+            _note = "";
+            if (!seen && _guide > 1) _guide--;
+            else if (seen && _guide > 0) _guide = 0;
+            else if (_more) _more = false;
+            else if (_card.Length > 0) _card = "";
+            else if (_screen.Length == 0 && _tab == 0) { _h.Back(); return; }
+            else
+            {
+                string was = _screen;
+                int tab = _tab;
+                Tab(0);
+                if (was == "options" || tab is 2 or 4 or 5) _screen = "menu"; else if (tab is 1 or 3) _screen = "add";
+            }
+            Tap("back");
             _h.Redraw();
         }
 
-        void Guide(Graphics g, FriendsView v, float x, float w)
+        void Guide(Graphics g, FriendsView v)
         {
-            float s = _s, y = 178 * s, high = 430 * s;
             int step = Math.Clamp(_guide, 1, Pages);
-            var (title, text) = step switch
+            var (sign, ink, title, text, id, label) = step switch
             {
-                1 => ("ADD YOUR FRIENDS", "Press COPY MY CODE and paste it to a friend. When they add you, you are on each other's list: one of you is enough.\n\nAfter that nobody types a code again.\n\nYour code holds your IP address: give it to friends only."),
-                2 => (v.AutoVoice ? "VOICE CHAT IS ON" : "VOICE CHAT", "It starts by itself when a friend is in your arena, and stops when you leave. Only friends hear you.\n\nIn a fight, friends who are far away sound quieter."),
-                3 => ("PLAY TOGETHER", "One of you makes an arena. The others find it under Friends' Arenas.\n\nHold + (or Start) for two seconds, anywhere in the game: your mic, the volume and your friends."),
-                _ => ("THE REST RUNS BY ITSELF", ""),
+                1 => ("add", Color.FromArgb(240, 120, 0), "Add Your Friends", "Copy your code and send it to a friend. When they add you, you are on each other's list.\n\nYour code holds your internet address: give it to friends only.", "fr:mine", "Copy My Code"),
+                2 => ("mic", Color.FromArgb(0, 137, 220), "Talk Together", "Voice chat starts by itself when a friend is in your arena, and stops when you leave. Only friends hear you.", "fr:voice", "Choose My Mic"),
+                3 => ("play", Look.Red, "Play Together", "One of you makes an arena. The others find it under Friends' Arenas.\n\nHold + (or Start) for two seconds, anywhere in the game: your mic, the volume and your friends.", "", ""),
+                _ => ("check", Look.Green, "All Set", "Everything else runs by itself: your connection, updates and copied invites. A short log of each game goes to the maker of Friends, to repair what goes wrong. Never messages, voice, names or addresses.\n\nChange any of it in Settings.", "fr:logs", v.Logs ? "Session Logs: On" : "Session Logs: Off"),
             };
-            using (var p = Theme.Para(x, y, w, high, 14 * s))
+            float pop = Sway("guide" + step, 1, .86f, 320, 18), x = X(300), y = Y(90), w = 1000 * _u, h = 700 * _u;
+            var keep = g.Save();
+            g.TranslateTransform(X(800), Y(440)); g.ScaleTransform(pop, pop); g.TranslateTransform(-X(800), -Y(440));
+            Lifted(g, x, y, w, h, 26 * _u, .6f);
+            Glyph(g, sign, X(800), Y(190) - 5 * _breath * _u, 110 * _u, ink);
+            Words(g, title, 50, Look.Ink, X(340), Y(270), 920 * _u, 70 * _u);
+            float ty = Y(356);
+            foreach (string part in text.Split("\n\n"))
             {
-                using (var b = new SolidBrush(_h.A(Theme.Bg2))) g.FillPath(b, p);
-                var keep = g.Save();
-                g.SetClip(p, CombineMode.Intersect);
-                using (var light = new LinearGradientBrush(new RectangleF(x + w * .45f - 1, y, w * .55f + 2, high), Color.FromArgb(0, Theme.Accent), _h.A(Color.FromArgb(46, Theme.Accent)), LinearGradientMode.Horizontal)) g.FillRectangle(light, x + w * .45f, y, w * .55f, high);
-                g.Restore(keep);
-                using var pen = new Pen(_h.A(Theme.Accent), Math.Max(1, 2 * s));
-                g.DrawPath(pen, p);
+                FriendWords.Middle(g, part, F(27, false), _h.A(Look.Soft), X(400), ref ty, 40 * _u, 800 * _u);
+                ty += 14 * _u;
             }
-            float tx = x + 48 * s, tw = step == Pages ? w - 96 * s : w * .5f - 60 * s;
-            for (int i = 1; i <= Pages; i++)   // (where one is, and a way to each page)
+            for (int i = 1; i <= Pages; i++)
             {
-                float dx = tx + (i - 1) * 46 * s;
-                using var b = new SolidBrush(_h.A(i == step ? Theme.Accent : i < step ? Theme.Muted : Theme.Line));
-                g.FillRectangle(b, dx, y + 32 * s, 38 * s, 5 * s);
-                Hit("fr:guide:" + i, dx, y + 24 * s, 42 * s, 22 * s);
+                float d = (i == step ? 18 + 2 * _breath : 14) * _u, dx = X(800 + (i - 2.5f) * 40);
+                Fill(g, i == step ? Look.Mark : Look.Line, dx - d / 2, Y(756) - d / 2, d, d, d / 2);
+                _h.AddHit("fr:guide:" + i, dx - 18 * _u, Y(738), 36 * _u, 36 * _u);
             }
-            Theme.Label(g, title, _h.FD(40 * s), _h.A(Theme.Text), tx, y + 50 * s, 48 * s, 0.6f * s);
-            if (text.Length > 0) Theme.DrawWrapped(g, text, _h.FB(17 * s), _h.A(Theme.Text), tx, y + 112 * s, tw, 214 * s);
-            float by = y + 340 * s, bh = 46 * s, bw = 210 * s, bx = tx;
-            void One(string id, string label, bool primary) { FriendButton(g, id, label, bx, by, bw, bh, primary); bx += bw + 14 * s; }
-            float px = x + w * .54f, pw = w * .46f - 48 * s, py = y + 40 * s, ph = high - 80 * s;
-            if (step == 1) { One("fr:mine", "COPY MY CODE", true); One("fr:add", "ADD FRIEND", false); PictureOfFriends(g, v, px, py, pw, ph); }
-            else if (step == 2) { One("fr:voice", "MICROPHONE + SPEAKERS", true); One("fr:voiceauto:" + (v.AutoVoice ? "off" : "on"), v.AutoVoice ? "VOICE CHAT: ON" : "VOICE CHAT: OFF", false); PictureOfVoice(g, v, px, py, pw, ph); }
-            else if (step == 3) PictureOfKeys(g, px, py, pw, ph);
-            else
+            void One(string what, string say, float bx, float bw, bool first)
             {
-                var all = new List<Switch>
-                {
-                    new("fr:voiceauto:" + (v.AutoVoice ? "off" : "on"), "VOICE CHAT", "Starts with friends, ends when you leave", v.AutoVoice),
-                    new("fr:ports", "CONNECTION", RouterStatus(v), v.Ports),
-                    new("fr:clip", "COPIED INVITES", "Copy one, and JOIN shows. Looked at on this PC only", v.Clip),
-                    new("fr:autoupdate", "UPDATES", "Looked for every hour, never during a match", v.AutoUpdate),
-                    new("fr:logs", "SESSION LOGS", "A short log of each game goes to the maker of Friends, to repair what goes wrong. Never messages, voice, names or addresses", v.Logs),
-                };
-                bool steam = v.SteamAsked ? v.SteamFind : !_noSteam;
-                if (v.Steam.Count > 0) all.Insert(3, new("fr:guidesteam", "STEAM FRIENDS", "Who has Friends too is added. Friends on your Steam list are told which accounts are on it", steam));
-                float rh = 43 * s;
-                for (int i = 0; i < all.Count; i++) Line(g, all[i], tx, y + 108 * s + i * rh, tw, rh - 5 * s);
+                float by = Y(656), bh = 68 * _u, px = X(bx), pw = bw * _u;
+                Scaled(g, px, by, pw, bh, Size(what, 0, .03f), () => { Fill(g, first ? Look.Mark : Color.FromArgb(238, 238, 240), px, by, pw, bh, bh / 2); Words(g, say, 28, first ? Color.White : Look.Ink, px + 16 * _u, by, pw - 32 * _u, bh); });
+                _rounds[what] = bh / 2;
+                Place(what, px, by, pw, bh);
             }
-            string said = _note.Length > 0 ? _note : v.Message;
-            if (said.Length > 0) Theme.DrawWrapped(g, said, _h.FB(15 * s), _h.A(Theme.Warn), x + 170 * s, y + 442 * s, w - 340 * s, 40 * s);
-            by = y + 442 * s; bw = 150 * s; bh = 40 * s; bx = x;
-            if (step > 1) One("fr:guide:" + (step - 1), "BACK A STEP", false);
-            bx = x + w - bw;
-            One(step < Pages ? "fr:guide:" + (step + 1) : "fr:guide:0", step < Pages ? "NEXT" : v.GuideSeen ? "DONE" : "START PLAYING", true);
-        }
-        bool _noSteam;   // (switched off on the guide's last page, before it was finished)
-
-        // ---- the pictures
-
-        void PictureOfFriends(Graphics g, FriendsView v, float x, float y, float w, float h)
-        {
-            float s = _s;
-            var rows = new[]
-            {
-                new FriendRow { Name = "Your friend", Picture = "mario", Place = 0, Game = "Super Smash Bros. Ultimate", Doing = "In a Battle Arena", Up = true },
-                new FriendRow { Name = "Another one", Picture = "kirby", Place = 1, Doing = "Online", Up = true },
-                new FriendRow { Name = "And another", Picture = "link", Place = 3, LastOnline = "Last online 2 h ago" },
-            };
-            int tab = _tab; _tab = 0;
-            float at = y + 6 * s;
-            foreach (var r in rows)
-            {
-                float tall = (High(r) - Gap) * s;
-                Row(g, v, r, new Card { Alpha = 1, Place = r.Place }, x, at, w, tall, 0, 0);   // (from 0 to 0: nothing here can be pressed)
-                at += tall + 12 * s;
-            }
-            _tab = tab;
-        }
-
-        void PictureOfVoice(Graphics g, FriendsView v, float x, float y, float w, float h)
-        {
-            float s = _s, cx = x + w * .5f, cy = y + h * .52f;
-            var smooth = g.SmoothingMode;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            for (int i = 4; i >= 1; i--)
-            {
-                float r = i * 44 * s;
-                using var ring = new Pen(_h.A(Color.FromArgb(200 / i, Theme.Ready)), 2 * s) { DashStyle = i == 4 ? DashStyle.Dash : DashStyle.Solid };
-                g.DrawEllipse(ring, cx - r, cy - r * .62f, 2 * r, 2 * r * .62f);
-            }
-            g.SmoothingMode = smooth;
-            void Who(string picture, string name, float px, float py, float size, bool there, string says, Color ink)
-            {
-                Avatar.Draw(g, picture, name, v.Root, px - size / 2, py - size / 2, size, there, ink, _h.FB(size / 2, true), _h.A);
-                var font = _h.FM(12 * s, true);
-                Theme.Label(g, says, font, _h.A(ink), px - 90 * s, py + size / 2 + 3 * s, 16 * s, 0.6f * s, StringAlignment.Center, 180 * s);
-            }
-            Who(v.MyPicture.Length > 0 ? v.MyPicture : "mario", v.MyName, cx, cy, 78 * s, true, "YOU", Theme.Text);
-            Who("kirby", "K", cx + 118 * s, cy - 40 * s, 62 * s, true, "CLOSE: LOUD", Theme.Ready);
-            Who("link", "L", cx - 176 * s, cy + 62 * s, 48 * s, true, "FAR: QUIET", Mood.Of(2));
-            Who("pikachu", "P", cx - 150 * s, cy - 104 * s, 48 * s, true, "AT THE EDGE: HIGH", Theme.Warn);
-        }
-
-        void PictureOfKeys(Graphics g, float x, float y, float w, float h)
-        {
-            float s = _s, at = y + 4 * s, row = 66 * s;
-            void Keys(string what, params string[] keys)
-            {
-                float kx = x;
-                foreach (string k in keys)
-                {
-                    var font = _h.FB(16 * s, true);
-                    if (k is "or" or "+" or ">") { Theme.Label(g, k.ToUpperInvariant(), _h.FB(13 * s), _h.A(Theme.Muted), kx, at + 11 * s, 22 * s); kx += Theme.TextWidth(g, k.ToUpperInvariant(), _h.FB(13 * s)) + 9 * s; continue; }
-                    float kw = Math.Max(44 * s, Theme.TextWidth(g, k, font) + 24 * s);
-                    using (var under = Round(kx, at + 4 * s, kw, 40 * s, 8 * s)) using (var b = new SolidBrush(_h.A(Theme.Line))) g.FillPath(b, under);
-                    using (var cap = Round(kx, at, kw, 40 * s, 8 * s))
-                    {
-                        using (var b = new SolidBrush(_h.A(Theme.Bg3))) g.FillPath(b, cap);
-                        using var pen = new Pen(_h.A(Theme.Muted), Math.Max(1, 1.4f * s));
-                        g.DrawPath(pen, cap);
-                    }
-                    Theme.Label(g, k, font, _h.A(Theme.Text), kx, at, 40 * s, 0, StringAlignment.Center, kw);
-                    kx += kw + 9 * s;
-                }
-                Theme.Label(g, what, _h.FB(15 * s), _h.A(Theme.Muted), x + 268 * s, at + 9 * s, 24 * s);
-                at += row;
-            }
-            Keys("Make an arena", "BATTLE ARENAS", ">", "CREATE");
-            Keys("Go to a friend's", "BATTLE ARENAS", ">", "JOIN");
-            Keys("Mic, volume, friends", "HOLD  +");
-            Keys("Add friends", "ONLINE", ">", "FRIENDS");
-        }
-
-        static GraphicsPath Round(float x, float y, float w, float h, float r)
-        {
-            var p = new GraphicsPath();
-            p.AddArc(x, y, r, r, 180, 90); p.AddArc(x + w - r, y, r, r, 270, 90); p.AddArc(x + w - r, y + h - r, r, r, 0, 90); p.AddArc(x, y + h - r, r, r, 90, 90);
-            p.CloseFigure();
-            return p;
+            string next = step < Pages ? "fr:guide:" + (step + 1) : "fr:guide:0", go = step < Pages ? "Next" : v.GuideSeen ? "Done" : "Start Playing";
+            _spots.Clear();
+            One(next, go, id.Length > 0 ? 820 : 640, 320, true);
+            if (id.Length > 0) One(id, label, 460, 320, false);
+            g.Restore(keep);
         }
 
         // ---- the switches
 
         /// <summary>Says: in place of ON and OFF</summary>
         readonly record struct Switch(string Id, string Title, string Why, bool On, string Says = "");
-
-        void Line(Graphics g, Switch it, float x, float y, float w, float h)
-        {
-            float s = _s;
-            bool hot = _h.Hover == it.Id;
-            using (var p = Theme.Para(x, y, w, h, 5 * s))
-            {
-                using (var b = new SolidBrush(_h.A(hot ? Theme.Bg3 : Mood.Mix(Theme.Bg2, Theme.Bg3, .5f)))) g.FillPath(b, p);
-                using var pen = new Pen(_h.A(hot ? Theme.Accent : Theme.Line), Math.Max(1, s));
-                g.DrawPath(pen, p);
-            }
-            float kw = 34 * s, kh = 18 * s, kx = x + w - kw - 16 * s, ky = y + (h - kh) / 2, room = w - kw - 46 * s;
-            if (it.Says.Length > 0) { float sw = Theme.TextWidth(g, it.Says, _h.FM(12 * s, true)); Theme.Label(g, it.Says, _h.FM(12 * s, true), _h.A(it.On ? Theme.Ready : Theme.Dim), x, y, h, 0, StringAlignment.Far, w - 16 * s); room = w - sw - 46 * s; }
-            else
-            {
-                var smooth = g.SmoothingMode;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                using (var track = Round(kx, ky, kw, kh, kh)) using (var b = new SolidBrush(_h.A(it.On ? Theme.Ready : Theme.Line))) g.FillPath(b, track);
-                using (var knob = new SolidBrush(_h.A(it.On ? Theme.Bg : Theme.Muted))) g.FillEllipse(knob, it.On ? kx + kw - kh + 2 * s : kx + 2 * s, ky + 2 * s, kh - 4 * s, kh - 4 * s);
-                g.SmoothingMode = smooth;
-            }
-            FriendWords.Label(g, it.Title, _h.FM(12 * s, true), _h.A(Theme.Text), x + 14 * s, y + h / 2 - 16 * s, 16 * s, room);
-            var small = _h.FB(11 * s);
-            FriendWords.Label(g, FriendWords.Fit(g, it.Why, small, room), small, _h.A(Theme.Muted), x + 14 * s, y + h / 2 + 1 * s, 15 * s, room);
-            Hit(it.Id, x, y, w, h);
-        }
 
         List<Switch> Switches(FriendsView v)
         {
@@ -234,19 +117,6 @@ namespace OpenSmash.Launcher
             };
             if (v.Steam.Count > 0) all.Insert(6, new("fr:steamfind", "STEAM FRIENDS", "Who has Friends too is added by itself", v.SteamFind));
             return all;
-        }
-
-        void AllSwitches(Graphics g, FriendsView v, float x, float y, float w)
-        {
-            float s = _s, half = (w - 12 * s) / 2, h = ListH * s;
-            var all = Switches(v);
-            int rows = Math.Max(8, (all.Count + 1) / 2);
-            h /= rows;
-            for (int i = 0; i < all.Count; i++) Line(g, all[i], x + (i / rows) * (half + 12 * s), y + (i % rows) * h, half, h - 5 * s);
-            y += ListH * s + 6 * s;
-            var acts = new[] { ("fr:update", v.UpdateTo.Length > 0 ? "UPDATE TO " + v.UpdateTo : "CHECK UPDATES"), ("fr:test", "TEST PORTS"), ("fr:soundtest", "TEST SOUNDS"), ("fr:export", "COPY LIST"), ("fr:import", "PASTE LIST"), ("fr:refresh", "REFRESH"), ("fr:reportcopy", "COPY REPORT"), ("fr:bugform", "REPORT A BUG") };
-            float bw = (w - 10 * s * (acts.Length - 1)) / acts.Length;
-            for (int i = 0; i < acts.Length; i++) FriendButton(g, acts[i].Item1, acts[i].Item2, x + i * (bw + 10 * s), y, bw, 34 * s, false);
         }
     }
 }

@@ -1,0 +1,86 @@
+// Look <built companion folder> <pictures folder>: every screen of the FRIENDS page drawn into pictures, with made-up friends,
+// and the checks of its marker. Run it through apart.py: no window is shown and no sound is played.
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Windows.Forms;
+using OpenSmash.FriendsCore;
+
+sealed class Told : IFriendsLink
+{
+    public FriendsView View { get; set; } = new();
+    public bool Connected => true;
+    public List<FriendsCommand> Sent = new();
+    public void Send(FriendsCommand command) => Sent.Add(command);
+}
+
+static class P
+{
+    const BindingFlags All = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
+    [STAThread]
+    static int Main(string[] args)
+    {
+        int bad = 0;
+        void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) bad++; }
+        string app = Path.GetFullPath(args[0]), to = Path.GetFullPath(args[1]);
+        AssemblyLoadContext.Default.Resolving += (c, n) => File.Exists(Path.Combine(app, n.Name + ".dll")) ? c.LoadFromAssemblyPath(Path.Combine(app, n.Name + ".dll")) : null;
+        var it = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(app, "OpenSmash.Friends.dll"));
+        it.GetType("OpenSmash.Launcher.Taps", true)!.GetField("Quiet", All)!.SetValue(null, true);
+        string Heard() => (string)it.GetType("OpenSmash.Launcher.Taps", true)!.GetField("Last", All)!.GetValue(null)!;
+        FriendRow F(string name, int place, string game = "", string doing = "", int unread = 0, bool star = false, string state = "") => new() { Name = name, Code = "0FW00-28KK" + name[0], Place = place, Up = place < 3, Away = place == 2, Game = game, Doing = doing, Unread = unread, Favorite = star, State = state.Length > 0 ? state : place < 3 ? "ONLINE" : "OFFLINE", Since = place == 0 ? DateTime.UtcNow.AddMinutes(-41) : default, LastOnline = place == 3 ? "Last online 2 h ago" : "", Detail = "Played together 3 days" };
+        var link = new Told { View = new FriendsView { GuideSeen = true, ClipAsked = true, SteamAsked = true, State = FriendsState.Integrated, NetState = FriendsState.NetOk, Free = true, Online = true, Sound = true, AutoVoice = true, Ports = true, Tray = true, MyName = "Player", Version = "0.0.0" } };
+        link.View.Friends = new() { F("Alex", 0, "Mario Kart World", "In a race", 2, true), F("Bo", 1), F("Cy", 2), F("Dora", 0, "Super Smash Bros. Ultimate", "In a Battle Arena", state: "IN AN ARENA"), F("Emil", 3), F("Fay", 3) };
+        link.View.Steam = new() { new() { Name = "Gus", SteamId = 3, Detail = "On your Steam list", Up = true } };
+        var window = (Form)Activator.CreateInstance(it.GetType("OpenSmash.Launcher.FriendsWindow", true)!, link, to, SystemIcons.Application, (Action)(() => { }))!;
+        window.ClientSize = new Size(1600, 900);
+        var page = window.GetType().GetProperty("Page")!.GetValue(window)!;
+        var paint = window.GetType().GetMethod("OnPaint", All)!;
+        using var bmp = new Bitmap(1600, 900, PixelFormat.Format32bppPArgb);
+        using var g = Graphics.FromImage(bmp);
+        double worst = 0, sum = 0; int n = 0;
+        void Frames(int count) { for (int i = 0; i < count; i++) { var w = Stopwatch.StartNew(); paint.Invoke(window, new object[] { new PaintEventArgs(g, new Rectangle(0, 0, 1600, 900)) }); double ms = w.Elapsed.TotalMilliseconds; sum += ms; n++; if (n > 5) worst = Math.Max(worst, ms); Thread.Sleep((int)Math.Max(1, 16 - ms)); } }
+        void Save(string name) => bmp.Save(Path.Combine(to, name + ".png"), ImageFormat.Png);
+        void Look(string name) { Frames(70); Save(name); }
+        void Key(Keys k) => page.GetType().GetMethod("Key")!.Invoke(page, new object[] { new KeyEventArgs(k) });
+        void Click(string id) => page.GetType().GetMethod("Click")!.Invoke(page, new object[] { id });
+        string Focus() => (string)page.GetType().GetField("_focus", All)!.GetValue(page)!;
+
+        Frames(6); Save("home_in"); Look("home");
+        Check(Focus().StartsWith("fr:tile\u001fAlex"), "the first friend is marked at the start " + Focus().Split('\u001f')[0]);
+        foreach (var k in new[] { Keys.Right, Keys.Right, Keys.Right }) { Key(k); Frames(3); }
+        Check(Focus().StartsWith("fr:tile\u001fDora") && Heard() == "move", "right three times: the fourth friend, brought in sight"); Look("home_slid");
+        Key(Keys.Down); Frames(3); Check(Focus().StartsWith("fr:") && !Focus().StartsWith("fr:tile"), "down: a round button " + Focus());
+        Key(Keys.Up); Frames(3); Check(Focus().StartsWith("fr:tile"), "up: a friend again");
+        Key(Keys.Enter); Frames(8); Save("card_in"); Look("card"); Check(Focus().Contains('\u001f'), "ENTER opens their card; its first line is marked: " + Focus().Split('\u001f')[0] + ", " + Heard());
+        Key(Keys.Escape); Frames(3); Check(Heard() == "back" && Focus().StartsWith("fr:tile\u001f"), "back: the friend is marked as before");
+        foreach (var screen in new[] { "messages", "add", "menu", "options" }) { Click("fr:go:" + screen); Look(screen); Key(Keys.Escape); }
+        foreach (int tab in new[] { 1, 3, 5 }) { Click("fr:tab:" + tab); Look("tab" + tab); }
+        for (int i = 0; i < 12; i++) { Key(Keys.Down); Frames(3); } Look("tab5_down");
+        Key(Keys.Escape); Frames(2); Key(Keys.Escape); Frames(2);
+        for (int i = 1; i <= 4; i++) { Click("fr:guide:" + i); Look("guide" + i); } Click("fr:guide:0");
+        // the games: made-up ones
+        string shots = Path.Combine(to, "made"); Directory.CreateDirectory(shots);
+        var games = new List<GameEntry>();
+        string[] names = { "Star Runner", "Cloud Kart", "Moss Island", "The Long Way to the Lighthouse", "Pocket Dragons", "Tennis Club", "Deep Blue", "Night Market", "Paper Planes", "Robo Garden", "Snow Day", "Tiny Trains" };
+        for (int i = 0; i < names.Length; i++)
+        {
+            string cover = i % 3 == 2 ? "" : Path.Combine(shots, i + ".png");
+            if (cover.Length > 0) { using var c = new Bitmap(300, i % 2 == 0 ? 300 : 450); using (var cg = Graphics.FromImage(c)) { using var b = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, 300, 460), Color.FromArgb(255, 40 + i * 17, 120, 230 - i * 14), Color.FromArgb(255, 250, 200 - i * 9, 60 + i * 9), 60f); cg.FillRectangle(b, 0, 0, 300, 450); cg.FillEllipse(Brushes.White, 90, 90, 120, 120); } c.Save(cover); }
+            games.Add(new GameEntry { Id = "recomp|" + i, Name = names[i], Kind = i % 4 == 1 ? "Switch 2" : i % 4 == 2 ? "Switch" : "Recomp", Cover = cover, File = "x", Played = i < 3 ? DateTime.UtcNow.AddHours(-1 - i * 20) : default });
+        }
+        page.GetType().GetField("_looked", All)!.SetValue(page, DateTime.UtcNow); page.GetType().GetField("_games", All)!.SetValue(page, games);
+        window.CreateControl(); _ = window.Handle;
+        Click("fr:go:games"); for (int i = 0; i < 20; i++) { Frames(3); Application.DoEvents(); } Look("games");
+        Check(Focus().StartsWith("fr:game:last:"), "Games: the one played last is marked " + Focus());
+        Key(Keys.X); Look("game_card"); Check(Focus().StartsWith("fr:game:play:"), "X: its card, Play first"); Key(Keys.Escape); Frames(2);
+        for (int i = 0; i < 2; i++) { Key(Keys.Down); Frames(3); } for (int i = 0; i < 10; i++) { Frames(3); Application.DoEvents(); } Look("games_down"); Check(Focus().StartsWith("fr:game:play:"), "down: the library " + Focus());
+        Key(Keys.Escape); Frames(2); Key(Keys.Up); Frames(2);
+        link.View.Friends.Clear(); Look("empty"); Key(Keys.Up); Key(Keys.Up); Frames(2);
+        Check(Focus() is "fr:go:add" or "fr:picture", "no friends: adding one is marked");
+        Console.WriteLine($"a picture takes {sum / n:0.0} ms, at most {worst:0.0} ms");
+        window.Dispose();
+        return bad;
+    }
+}

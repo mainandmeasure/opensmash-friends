@@ -69,6 +69,7 @@ namespace OpenSmash.FriendsCore
     {
         public List<FriendRow> Friends { get; set; } = new();
         public string MyGame { get; set; } = "";
+        public string KartExe { get; set; } = "";   // Mario Kart's program, once it ran with the friends mod
         public int MyPlace { get; set; } = 1;
         public List<FriendRow> Recent { get; set; } = new();
         public List<FriendRow> Blocked { get; set; } = new();

@@ -228,7 +228,7 @@ namespace OpenSmash.FriendsCore
                 VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Discord = Data.Discord, DiscordMic = Data.DiscordMic, DiscordAsk = _discordAsks.FirstOrDefault().Key ?? "", DiscordAskName = _discordAsks.FirstOrDefault().Name ?? "", Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
                 CallWith = Talk.With, CallId = Talk.Number, Call = Talk.State == CallState.None ? "" : Talk.State.ToString(), Clip = Data.SmartInvites, ClipAsked = Data.SmartInvitesAsked,
                 GameRevision = _gameRevision, Playing = playing, Running = playing || _starting ? _running : "", Starting = _starting, CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost, LastClassic = Data.LastClassic, LastRevision = Data.LastAt.Ticks,
-                InviteId = invite?.Id ?? "", InviteFrom = invite?.Name ?? "", LastMatch = _lastMatch, MyCode = MyCode(), MyName = MyName(), MyPicture = MyPicture(),
+                InviteId = invite?.Id ?? "", InviteFrom = invite?.Name ?? "", LastMatch = _lastMatch, MyCode = MyCode(), MyName = MyName(), MyPicture = MyPicture(), KartExe = Data.KartExe,
                 RollbackOff = RollbackOff(), Message = Message.Length > 0 ? Message : Standing, Started = _startCount,
                 State = NoTab.Length > 0 ? FriendsState.Standalone : Net.Result == "ok" ? FriendsState.Integrated : FriendsState.Tab, StateWhy = NoTab,
                 NetState = Net.Result == "ok" ? FriendsState.NetOk : Net.Result == "incompatible" ? FriendsState.Incompatible

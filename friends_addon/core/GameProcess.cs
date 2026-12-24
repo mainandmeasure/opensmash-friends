@@ -15,7 +15,7 @@ namespace OpenSmash.FriendsCore
     /// <summary>one process of the game, told apart from every other also when Windows gives its id to a new one</summary>
     public sealed record GameId(int Pid, DateTime Started, string File)
     {
-        public const string ProcessName = "ssbu";
+        public static readonly string ProcessName = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_GAME") is { Length: > 0 } test ? test : "ssbu";   // (a test game under another name is not seen by the Friends in use)
 
         /// <summary>null: it ended, or Windows does not say; also in its first moments, when its file is not known yet</summary>
         public static GameId? Of(Process p)

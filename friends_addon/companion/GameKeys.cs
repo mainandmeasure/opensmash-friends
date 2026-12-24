@@ -33,7 +33,7 @@ namespace OpenSmash.Launcher
             if (w == _last && Environment.TickCount64 - _lastAt < 2000) return _lastIs ? w : 0;
             GetWindowThreadProcessId(w, out int id);
             bool smash;
-            try { using var p = System.Diagnostics.Process.GetProcessById(id); smash = p.ProcessName.Equals("ssbu", StringComparison.OrdinalIgnoreCase); }
+            try { using var p = System.Diagnostics.Process.GetProcessById(id); smash = p.ProcessName.Equals(FriendsCore.GameId.ProcessName, StringComparison.OrdinalIgnoreCase); }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException) { smash = false; }
             (_last, _lastIs, _lastAt) = (w, smash, Environment.TickCount64);
             return smash ? w : 0;

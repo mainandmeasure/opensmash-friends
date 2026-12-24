@@ -53,7 +53,7 @@ namespace OpenSmash.Launcher
             }
             if (Environment.TickCount64 < _again) return false;
             _again = Environment.TickCount64 + 2000;
-            foreach (var p in System.Diagnostics.Process.GetProcessesByName("ssbu"))
+            foreach (var p in System.Diagnostics.Process.GetProcessesByName(GameId.ProcessName))
                 using (p)
                 {
                     if (_view != null) continue;

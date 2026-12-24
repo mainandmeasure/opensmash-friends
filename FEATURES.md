@@ -1,6 +1,14 @@
 # Features
 
-What OpenSmash Friends 3.5.0 can do. Everyone needs their own OpenSmash; some features need the same Friends version on both PCs.
+What OpenSmash Friends 3.6.0 can do. Everyone needs their own OpenSmash; some features need the same Friends version on both PCs.
+
+## New in 3.6.0
+- Hold + (Start) for two seconds, anywhere in the game: a small menu with My Mic, Friends' Volume, Funny Voices, Discord Hears Me and Play Together.
+- One way to play with friends: make an arena in the game's own Battle Arenas. Friends find it there under Join Arena, Friends' Arenas. New, tested on one PC only.
+- Voice chat starts by itself when a friend is in your arena. In a match, a mark on the fighters' pictures shows who is talking. New, tested on one PC only.
+- Far fewer pages and no keyboard shortcuts to learn. Hang Out, reactions and the tournament page are gone.
+- INVITE tells your friend to come and play. It no longer starts or restarts your game.
+- Much quieter notices, and none about friends coming online while you play.
 
 ## New in 3.5.0
 - Mario Kart World: the same friends list. See who is playing, invite to a private room, join a friend's room. Needs the mod from https://github.com/mainandmeasure/mkw-friends. New, tested on one PC only.
@@ -9,7 +17,6 @@ What OpenSmash Friends 3.5.0 can do. Everyone needs their own OpenSmash; some fe
 ## New in 3.4.0
 - Your friends list, invites, messages, voice and settings are in the game's own menus.
 - Friends' Arenas: private Battle Arenas for friends, to play or watch. New, tested on one PC only.
-- Hang Out, reactions, and local tournaments with friends. New, tested on one PC only.
 - In a match: your ping, your opponent's name when it is known, and who is speaking.
 - A Discord card with Ask to Join.
 - A chat over the game that can be moved and sized.
@@ -27,18 +34,18 @@ What OpenSmash Friends 3.5.0 can do. Everyone needs their own OpenSmash; some fe
 
 ## Lobbies and invites
 - Private rollback lobbies, straight from PC to PC. Private is the default; the official public lobby is one switch away.
-- INVITE sends a Windows notification with JOIN. One press starts the game and walks its menus into the room.
+- From a private lobby, INVITE sends a Windows notification with JOIN. One press starts the game and walks its menus into the room. Without one it only tells your friend to come and play.
 - JOIN LOBBY gets you into a friend's open lobby without an invite. FRIENDS CAN JOIN turns that off.
 - Invites also by a copied code, Steam or Discord. Nothing is ever sent there by itself.
 - REJOIN for the last lobby. Invites end after 30 minutes.
 - Only one OpenSmash runs at a time.
 
 ## Inside the game
-- Press both sticks (or F10) in Smash's menus to open the friends panel: join, invite, message, call and change every setting with the controller.
-- On the list: ZL joins, ZR calls, X invites, Y writes a message. On a keyboard, J joins and C calls.
+- Hold + (Start) for two seconds: the quick menu. A short press is the game's own.
+- Online, then Friends: who is there, messages, calls, Add a Friend and Settings.
 - An on-screen keyboard for the controller. ENTER writes a message from a real keyboard.
-- A card stays on the screen while the game restarts to get you into a lobby.
-- During a fight the controller is the game's alone.
+- While the quick menu is open, your fighter stands still: the controller is the menu's until you close it.
+- The quick menu needs a controller that the game reads itself: not yet for GameCube adapters or a keyboard.
 
 ## Voice
 - VOICE CHAT: turn it on once. It then starts by itself with friends in private lobbies and in arenas.

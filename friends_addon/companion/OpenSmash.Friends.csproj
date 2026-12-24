@@ -21,6 +21,8 @@
     <TieredPGO>false</TieredPGO>
   </PropertyGroup>
   <ItemGroup>
+    <!-- all of the desktop runtime: DiscordButton.cs needs its UI Automation -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <Compile Include="..\ui\*.cs" LinkBase="ui" />
     <EmbeddedResource Include="Assets\Anton-Regular.ttf" LogicalName="Anton-Regular.ttf" />
     <EmbeddedResource Include="Assets\emoji.txt" LogicalName="emoji.txt" />

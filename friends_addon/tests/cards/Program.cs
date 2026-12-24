@@ -187,7 +187,7 @@ static class P
             return bad;
         }
         if (args.Length > 4 && args[2] == "quick") return QuickChecks.Live(type.Assembly, args[1], int.Parse(args[3]), int.Parse(args[4]));
-        if (args.Length > 2 && args[2] == "quick") { QuickChecks.Run(type.Assembly, Check); return bad; }
+        if (args.Length > 2 && args[2] == "quick") { QuickChecks.Run(type.Assembly, Check); QuickChecks.Discord(type.Assembly, args[1], Check); return bad; }
         if (args.Length > 2 && args[2] == "native") { NativeChecks.Run(type.Assembly, args[1], Check); return bad; }
         if (args.Length > 2 && args[2] == "looks") return Looks.Draw(type.Assembly, args[1], args.Length > 3 && args[3] == "bugs");
         if (args.Length > 2) return Pictures(type.Assembly, args[1], Check);

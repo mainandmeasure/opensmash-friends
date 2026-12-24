@@ -141,7 +141,8 @@ namespace OpenSmash.Launcher
             };
             _kartTimer.Start();
             _gameMenu = new NativeMenu(this, FriendsPlace.Folder);
-            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
+            if (!Quiet) _discord = new DiscordSwitch(new DiscordButton(), Path.Combine(FriendsPlace.Folder, "discordbutton.txt"));
+            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
             _front.Tick += (s, e) => Front();
             if (!Quiet) { _front.Start(); _switched = (_, _, _, _, _, _, _) => Front(); _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
@@ -231,6 +232,7 @@ namespace OpenSmash.Launcher
                 {
                     Mics = mics.Count == 0 ? Array.Empty<string>() : mics.Select(d => SoundDevice.Short(d.Name)).Prepend("Automatic: " + _autoMic).ToArray(),
                     MicAt = chosen + 1,
+                    Discord = !_discord?.Muted,
                     MicWrong = _micBlocked ? "blocked in Windows' settings" : _voice is { MicrophoneLost: true } ? "it was unplugged" : "",
                     Level = _voice is { HasMicrophone: true } live ? Loud(live.Level) : -1,
                     Silent = _engine.Silent
@@ -267,6 +269,11 @@ namespace OpenSmash.Launcher
         }
         void Tuned(VoiceTune to) { Voice.Tuned = to; Send(new FriendsCommand { Op = "voiceset", Name = _engine.Data.Microphone, Old = _engine.Data.Speakers, Note = to.ToString() }); }
         void IQuickHost.QuickVolume(int percent) => Tuned(Voice.Tuned with { Speakers = percent });
+        // Discord's own Mute button: only Discord stops hearing this player
+        DiscordSwitch? _discord;
+        long _discordAt;
+        void IQuickHost.QuickDiscord(bool hears) => _discord?.Set(!hears);
+        void IQuickHost.QuickLook() { if (Environment.TickCount64 >= _discordAt) { _discordAt = Environment.TickCount64 + 3000; _discord?.Look(); } }
         void IQuickHost.QuickFunny(bool on) => Tuned(Voice.Tuned with { Funny = on ? VoiceFx.All : VoiceFx.Off });
         Task<bool> IQuickHost.QuickInvite(string friend) => Invite(friend);
         public async Task<bool> Invite(string friend)
@@ -283,7 +290,7 @@ namespace OpenSmash.Launcher
         string _pad = "";
         bool _padLabels;
 
-        // Discord is not muted from here any more. Windows ties a program's own mute on a microphone to the whole microphone
+        // Discord is not muted through Windows any more (the quick menu presses its own button instead). Windows ties a program's own mute on a microphone to the whole microphone
         // (IAudioEndpointVolume: a shared-mode capture stream), so it silenced the player for everybody. What an earlier version
         // muted is still opened again: DiscordMute.Step does that when the setting is off.
         static string DiscordNow() => DiscordMute.Off;
@@ -950,7 +957,7 @@ namespace OpenSmash.Launcher
                 foreach (var w in _chats.Values.ToList()) w.Close();
                 if (_switch != 0) UnhookWinEvent(_switch);
                 _front.Dispose();
-                _hud?.Dispose(); _gameMenu?.Dispose(); _moving?.Dispose();
+                try { _discord?.End().Wait(2500); } catch (AggregateException) { } _hud?.Dispose(); _gameMenu?.Dispose(); _moving?.Dispose();
                 _gameChat?.Dispose();
                 _voiceForm?.Close();
                 CloseSound();

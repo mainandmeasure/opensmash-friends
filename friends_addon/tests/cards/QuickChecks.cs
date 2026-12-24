@@ -17,6 +17,7 @@ public static class QuickChecks
     {
         public bool Mic = true, Funny = true;
         public bool Arrives = true;
+        public bool? Discord = true;
         public int Volume = 100, Asked, MicAt, Picked;
         public string[] Mics = { "Automatic: Shure MV6", "Shure MV6", "Parsec Virtual Audio", "NVIDIA Broadcast" };
         public string Wrong = "";
@@ -29,13 +30,14 @@ public static class QuickChecks
             {
                 case "get_Quick":
                     var s = Activator.CreateInstance(_state, Mic, Volume, Funny, Friends)!;
-                    foreach (var (what, value) in new (string, object)[] { ("Mics", Mics), ("MicAt", MicAt), ("MicWrong", Wrong), ("Level", 3), ("Silent", Silent.ToArray()) }) _state.GetProperty(what)!.SetValue(s, value);
+                    foreach (var (what, value) in new (string, object)[] { ("Mics", Mics), ("MicAt", MicAt), ("MicWrong", Wrong), ("Level", 3), ("Discord", Discord!), ("Silent", Silent.ToArray()) }) _state.GetProperty(what)!.SetValue(s, value);
                     return s;
                 case "QuickMicrophone": MicAt = (int)a![0]!; Picked++; break;
                 case "QuickSilence": if ((bool)a![1]!) Silent.Add((string)a[0]!); else Silent.Remove((string)a[0]!); break;
                 case "QuickMic": Mic = (bool)a![0]!; Asked++; break;
                 case "QuickVolume": Volume = (int)a![0]!; Asked++; break;
                 case "QuickFunny": Funny = (bool)a![0]!; Asked++; break;
+                case "QuickDiscord": Discord = (bool)a![0]!; Asked++; break;
                 case "QuickInvite": Invited.Add((string)a![0]!); return System.Threading.Tasks.Task.FromResult(Arrives);
                 case "get_QuickButton": return "+";
                 case "get_QuickLabels": return false;
@@ -74,7 +76,10 @@ public static class QuickChecks
         Press("Left Left Left Left Left Left"); check(host.Volume == 0, "Quieter ends at silent");
         host.Volume = 300; Press("Left"); check(host.Volume == 150, "A volume of the old settings counts as the nearest step"); host.Volume = 100;
         Press("Down Yes"); check(!host.Funny, "Funny voices off");
-        Press("Down Down Down"); check(At() == 4, "Nothing below the last row");
+        int asked = host.Asked; Press("Down Yes"); check(host.Discord == false && host.Asked == asked + 1, "Discord does not hear the player: one press of its button");
+        Press("Left"); check(host.Asked == asked + 1, "Off already: it is not pressed again"); Press("Right"); check(host.Discord == true, "and on again");
+        host.Discord = null; Press("Yes Left Right"); check(host.Asked == asked + 2, "Discord is closed: nothing is pressed"); host.Discord = true;
+        Press("Down Down Down"); check(At() == 5, "Nothing below the last row");
         Press("Yes"); check(People(), "Play Together shows the friends");
         Press("Yes"); check(host.Invited.Count == 0 && host.Silent.SequenceEqual(new[] { "Kim" }), "Who is here already is not invited but muted"); Press("Yes"); check(host.Silent.Count == 0, "and heard again");
         Press("Down Yes Yes Yes"); check(host.Invited.SequenceEqual(new[] { "Sam" }), "One invite, however often it is pressed");
@@ -107,6 +112,40 @@ public static class QuickChecks
         var quiet = (byte[])soft.Invoke(null, new object[] { wave })!;
         check(BitConverter.ToInt16(quiet, 44) is > 3500 and < 3700 && BitConverter.ToInt16(quiet, 46) is < -1750 and > -1850, "A loud notice becomes a quiet one, its shape stays");
         check(soft.Invoke(null, new object[] { new byte[60] }) == null, "What is no WAV is not played as one");
+    }
+
+    /// <summary>stands for Discord's button</summary>
+    public class Button : DispatchProxy
+    {
+        public bool? Muted = false;
+        public int Presses, Slow;
+        protected override object? Invoke(MethodInfo? m, object?[]? a)
+        {
+            if (Slow > 0) System.Threading.Thread.Sleep(Slow);
+            if (m!.Name == "Set" && Muted != null && Muted != (bool)a![0]!) { Muted = (bool)a[0]!; Presses++; }
+            return Muted;
+        }
+    }
+
+    public static void Discord(Assembly app, string folder, Action<bool, string> check)
+    {
+        var button = (Button)DispatchProxy.Create(app.GetType("OpenSmash.Launcher.IDiscordButton", true)!, typeof(Button));
+        var type = app.GetType("OpenSmash.Launcher.DiscordSwitch", true)!;
+        string file = System.IO.Path.Combine(folder, "discordbutton.txt");
+        object New() => Activator.CreateInstance(type, button, file)!;
+        object it = New();
+        void Do(string what, params object[] with) => type.GetMethod(what)!.Invoke(it, with);
+        bool? Says() => (bool?)type.GetProperty("Muted")!.GetValue(it);
+        void Wait() { System.Threading.Thread.Sleep(60 + 4 * button.Slow); }
+        check(Says() == null, "Not looked yet: nothing is said"); Do("Look"); Wait(); check(Says() == false && button.Presses == 0, "A look presses nothing");
+        button.Slow = 80; Do("Set", true); check(Says() == true, "The switch shows it at once"); Wait(); check(button.Muted == true && button.Presses == 1, "Muted with one press");
+        Do("End"); Wait(); check(button.Muted == false && button.Presses == 2, "The game is closed: Discord hears again"); Do("End"); Wait(); check(button.Presses == 2, "once");
+        button.Muted = true; Do("Look"); Wait(); Do("End"); Wait(); check(button.Muted == true && button.Presses == 2, "What the player muted in Discord stays muted");
+        Do("Set", true); Wait(); Do("End"); Wait(); check(button.Presses == 2, "also when the switch says the same"); Do("Set", false); Wait(); check(button.Muted == false && button.Presses == 3, "until they open it");
+        Do("Set", true); Do("Set", false); Do("Set", true); Wait(); Wait(); check(button.Muted == true && button.Presses is 4 or 6, "Pressed quickly: it ends where the switch is"); int n = button.Presses;
+        it = New(); Do("End"); Wait(); check(button.Muted == false && button.Presses == n + 1, "Friends ended without a goodbye: the next one opens it");
+        Do("Set", true); Wait(); button.Muted = false; Do("Look"); Wait(); button.Muted = true; n = button.Presses; Do("End"); Wait(); check(button.Presses == n, "Opened and muted anew in Discord: that mute is the player's");
+        button.Muted = null; Do("Set", true); Wait(); check(Says() == null && !System.IO.File.Exists(file), "Discord is closed: the switch goes back to nothing");
     }
 
     /// <summary>in that game, for so long: keys come from the game's side</summary>

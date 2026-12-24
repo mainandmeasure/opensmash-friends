@@ -128,6 +128,9 @@ namespace OpenSmash.Launcher
         long _since;
         /// <summary>Start held for two seconds opens the quick menu; null: not in this one</summary>
         public IQuickHost? Quick { get; init; }
+        /// <summary>now and then while no game runs</summary>
+        public Action? NoGame { get; init; }
+        long _noGame;
         /// <summary>it was opened by this player before: how to is not shown any more</summary>
         public string Learned { get; init; } = "";
         bool _changed = true;
@@ -156,6 +159,8 @@ namespace OpenSmash.Launcher
                 _panel.Clear();
                 _changed = true;
             }
+            if (game == 0 && NoGame != null && Environment.TickCount64 >= _noGame) { _noGame = Environment.TickCount64 + 15000; NoGame(); }
+            else if (game != 0) _noGame = 0;
             bool on = _link.Attach(game);
             _timer.Interval = on || _mute?.Holds == true ? 60 : 1000;
             if (on) _link.Beat();

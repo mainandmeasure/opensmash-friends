@@ -63,7 +63,7 @@ namespace OpenSmash.FriendsCore
         static readonly TimeSpan DiscordAskLife = TimeSpan.FromMinutes(5);
         DiscordLink? _discord;
         volatile int _discordGame;
-        readonly List<(string Id, string Name, DateTime At)> _discordAsks = new();
+        readonly List<(string Id, string Name, DateTime At, string Room, int Connection)> _discordAsks = new();
         readonly Dictionary<string, DateTime> _discordNo = new();   // who was told no, and when: not heard again for two minutes
 
         /// <summary>tests: "off", or the name of a stand-in's pipes. Nothing of a test reaches the real Discord.</summary>
@@ -106,10 +106,12 @@ namespace OpenSmash.FriendsCore
                 _discord = new DiscordLink(app, () => _discordGame, _ => { }, pipe);
                 _discord.Join += s => _home.Post(_ => FromDiscord(s), null);
                 _discord.JoinRequest += (id, name) => _home.Post(_ => DiscordAsks(id, name), null);
+                _discord.AnswerFailed += id => _home.Post(_ => { _discordAsks.RemoveAll(a => a.Id == id); Message = "Discord did not pass the yes on: they can press Ask to Join again."; Changed(); }, null);
             }
             if (!_private || _ours is not { } game || _game is not { } g || Ended(g)) { _discordAsks.Clear(); _discordNo.Clear(); _discord.Show(null); return; }
             _discordGame = game.Pid;
             bool host = Hosts(out string code);
+            _discordAsks.RemoveAll(a => !host || a.Room != Data.Key || a.Connection != _discord.Connection);   // (asked for another lobby, or before Discord was started anew)
             string room = host ? Data.Key : Data.LastRoom;
             int here = 1 + (Group != null && _voiceNames.Length > 0 ? _voiceNames.Split(',').Length : 0);
             _discord.Show(DiscordWords.Card(host, Friends.Arena(room), here, code, room, FriendsUrl(), game.Started));
@@ -124,7 +126,7 @@ namespace OpenSmash.FriendsCore
             if (_discordNo.TryGetValue(id, out var no) && DateTime.UtcNow - no < TimeSpan.FromMinutes(2)) { _discord.Answer(id, false); return; }
             if (_discordAsks.Any(a => a.Id == id)) return;
             if (_discordAsks.Count >= DiscordAsksMax) { _discord.Answer(id, false); return; }
-            _discordAsks.Add((id, name, DateTime.UtcNow));
+            _discordAsks.Add((id, name, DateTime.UtcNow, Data.Key, _discord.Connection));
             Note("somebody on Discord asked to come in");
             Message = name + " asks on Discord to join your lobby.";
             _shell.Told(name, "asks on Discord to join: Online, Friends answers");
@@ -134,12 +136,12 @@ namespace OpenSmash.FriendsCore
         void AnswerDiscord(string id, bool yes)
         {
             int at = _discordAsks.FindIndex(a => a.Id == id);
-            if (at < 0 || _discord == null || !Hosts(out _)) { Message = "That request is over."; return; }
+            if (at < 0 || _discord == null || !Hosts(out _) || _discordAsks[at].Room != Data.Key || _discordAsks[at].Connection != _discord.Connection || DateTime.UtcNow - _discordAsks[at].At > DiscordAskLife) { Message = "That request is over."; return; }
             string name = _discordAsks[at].Name;
             _discordAsks.RemoveAt(at);
             if (!yes) _discordNo[id] = DateTime.UtcNow;
-            _discord.Answer(id, yes);
-            Message = yes ? name + " gets the way in from Discord." : name + " was told no.";
+            bool heard = _discord.Answer(id, yes);
+            Message = !heard ? "Discord is not connected: they can ask again." : yes ? name + " gets the way in from Discord." : name + " was told no.";
         }
 
         /// <summary>this player pressed Join on Discord, or was let in there</summary>
@@ -153,10 +155,11 @@ namespace OpenSmash.FriendsCore
                 Offer(NameOf(code), code, room, DateTime.UtcNow + KnockLife);   // (as every invite: its player presses JOIN, and is asked about an address that is not a friend's)
                 return;
             }
-            // (with a game running its own link to Discord takes it. Without one Discord may tell only this program)
+            // (a game that runs has its own link to Discord and takes it, but not in a private lobby: ours has the card then)
             string line = DiscordWords.Official(secret, DateTime.UtcNow);
-            if (line.Length == 0 || Playing() || _starting) return;
-            try { File.WriteAllText(Path.Combine(_root, "config", "discord_join.txt"), line); Message = "Press PLAY: the game goes to your friend from Discord."; }
+            bool ours = _private && Playing();
+            if (line.Length == 0 || Playing() && !ours || _starting) return;
+            try { File.WriteAllText(Path.Combine(_root, "config", "discord_join.txt"), line); Message = (ours ? "Close your private lobby, then press PLAY" : "Press PLAY") + ": the game goes to your friend from Discord."; }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Message = "The Join from Discord could not be kept: " + e.Message; }
             _shell.JoinWaits();
             Changed();

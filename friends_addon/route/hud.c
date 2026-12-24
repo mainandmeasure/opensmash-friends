@@ -14,15 +14,19 @@
 
 #define CALC 0x710005efe0ull       /* (pane, drawing, numbers, 0): says its numbers */
 #define SHOW 0x71000604b0ull       /* (picture pane, drawing, commands): draws it */
+#define PAD_SET 0x71036674c0ull    /* (controller, buttons, sticks): what was read, kept */
+static const uint32_t PAD_CODE[4] = {0xa9bf7bfd, 0x910003fd, 0x1e220044, 0x90007068};
 #define MAP 0x710007a0e0ull        /* (buffer, which): the frame's buffer can be written; UNMAP: no more */
 #define UNMAP 0x710007a160ull
+#define FRAME_END 0x71038701e0ull  /* a frame is whole */
 static const struct { uint64_t at; uint32_t code[4]; } HUD_CODE[] = {
+    {FRAME_END, {0xf81b0ff9, 0xa9015ff8, 0xa90257f6, 0xa9034ff4}},
     {TEXTURE, {0xa9ba6ffc, 0xa90167fa, 0xa9025ff8, 0xa90357f6}}, {CALC, {0xd101c3ff, 0xa90267fa, 0xa9035ff8, 0xa90457f6}},
     {MAP, {0xf81e0ff3, 0xa9017bfd, 0x910043fd, 0xb9402c08}}, {UNMAP, {0xf81e0ff3, 0xa9017bfd, 0x910043fd, 0xb9802c08}},
     {SHOW, {0xd10103ff, 0xa90157f6, 0xa9024ff4, 0xa9037bfd}},
 };
 
-enum { HUD_IMAGES = 24, HUD_SPRITES = 64, HUD_WIDE = 512, HUD_HIGH = 160, HUD_ROOM = 0x800 };
+enum { HUD_IMAGES = 16, HUD_SPRITES = 64, HUD_WIDE = 768, HUD_HIGH = 240, HUD_ROOM = 0x800 };
 typedef struct HudSprite {
     float from[2], to[2];      /* its middle: across from the screen's middle, up from it, of 1920 x 1080 */
     float size[2];
@@ -39,7 +43,13 @@ typedef struct Hud {
     volatile LONG count;
     volatile LONG there_at;    /* the companion's tick: with none for 3 seconds nothing is drawn */
     volatile LONG drawn_at;    /* ours: the last frame that had them */
-    LONG spare[11];
+    volatile LONG phase;       /* ours: 1 fighters are there and it is not GO yet, 2 the fight, 3 it is over, 0 none */
+    volatile LONG phase_at;
+    volatile LONG asks;        /* the companion's: a button is waited for (its bit, as the game has it) */
+    volatile LONG presses;     /* ours: how often it was pressed, and since when it is held (0: it is not) */
+    volatile LONG held_since;
+    volatile LONG held_at;     /* ours: the last time its controller said so */
+    LONG spare[5];
     HudSprite sprite[HUD_SPRITES];
     HudImage image[HUD_IMAGES];
 } Hud;
@@ -112,7 +122,9 @@ static uint64_t hud_end(uint64_t cb) {
 
 static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
     static HudSprite s[HUD_SPRITES];
+    static uint8_t pixels[HUD_WIDE * HUD_HIGH * 4];
     LONG count = 0;
+    int drawn = 0;
     uint32_t now = (uint32_t)GetTickCount64();
     for (int i = 0; ; i++) {   /* (a whole list, or none in this frame) */
         LONG turn = hud->turn;
@@ -152,10 +164,16 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
             int k = hud_made[v->image].now;
             if (!(turn & 1) && turn && turn != hud_made[v->image].turn && (!hud_made[v->image].turn || now - hud_made[v->image].since > 400)
                 && im->wide > 0 && im->wide <= HUD_WIDE && im->high > 0 && im->high <= HUD_HIGH) {
-                k ^= 1;
-                hud_made[v->image].whole[k] = hud_make(c, hud_made[v->image].made[k], im->rgba, im->wide, im->high);
-                hud_made[v->image].now = k; hud_made[v->image].since = now;
-                if (im->turn == turn) hud_made[v->image].turn = turn;
+                /* (a copy first: the companion may begin the next one meanwhile. Only a whole one takes the place of the one before) */
+                int wide = im->wide, high = im->high;
+                if (wide > 0 && wide <= HUD_WIDE && high > 0 && high <= HUD_HIGH) memcpy(pixels, im->rgba, (size_t)wide * high * 4);
+                MemoryBarrier();
+                if (im->turn == turn) {
+                    hud_made[v->image].whole[k ^ 1] = hud_make(c, hud_made[v->image].made[k ^ 1], pixels, wide, high);
+                    if (hud_made[v->image].whole[k ^ 1]) hud_made[v->image].now = k ^= 1;
+                    hud_made[v->image].since = now;
+                    hud_made[v->image].turn = turn;
+                }
             }
             t = hud_made[v->image].whole[k] ? hud_texture(hud_made[v->image].made[k]) : 0;
         }
@@ -178,6 +196,7 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
         api->call(c, CALC);
         c->x[0] = p; c->x[1] = args[1]; c->x[2] = args[2];
         show_o(c);
+        drawn++;
     }
     c->x[0] = cb;
     hud_own = 1; unmap_o(c); hud_own = 0;
@@ -185,31 +204,110 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
     memcpy((void *)(uintptr_t)m, stuff, sizeof stuff);
     *(uint64_t *)(slot + 8) = was;
     memcpy((void *)(uintptr_t)(args[1] + 0x10), view, 64);
-    InterlockedExchange(&hud->drawn_at, (LONG)(now | 1));
+    if (drawn) InterlockedExchange(&hud->drawn_at, (LONG)(now | 1));
 }
 
-/* Which pane is the last one of a frame is known from the frame before; a pane that is drawn again begins the next frame. */
-static uint64_t hud_seen[1024], hud_last, hud_host;
-static int hud_seens, hud_done;
+/* A frame's last pane is known from the frame before it. (A pane that comes again does not say that the next has begun: some are
+ * drawn twice in one.) */
+static volatile LONG hud_frame;
+static HookOrig frame_o;
+static int frame_id;
+static SRWLOCK hud_turn = SRWLOCK_INIT;   /* the end of a frame is said on another thread than its panes are drawn on */
+static uint64_t hud_last, hud_host;
+static int hud_lasts, hud_hosts, hud_hosted;   /* how often it was drawn in its frame, and the host in this one */
 static int hud_wanted(void) { return hud && hud->count > 0 && (uint32_t)GetTickCount64() - (uint32_t)hud->there_at < 3000; }
+#ifdef OSF_DEV
+#define HUD_COUNT(i) InterlockedIncrement(&hud->spare[i])
+static LONG hud_listed;
+static void hud_list(const uint64_t a[4], uint64_t cb, int plain) {   /* spare[4]: one frame's panes into the log */
+    static uint64_t was;
+    char name[25] = "", line[200];
+    if (hud->spare[4] == 1) { hud->spare[4] = 2; hud_listed = hud_frame + 1; }
+    if (hud->spare[4] != 2 || hud_frame < hud_listed) return;
+    if (hud_frame > hud_listed) { hud->spare[4] = 0; return; }
+    float v[16] = {0};
+    for (int o = 0xb0; o < 0xd8; o += 4) if (peek(a[0] + o, name, 24) && name[0] > 32 && name[1] > 32 && name[2] > 32) break;
+    peek(a[1] + 0x10, v, 64);
+    snprintf(line, sizeof line, "hud %lu %s%s pane %llx %.24s draw %llx cmd %llx cb %llx view %.5f %.5f %.2f %.2f", GetCurrentThreadId(), plain ? "plain" : "other", a[0] == hud_host ? " HOST" : "", (unsigned long long)a[0], name, (unsigned long long)a[1], (unsigned long long)a[2], (unsigned long long)cb, v[0], v[5], v[3], v[7]);
+    api->log(line);
+    was = cb; (void)was;
+}
+#else
+#define HUD_COUNT(i) (void)0
+#define hud_list(a, cb, plain) (void)0
+#endif
 static void show(Ctx *c, void *user) {
     const uint64_t args[4] = {c->x[0], c->x[1], c->x[2], c->x[3]};
-    uint64_t slot = 0;
+    uint64_t slot = 0, cb = 0, size = 0;
     show_o(c);
     (void)user;
-    if (!hud_wanted() || !hud_plain(args[0], &slot)) return;
-    unsigned at = (unsigned)(args[0] >> 4) * 2654435761u >> 22;
-    while (hud_seen[at] && hud_seen[at] != args[0]) at = (at + 1) & 1023;
-    if (hud_seen[at] || hud_seens > 800) { memset(hud_seen, 0, sizeof hud_seen); hud_seens = 0; hud_host = hud_last; hud_done = 0; at = (unsigned)(args[0] >> 4) * 2654435761u >> 22; }
-    hud_seen[at] = hud_last = args[0]; hud_seens++;
-    if (args[0] == hud_host && !hud_done) { hud_done = 1; hud_draw(c, args, slot); }
+    if (!hud_wanted() || !peek(args[1] + 0xc8, &cb, 8) || !peek(cb + 0x18, &size, 8)) return;
+    int plain = hud_plain(args[0], &slot);
+    hud_list(args, cb, plain);
+    if (!plain) { HUD_COUNT(0); return; }
+    if (*(uint8_t *)cb & 3 || hud_end(cb) > size || size - hud_end(cb) < 2 * HUD_ROOM) { HUD_COUNT(1); return; }   /* (no room for ours in this layout) */
+    HUD_COUNT(2);
+    AcquireSRWLockExclusive(&hud_turn);
+    hud_lasts = hud_last == args[0] ? hud_lasts + 1 : 1; hud_last = args[0];
+    int now = args[0] == hud_host && ++hud_hosted == hud_hosts;
+    ReleaseSRWLockExclusive(&hud_turn);
+    if (now) {
+        uint64_t keep[32 + 64];   /* the game goes on as if only its own pane had been drawn */
+        memcpy(keep, c, sizeof keep);
+        HUD_COUNT(3);
+        hud_draw(c, args, slot);
+        memcpy(c, keep, sizeof keep);
+    }
+}
+
+static void frame(Ctx *c, void *user) {   /* the game's own end of a frame */
+#ifdef OSF_DEV
+    if (hud->spare[4]) { char line[60]; snprintf(line, sizeof line, "hud %lu FRAME %ld", GetCurrentThreadId(), hud_frame); api->log(line); }
+#endif
+    AcquireSRWLockExclusive(&hud_turn);
+    if (hud_last) { hud_host = hud_last; hud_hosts = hud_lasts; }
+    hud_hosted = 0; hud_last = 0; hud_frame++;
+    ReleaseSRWLockExclusive(&hud_turn);
+    frame_o(c);
+    (void)user;
+}
+
+/* A match: the fighters are made some seconds before GO (FighterManager: fighters at +0x20, "ready, go" was at +0xd2) */
+static int hud_phase(int was) {
+    static uint64_t fighters;
+    uint64_t manager = 0, impl = 0, entry[8] = {0}, count = 0;
+    uint8_t go = 0;
+    int there = 0;
+    if (!fighters && !(fighters = api->address("_ZN3lib9SingletonIN3app14FighterManagerEE9instance_E"))) return 0;
+    if (!peek(fighters, &manager, 8) || !peek(manager, &impl, 8) || !peek(impl + 0xd2, &go, 1) || !peek(impl + 0x20, entry, sizeof entry)) return 0;
+    for (int i = 0; i < 8; i++) there += entry[i] && peek(entry[i] + 0x4150, &count, 8) && count && count <= 8;
+    return there < 2 ? 0 : go ? 2 : was >= 2 ? 3 : 1;
+}
+
+static HookOrig hud_pad_o;
+static int hud_pad_id;
+static void hud_pad(Ctx *c, void *user) {   /* (only while something is asked, before GO, when the game does nothing with it) */
+    static uint64_t from;
+    LONG bit = hud ? hud->asks : 0;
+    if (bit && c->x[1] & (uint32_t)bit) {
+        if (hud->held_since ? from == c->x[0] : hud->phase == 1) InterlockedExchange(&hud->held_at, (LONG)(uint32_t)GetTickCount64());
+        if (!hud->held_since && hud->phase == 1) { from = c->x[0]; InterlockedExchange(&hud->held_since, (LONG)((uint32_t)GetTickCount64() | 1)); InterlockedIncrement(&hud->presses); }
+    } else if (hud && hud->held_since && from == c->x[0]) InterlockedExchange(&hud->held_since, 0);
+    hud_pad_o(c);
+    (void)user;
 }
 
 /* the drawing of panes is only listened to while something is to be shown */
 static DWORD WINAPI hud_watch(void *user) {
-    for (;; Sleep(100)) {
+    LONG padding = 0;
+    for (;; Sleep(50)) {
+        int phase = hud_phase(hud->phase);
+        if (phase != hud->phase) { hud->phase_at = (LONG)((uint32_t)GetTickCount64() | 1); InterlockedExchange(&hud->phase, phase); }
+        if (hud->held_since && (uint32_t)GetTickCount64() - (uint32_t)hud->held_at > 200) hud->held_since = 0;   /* (its controller is gone) */
+        LONG asks = hud->asks && (uint32_t)GetTickCount64() - (uint32_t)hud->there_at < 3000;
+        if (hud_pad_id && asks != padding) { padding = asks; hud->held_since = 0; if (asks) api->enable(hud_pad_id); else api->remove(hud_pad_id); }
         LONG want = hud_wanted();
-        if (InterlockedExchange(&show_on, want) != want) { if (want) { api->enable(unmap_id); api->enable(show_id); } else { api->remove(show_id); api->remove(unmap_id); } }
+        if (InterlockedExchange(&show_on, want) != want) { if (want) { api->enable(unmap_id); api->enable(frame_id); api->enable(show_id); } else { api->remove(show_id); api->remove(frame_id); api->remove(unmap_id); } }
     }
     (void)user;
     return 0;
@@ -217,16 +315,22 @@ static DWORD WINAPI hud_watch(void *user) {
 
 static void hud_start(void) {
     char name[64];
+    uint32_t code[4];
     int fits = 1;
-    for (int i = 0; i < (int)(sizeof HUD_CODE / sizeof *HUD_CODE); i++) { uint32_t code[4]; fits &= peek(HUD_CODE[i].at, code, 16) && !memcmp(code, HUD_CODE[i].code, 16); }
-    show_id = fits && api->install(TEXTURE, texture, NULL, &texture_o) && (unmap_id = api->install(UNMAP, unmap, NULL, &unmap_o)) ? api->install(SHOW, show, NULL, &show_o) : 0;
-    if (!show_id) { api->log("friends menu: no pictures over the match"); return; }
-    api->remove(show_id); api->remove(unmap_id);
+    for (int i = 0; i < (int)(sizeof HUD_CODE / sizeof *HUD_CODE); i++) { fits &= peek(HUD_CODE[i].at, code, 16) && !memcmp(code, HUD_CODE[i].code, 16); }
     snprintf(name, sizeof name, "Local\\osf_hud_%lu", GetCurrentProcessId());
-    HANDLE map = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Hud), name);
-    Hud *h = map ? MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Hud)) : NULL;
-    if (!h) return;
-    memcpy(h->mark, "OSH1", 4);
-    hud = h;
+    HANDLE map = fits ? CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Hud), name) : NULL;   /* (stays open: with its last handle the name goes) */
+    if (!(hud = map ? MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Hud)) : NULL)) { api->log("friends menu: no pictures over the match"); return; }
+    int texture_id = api->install(TEXTURE, texture, NULL, &texture_o);
+    unmap_id = api->install(UNMAP, unmap, NULL, &unmap_o);
+    frame_id = api->install(FRAME_END, frame, NULL, &frame_o);
+    show_id = api->install(SHOW, show, NULL, &show_o);
+    if (show_id) api->remove(show_id);
+    if (frame_id) api->remove(frame_id);
+    if (unmap_id) api->remove(unmap_id);
+    if (!texture_id || !unmap_id || !frame_id || !show_id) { if (texture_id) api->remove(texture_id); api->log("friends menu: no pictures over the match"); return; }
+    hud_pad_id = peek(PAD_SET, code, 16) && !memcmp(code, PAD_CODE, 16) ? api->install(PAD_SET, hud_pad, NULL, &hud_pad_o) : 0;
+    if (hud_pad_id) api->remove(hud_pad_id);
+    memcpy(hud->mark, "OSH1", 4);
     CloseHandle(CreateThread(NULL, 0, hud_watch, NULL, 0, NULL));
 }

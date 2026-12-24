@@ -77,6 +77,7 @@ namespace OpenSmash.Launcher
         GameChat? _gameChat;
         readonly HashSet<string> _writing = new();   // (who the messages over the game say is writing)
         NativeMenu? _gameMenu;
+        GameHud? _hud;
         MovingCard? _moving;
         Voice? _voice;
         readonly System.Windows.Forms.Timer _ring = new() { Interval = 1000 };   // (while there is a call)
@@ -128,6 +129,7 @@ namespace OpenSmash.Launcher
             _timer.Tick += (s, e) => Tick();
             _timer.Start();
             _gameMenu = new NativeMenu(this, FriendsPlace.Folder);
+            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, () => _engine.Data.DiscordMic, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false });
             _front.Tick += (s, e) => Front();
             if (!Quiet) { _front.Start(); _switched = (_, _, _, _, _, _, _) => Front(); _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
@@ -727,14 +729,17 @@ namespace OpenSmash.Launcher
             ChatChanged();
         }
 
+        object? _listened;   // the voice chat that "Listen Through" was chosen in
         Near.Scene CurrentScene()
         {
             var scene = _engine.SoundScene(_near, Voice.Tuned.Near != 0);
             if (_engine.Group is { } group)
             {
                 group.Scene = scene;
+                if (group != _listened) { _listened = group; _gameMenu?.ListenAnew(); }
                 group.ListenSlot = _gameMenu?.ListenSlot ?? -1;
             }
+            else if (_listened != null) { _listened = null; _gameMenu?.ListenAnew(); }
             Voice.Distance = _engine.Group == null && scene.Local < 0 && Voice.Tuned.Near != 0
                 ? (float)_near.Loudness(_engine.PlaysWith(_engine.Talk.With)) : 1;
             return scene;
@@ -808,7 +813,7 @@ namespace OpenSmash.Launcher
                 foreach (var w in _chats.Values.ToList()) w.Close();
                 if (_switch != 0) UnhookWinEvent(_switch);
                 _front.Dispose();
-                _gameMenu?.Dispose(); _moving?.Dispose();
+                _hud?.Dispose(); _gameMenu?.Dispose(); _moving?.Dispose();
                 _gameChat?.Dispose();
                 _voiceForm?.Close();
                 CloseSound();

@@ -21,7 +21,7 @@ if (args.Contains("discord"))
 {
     int failed = 0, all = 0;
     void Said(bool ok, string what) { all++; if (!ok) failed++; Console.WriteLine((ok ? "PASS " : "FAIL ") + what); }
-    DiscordTests.Words(Said); DiscordTests.Run(Said);
+    DiscordMuteTests.Run(Said); DiscordTests.Words(Said); DiscordTests.Run(Said);
     Console.WriteLine($"Discord: {all} checks, {failed} failed");
     return failed == 0 ? 0 : 1;
 }

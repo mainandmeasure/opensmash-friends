@@ -83,6 +83,7 @@ namespace OpenSmash.FriendsCore
         public bool OnlineNotes { get; set; } = true;   // a notification when a friend comes online
         public bool TellGame { get; set; } = true;      // friends see the name of the game that Steam runs here
         public bool Discord { get; set; } = true;       // the card on Discord for private lobbies, with Ask to Join
+        public string DiscordMic { get; set; } = DiscordMute.Ask;   // Discord's microphone around a match: ask, auto, off
         public bool GameChat { get; set; } = true;   // messages show over a running Smash
         public string ChatLook { get; set; } = "";   // where, how big, how see-through: companion\ChatLook.cs
         public bool OpenLobby { get; set; } = true;  // JOIN LOBBY on a friend's PC gets into this player's private lobby without an invite

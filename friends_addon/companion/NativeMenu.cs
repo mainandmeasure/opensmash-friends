@@ -140,6 +140,8 @@ namespace OpenSmash.Launcher
 
         readonly IGameMenuHost _host;
         readonly PageLink _link = new();
+        /// <summary>the process of the game whose menus these are, 0: none</summary>
+        public int Game => _link.Process;
         readonly TilePictures _pictures;
         readonly string _cupPath;
         Cup? _cup;
@@ -178,6 +180,8 @@ namespace OpenSmash.Launcher
         public bool Open => _path.Count > 0 && _link.Open;
         public int Scene => _link.Scene;
         public int ListenSlot { get; private set; } = -1;
+        /// <summary>the voice chat is over: the next one begins as everybody hears it</summary>
+        public void ListenAnew() => ListenSlot = -1;
 
         public void News() { if (Open) Show(); }
 
@@ -775,6 +779,7 @@ namespace OpenSmash.Launcher
                     Amount("in", "Mic Volume", tuned.Microphone, 300, 25, "\uE720", (t, n) => t with { Microphone = n });
                     Add("sense", "Sends My Voice", tuned.Sense >= 100 ? "Always" : tuned.Sense > 65 ? "Quiet speech too" : tuned.Sense >= 35 ? "When I talk" : "When I talk loudly", "How loud you must be", "\uE9D9", () => { int s = Voice.Tuned.Sense; Voice.Tuned = Voice.Tuned with { Sense = s >= 100 ? 20 : s > 65 ? 100 : s >= 35 ? 80 : 50 }; Keep(); });
                     Add("near", "Proximity", tuned.Near != 0 ? "On" : "Off", "In a fight far away friends are quieter, and left or right of you", "\uE81D", () => { Voice.Tuned = Voice.Tuned with { Near = Voice.Tuned.Near == 0 ? 1 : 0 }; Keep(); });
+                    Add("discordmic", "Discord Mic", v.DiscordMic switch { DiscordMute.Auto => "Off in matches", DiscordMute.Off => "Stays on", _ => "Asks" }, v.DiscordMic switch { DiscordMute.Auto => "Muted in every match by itself, on again after it. Discord's own button does not show it", DiscordMute.Off => "Friends does nothing with it", _ => "Before a match you can mute it with the - button. On again after it" }, "\uE720", () => Say("discordmic"));
                     Add("funny", "Funny Voices", v.Funny switch { 0 => "Off", 1 => "On", _ => "All of it" }, v.Funny switch { 0 => "", 1 => "High near the blast zones, and some surprises", _ => "Everything, also panic and walkie-talkie" }, "\uE76E", () => Say("funny"));
                     Add("test", "Test Sound", "", "Plays one on your headset", "\uE768", _host.TestSound);
                     break;

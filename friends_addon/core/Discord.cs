@@ -79,6 +79,11 @@ public sealed class DiscordLink : IDisposable
 
     public event Action<string> Join;
     public event Action<string, string> JoinRequest;
+    /// <summary>Discord did not take a yes: whose</summary>
+    public event Action<string> AnswerFailed;
+    /// <summary>which connection this is: a request dies with its own</summary>
+    public int Connection => Volatile.Read(ref connection);
+    private int connection;
 
     public DiscordLink(
         string applicationId, Func<int> gamePid, Action<string> log,
@@ -121,23 +126,26 @@ public sealed class DiscordLink : IDisposable
         }
     }
 
-    public void Answer(string userId, bool yes)
+    /// <summary>false: Discord is not there to hear it</summary>
+    public bool Answer(string userId, bool yes)
     {
         if (Stopping || string.IsNullOrEmpty(userId))
-            return;
+            return false;
 
         try
         {
             var current = Volatile.Read(ref peer);
             if (current == null)
-                return;
+                return false;
 
-            // A request belongs to the connection that received it.
-            current.Answers.Enqueue((userId, yes));
+            // A request belongs to the connection that received it, and a yes to the lobby that is shown now.
+            current.Answers.Enqueue((userId, yes, Volatile.Read(ref desired)?.Card?.JoinSecret));
             Signal();
+            return true;
         }
         catch (Exception)
         {
+            return false;
         }
     }
 
@@ -239,8 +247,10 @@ public sealed class DiscordLink : IDisposable
         Update sent = null;
         int activityPid = Environment.ProcessId;
         string lastNonce = null;
+        rejected = null;
+        long shownBy = 0;                                        // until when Discord may take to say that it has the card
+        var invites = new Dictionary<string, string>(StringComparer.Ordinal);
         var pending = new HashSet<string>(StringComparer.Ordinal);
-        var sensitive = new HashSet<string>(StringComparer.Ordinal);
 
         while (!Stopping)
         {
@@ -265,33 +275,36 @@ public sealed class DiscordLink : IDisposable
 
                     if (current == null && evt == "READY" && !string.IsNullOrEmpty(userId))
                     {
-                        Remember(sensitive, userId);
                         Send(pipe, "SUBSCRIBE", evt: "ACTIVITY_JOIN");
                         Send(pipe, "SUBSCRIBE", evt: "ACTIVITY_JOIN_REQUEST");
                         current = new Peer(ShownName(user));
+                        Interlocked.Increment(ref connection);
                         Volatile.Write(ref peer, current);
                         wasReady = true;
+                    }
+                    else if (nonce != null && invites.Remove(nonce, out string whose))
+                    {
+                        if (evt == "ERROR")
+                            RaiseAnswerFailed(whose);
                     }
                     else if (nonce != null && pending.Remove(nonce) && evt == "ERROR")
                     {
                         if (nonce == lastNonce)
                             rejected = sent;
 
-                        LogActivityError(String(data, "message"), sensitive);
+                        LogActivityError(data);
                     }
                     else if (current != null && evt == "ACTIVITY_JOIN")
                     {
                         string secret = String(data, "secret");
                         if (!string.IsNullOrEmpty(secret))
                         {
-                            Remember(sensitive, secret);
                             RaiseJoin(secret);
                         }
                     }
                     else if (current != null && evt == "ACTIVITY_JOIN_REQUEST" &&
                         !string.IsNullOrEmpty(userId))
                     {
-                        Remember(sensitive, userId);
                         RaiseJoinRequest(userId, ShownName(user));
                     }
                 }
@@ -310,16 +323,31 @@ public sealed class DiscordLink : IDisposable
                 continue;
             }
 
-            bool answered = current.Answers.TryDequeue(out var answer);
-            if (answered)
-            {
-                Remember(sensitive, answer.UserId);
-                Send(pipe, answer.Yes ? "SEND_ACTIVITY_JOIN_INVITE" : "CLOSE_ACTIVITY_REQUEST",
-                    new JsonObject { ["user_id"] = answer.UserId });
-            }
-
             int waitMs = Timeout.Infinite;
             var wanted = Volatile.Read(ref desired);
+            // Discord hands out the way in that it was shown last: a yes waits until that is the lobby it was said for.
+            bool answered = current.Answers.TryPeek(out var answer);
+            if (answered && answer.Yes && answer.Secret != null && answer.Secret == wanted?.Card?.JoinSecret && !Equal(wanted, rejected) &&
+                (!Equal(wanted, sent) || lastNonce != null && pending.Contains(lastNonce) && now < shownBy))
+            {
+                answered = false;
+                if (Equal(wanted, sent))
+                    waitMs = (int)(shownBy - now);
+            }
+            if (answered)
+            {
+                current.Answers.TryDequeue(out _);
+                if (answer.Yes && (answer.Secret == null || answer.Secret != wanted?.Card?.JoinSecret || Equal(wanted, rejected)))
+                    RaiseAnswerFailed(answer.UserId);
+                else
+                {
+                    string nonce = Send(pipe, answer.Yes ? "SEND_ACTIVITY_JOIN_INVITE" : "CLOSE_ACTIVITY_REQUEST",
+                        new JsonObject { ["user_id"] = answer.UserId });
+                    if (answer.Yes)
+                        invites[nonce] = answer.UserId;
+                }
+            }
+
             if (wanted != null && !Equal(wanted, sent) && !Equal(wanted, rejected))
             {
                 int interval = Math.Max(0, Volatile.Read(ref ActivityIntervalMs));
@@ -336,12 +364,11 @@ public sealed class DiscordLink : IDisposable
                         continue;
 
                     string secret = Cut(wanted.Card?.JoinSecret, 128, 1);
-                    Remember(sensitive, wanted.Card?.JoinSecret);
-                    Remember(sensitive, secret);
                     var activity = MakeActivity(wanted.Card, secret);
                     lastActivityAt = Environment.TickCount64;
                     lastNonce = SendActivity(pipe, activityPid, activity);
                     pending.Add(lastNonce);
+                    shownBy = lastActivityAt + 3000;
                     sent = wanted;
                     rejected = null;
                     continue;
@@ -539,31 +566,17 @@ public sealed class DiscordLink : IDisposable
         return string.IsNullOrWhiteSpace(globalName) ? String(user, "username") ?? "" : globalName;
     }
 
-    private static void Remember(HashSet<string> values, string value)
+    // Discord's own words can hold what it was sent (the way in, somebody's number): only its number for the error is said.
+    private void LogActivityError(JsonElement data)
     {
-        if (!string.IsNullOrEmpty(value))
-            values.Add(value);
+        var code = Property(data, "code");
+        Log("Discord rejected SET_ACTIVITY" + (code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out int n) ? " (" + n.ToString(CultureInfo.InvariantCulture) + ")." : "."));
     }
 
-    private void LogActivityError(string message, HashSet<string> sensitive)
+    private void RaiseAnswerFailed(string userId)
     {
-        if (string.IsNullOrWhiteSpace(message))
-        {
-            Log("Discord rejected SET_ACTIVITY.");
-            return;
-        }
-
-        foreach (string value in sensitive)
-        {
-            if (message.Contains(value, StringComparison.Ordinal))
-            {
-                Log("Discord rejected SET_ACTIVITY with a private error message.");
-                return;
-            }
-        }
-
-        message = Regex.Replace(message, "[0-9]{16,}", "[redacted]");
-        Log("Discord SET_ACTIVITY: " + message.Replace('\r', ' ').Replace('\n', ' '));
+        try { AnswerFailed?.Invoke(userId); }
+        catch (Exception) { Log("Discord AnswerFailed handler failed."); }
     }
 
     private void RaiseJoin(string secret)
@@ -609,6 +622,6 @@ public sealed class DiscordLink : IDisposable
     private sealed class Peer(string name)
     {
         internal readonly string Name = name;
-        internal readonly ConcurrentQueue<(string UserId, bool Yes)> Answers = new();
+        internal readonly ConcurrentQueue<(string UserId, bool Yes, string Secret)> Answers = new();
     }
 }

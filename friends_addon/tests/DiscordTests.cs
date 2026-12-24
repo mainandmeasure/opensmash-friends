@@ -180,7 +180,18 @@ public static class DiscordTests
                 requestEvent == (requestId, "Guest Player", joinEvent.Thread),
                 "Join events run on the worker even if a handler throws");
 
+            string unsent = null;
+            link.AnswerFailed += id => unsent = id;
+            Verify(link.Answer(requestId, true) && server.Quiet(120) && unsent == requestId,
+                "A yes with no way in on the card is said to have failed");
+            var again = JoinCard();
+            again.Details = "The lobby after it";
+            unsent = null;
+            link.Show(again);
             link.Answer(requestId, true);
+            var shownFirst = server.Command("SET_ACTIVITY");
+            Verify(server.Quiet(150), "A yes waits until Discord has the lobby it was said for");
+            server.Json(new { cmd = "SET_ACTIVITY", evt = (string)null, nonce = shownFirst.GetProperty("nonce").GetString() });
             link.Answer(requestId, false);
             Verify(server.Command("SEND_ACTIVITY_JOIN_INVITE").GetProperty("args")
                 .GetProperty("user_id").GetString() == requestId &&
@@ -192,8 +203,8 @@ public static class DiscordTests
             var pong = server.Read();
             Verify(pong.Opcode == 4 && ping.AsSpan().SequenceEqual(pong.Body),
                 "Pong echoes the exact ping payload");
-            Verify(logs.Count(line => line.Contains("Activity was rejected",
-                StringComparison.Ordinal)) == 1 &&
+            Verify(logs.Count(line => line.Contains("rejected SET_ACTIVITY",
+                StringComparison.Ordinal)) == 1 && logs.All(line => !line.Contains("Activity was rejected")) &&
                 logs.All(line => !line.Contains(joinSecret, StringComparison.Ordinal) &&
                     !line.Contains(requestId, StringComparison.Ordinal) &&
                     !line.Contains("Private handler data", StringComparison.Ordinal)),
@@ -207,7 +218,7 @@ public static class DiscordTests
             Ready(restarted, "after-restart", null);
             activity = Activity(restarted.Command("SET_ACTIVITY"));
             Verify(link.Connected && link.UserName == "after-restart" &&
-                activity.GetProperty("details").GetString() == "Newest card",
+                activity.GetProperty("details").GetString() == "The lobby after it",
                 "Reconnect restores subscriptions and the latest card");
 
             // (Discord always reads: what it had not read would be gone with the pipe)

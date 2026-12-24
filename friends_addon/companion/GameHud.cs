@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What Friends shows inside the game's own picture, over its menus and in a match: the game draws it itself (route\hud.c), there
+// is no window. Here is what it draws: up to 64 sprites, each a place, a size, a colour and one of 16 pictures, with their moves.
+#nullable enable
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.IO.MemoryMappedFiles;
+using System.Runtime.InteropServices;
+using OpenSmash.FriendsCore;
+
+namespace OpenSmash.Launcher
+{
+    /// <summary>places: the middle of the sprite, from the middle of a screen of 1920 x 1080, up is more. Times: Environment.TickCount</summary>
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct HudSprite
+    {
+        public float FromX, FromY, ToX, ToY, Wide, High;
+        public uint At, Ms, Shown, Gone, Colour;   // 0xAABBGGRR, times the picture's own
+        public int Image;                          // -1: a plain area
+        public float FromAlpha, ToAlpha;
+
+        public static HudSprite Still(int image, float x, float y, float wide, float high, uint colour = 0xffffffff, float alpha = 1) =>
+            new() { FromX = x, ToX = x, FromY = y, ToY = y, Wide = wide, High = high, Colour = colour, Image = image, FromAlpha = alpha, ToAlpha = alpha };
+    }
+
+    sealed unsafe class HudLink : IDisposable
+    {
+        public const int Images = 16, Sprites = 64, Wide = 768, High = 240;
+        const int Head = 64, One = 56, Image = 16 + Wide * High * 4;
+        MemoryMappedFile? _file;
+        MemoryMappedViewAccessor? _view;
+        int _process, _turn;
+        readonly int[] _turns = new int[Images];
+        long _again;
+
+        public bool Attach(int process)
+        {
+            if (process != _process) { Dispose(); _process = process; _again = 0; }
+            if (_view != null) return true;
+            if (process == 0 || Environment.TickCount64 < _again) return false;
+            _again = Environment.TickCount64 + 2000;
+            try
+            {
+                _file = MemoryMappedFile.OpenExisting("Local\\osf_hud_" + process, MemoryMappedFileRights.ReadWrite);
+                _view = _file.CreateViewAccessor(0, Head + Sprites * One + Images * Image);
+                if (_view.ReadInt32(0) != 0x3148534F) { Close(); return false; }   // "OSH1"
+                _turn = _view.ReadInt32(4) & ~1;
+                for (int i = 0; i < Images; i++) _turns[i] = _view.ReadInt32(Head + Sprites * One + (long)i * Image) & ~1;
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Close(); return false; }
+        }
+
+        public void Beat() => _view?.Write(12, Environment.TickCount);
+        /// <summary>0 no match, 1 it is about to begin, 2 the fight, 3 it is over</summary>
+        public int Phase => _view?.ReadInt32(20) ?? 0;
+        public int Presses => _view?.ReadInt32(32) ?? 0;
+        public bool Held => _view is { } v && v.ReadInt32(36) != 0;
+        /// <summary>which button of the game's is listened to, as its bit there: 0 none, 0x800 the - button</summary>
+        public void Listen(int button) => _view?.Write(28, button);
+
+        /// <summary>a picture of 32 bits with alpha, not multiplied</summary>
+        public void Picture(int slot, Bitmap b)
+        {
+            if (_view == null || slot is < 0 or >= Images || b.Width > Wide || b.Height > High) return;
+            long at = Head + Sprites * One + (long)slot * Image;
+            _view.Write(at, _turns[slot] + 1);
+            Thread.MemoryBarrier();
+            _view.Write(at + 4, b.Width); _view.Write(at + 8, b.Height);
+            var bits = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            var line = new byte[b.Width * 4];
+            for (int y = 0; y < b.Height; y++)
+            {
+                Marshal.Copy(bits.Scan0 + y * bits.Stride, line, 0, line.Length);
+                for (int i = 0; i < line.Length; i += 4) (line[i], line[i + 2]) = (line[i + 2], line[i]);
+                _view.WriteArray(at + 16 + (long)y * line.Length, line, 0, line.Length);
+            }
+            b.UnlockBits(bits);
+            Thread.MemoryBarrier();
+            _view.Write(at, _turns[slot] += 2);
+        }
+
+        public void Show(IReadOnlyList<HudSprite> all)
+        {
+            if (_view == null) return;
+            int n = Math.Min(all.Count, Sprites);
+            _view.Write(4, _turn + 1);
+            Thread.MemoryBarrier();
+            for (int i = 0; i < n; i++) { var s = all[i]; _view.Write(Head + (long)i * One, ref s); }
+            _view.Write(8, n);
+            Thread.MemoryBarrier();
+            _view.Write(4, _turn += 2);
+        }
+
+        void Close() { _view?.Dispose(); _file?.Dispose(); _view = null; _file = null; }
+        public void Dispose() { if (_view != null) try { Listen(0); Show(Array.Empty<HudSprite>()); } catch (Exception e) when (e is IOException or ObjectDisposedException) { } Close(); _process = 0; }
+    }
+
+    /// <summary>all of it for the game that runs, asked 16 times a second and only while one does</summary>
+    sealed class GameHud : IDisposable
+    {
+        const int Minus = 0x800, PanelImage = 0;
+        const float PanelWide = 600, PanelHigh = 150, PanelY = 262;
+        static readonly string Stand = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_DISCORDMIC") ?? "";   // (tests: the program that is taken for Discord)
+        readonly HudLink _link = new();
+        readonly System.Windows.Forms.Timer _timer = new() { Interval = 60 };
+        readonly DiscordMute? _mute;
+        readonly Func<int> _game;
+        readonly Func<string> _mode;
+        readonly Action<string> _keep;
+        readonly Func<bool> _talks;
+        MutePanel _shown;
+        List<HudSprite> _panel = new();
+        bool _changed = true;
+
+        /// <param name="talks">this player is in the friends' voice chat</param>
+        public GameHud(string folder, bool quiet, Func<int> game, Func<string> mode, Action<string> keep, Func<bool> talks)
+        {
+            (_game, _mode, _keep, _talks) = (game, mode, keep, talks);
+            if (!quiet || Stand.Length > 0) _mute = new DiscordMute(Stand.Length == 0 ? new DiscordMic() : new DiscordMic(id => { try { using var p = System.Diagnostics.Process.GetProcessById(id); return p.ProcessName == Stand; } catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; } }), Path.Combine(folder, "discord-muted.txt"));
+            _timer.Tick += (_, _) => Tick();
+            _timer.Start();
+        }
+
+        void Tick()
+        {
+            int game = _game();
+            bool on = _link.Attach(game);
+            _timer.Interval = on || _mute?.Holds == true ? 60 : 1000;
+            if (on) _link.Beat();
+            if (_mute != null)
+            {
+                string mode = _mode(), now = _mute.Step(on ? game : 0, on ? _link.Phase : 0, on ? _link.Presses : 0, on && _link.Held, mode, Environment.TickCount64);
+                if (now != mode) _keep(now);
+                if (on) { _link.Listen(_mute.Panel == MutePanel.Ask ? Minus : 0); if (_mute.Panel != _shown) Slide(_mute.Panel); }
+            }
+            if (!on) { _shown = MutePanel.None; _panel.Clear(); _changed = true; return; }
+            if (_panel.RemoveAll(s => s.Gone != 0 && unchecked((int)((uint)Environment.TickCount - s.Gone)) > 0) > 0) _changed = true;
+            if (_changed) { _changed = false; _link.Show(_panel); }
+        }
+
+        // In from the right edge, and out there again. What it says can change while it stays.
+        void Slide(MutePanel to)
+        {
+            uint now = (uint)Environment.TickCount | 1;
+            float inside = 960 - PanelWide / 2, outside = 960 + PanelWide / 2 + 20;
+            var s = HudSprite.Still(PanelImage, inside, PanelY, PanelWide, PanelHigh);
+            if (to != MutePanel.None)
+            {
+                using var b = Draw(to, _talks());
+                _link.Picture(PanelImage, b);
+                if (_shown == MutePanel.None) (s.FromX, s.At, s.Ms) = (outside, now, 420);
+            }
+            else (s.ToX, s.At, s.Ms, s.Gone) = (outside, now, 300, now + 320);
+            _panel = new() { s };
+            _shown = to;
+            _changed = true;
+        }
+
+        /// <summary>in the manner of the game's own: a dark bar with a slanted end and a red edge</summary>
+        internal static Bitmap Draw(MutePanel what, bool talks)
+        {
+            const int w = HudLink.Wide, h = 192;   // (4 : 1, as it is shown)
+            var (title, line, button, edge) = what switch
+            {
+                MutePanel.Ask => ("Mute Discord?", talks ? "Your friends hear you in Voice Chat" : "On again when the match is over", "Hold: always", Color.FromArgb(230, 0, 18)),
+                MutePanel.Muted => ("Discord is muted", "On again when the match is over", "", Color.FromArgb(34, 170, 90)),
+                MutePanel.Always => ("Muted in every match", "Change it in Friends, Voice Chat", "", Color.FromArgb(34, 170, 90)),
+                MutePanel.Failed => ("Discord still hears you", "It could not be muted. Mute it in Discord", "", Color.FromArgb(240, 150, 0)),
+                _ => ("Discord hears you", "Your microphone is on again", "", Color.FromArgb(40, 120, 230))
+            };
+            var b = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(b);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAlias;
+            PointF[] Bar(float left) => new PointF[] { new(left + 54, 8), new(w + 2, 8), new(w + 2, h - 8), new(left, h - 8) };
+            using (var red = new SolidBrush(edge)) g.FillPolygon(red, Bar(6));
+            using (var back = new LinearGradientBrush(new Rectangle(0, 0, w, h), Color.FromArgb(250, 22, 22, 26), Color.FromArgb(250, 52, 50, 60), 90f)) g.FillPolygon(back, Bar(26));
+            using var big = Theme.Display(66);
+            using var small = Theme.Body(28, true);
+            using var white = new SolidBrush(Color.White);
+            using var dim = new SolidBrush(Color.FromArgb(206, 206, 214));
+            using var mid = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            float x = 92;
+            if (what == MutePanel.Ask)
+            {
+                g.FillEllipse(white, x, 34, 78, 78);
+                using var dark = new SolidBrush(Color.FromArgb(24, 24, 28));
+                g.FillRectangle(dark, x + 20, 68, 38, 10);
+                g.DrawString(button, small, white, x + 100, 122 + 6);
+                g.DrawString(title, big, white, x + 92, 8);
+                using var tiny = Theme.Body(25);
+                g.DrawString(line, tiny, dim, x + 100, 98);
+                return b;
+            }
+            g.DrawString(title, big, white, x - 8, 14);
+            g.DrawString(line, small, dim, x, 120);
+            return b;
+        }
+
+        public void Dispose() { _timer.Dispose(); _mute?.Restore(); _link.Dispose(); }
+    }
+}

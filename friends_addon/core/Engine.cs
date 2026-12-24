@@ -216,7 +216,7 @@ namespace OpenSmash.FriendsCore
                 Collect = Data.Collect, ReportAsk = asks?.Name ?? "", ReportCode = asks?.Code ?? "",
                 Tune = _tune, Pc = _pc?.ToString() ?? "",
                 Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, OnlineNotes = Data.OnlineNotes, TellGame = Data.TellGame, GameChat = Data.GameChat, Router = _ports.State.ToString(),
-                VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Discord = Data.Discord, DiscordAsk = _discordAsks.FirstOrDefault().Id ?? "", DiscordAskName = _discordAsks.FirstOrDefault().Name ?? "", Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
+                VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Discord = Data.Discord, DiscordMic = Data.DiscordMic, DiscordAsk = _discordAsks.FirstOrDefault().Id ?? "", DiscordAskName = _discordAsks.FirstOrDefault().Name ?? "", Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
                 CallWith = Talk.With, CallId = Talk.Number, Call = Talk.State == CallState.None ? "" : Talk.State.ToString(), Clip = Data.SmartInvites, ClipAsked = Data.SmartInvitesAsked,
                 GameRevision = _gameRevision, Playing = playing, Running = playing || _starting ? _running : "", Starting = _starting, CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost, LastClassic = Data.LastClassic, LastRevision = Data.LastAt.Ticks,
                 InviteId = invite?.Id ?? "", InviteFrom = invite?.Name ?? "", LastMatch = _lastMatch, MyCode = MyCode(), MyName = MyName(), MyPicture = MyPicture(),
@@ -1049,6 +1049,7 @@ namespace OpenSmash.FriendsCore
                 case "alreadyruns": Message = "OpenSmash runs already: its window is in front."; break;
                 case "openlobby": Data.OpenLobby = !Data.OpenLobby; Save(); Message = Data.OpenLobby ? "Friends can join your private lobby from their list, without an invite." : "Friends need an invite for your private lobby."; break;
                 case "discordcard": Data.Discord = !Data.Discord; Save(); TendDiscord(); Message = Data.Discord ? "Discord shows your private lobbies. Whoever asks there to join waits for your yes." : "Discord shows nothing of your private lobbies."; break;
+                case "discordmic": Data.DiscordMic = c.Note is DiscordMute.Ask or DiscordMute.Auto or DiscordMute.Off ? c.Note : Data.DiscordMic switch { DiscordMute.Ask => DiscordMute.Auto, DiscordMute.Auto => DiscordMute.Off, _ => DiscordMute.Ask }; Save(); break;
                 case "discordyes": case "discordno": AnswerDiscord(c.Id, c.Op == "discordyes"); break;
                 case "tune": case "tunebest": case "tunescan": await DoTune(c); break;
                 case "enter": ReadTune(); if (_steam == null || c.Yes) ReadSteam(); if (!Playing()) ReadLogs(); _ = AskHosting(); break;

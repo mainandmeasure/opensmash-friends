@@ -165,6 +165,10 @@ Private lobbies start with `SSBU_DISCORD=0`: the game's own card would hold the 
 A Join that arrives is offered like any invite. One of the game itself (`os2|`), while no game runs, is written to `config\discord_join.txt` in the game's own form. Public play keeps the game's own card.
 `OPENSMASH_FRIENDS_DISCORD` = `off` or a stand-in's pipe name; with `OPENSMASH_FRIENDS_QUIET=1` it is off. Tests: `Tests.dll discord`, and `starts card` through apart.py.
 
+### Discord's microphone, and pictures in the game's own drawing
+`core\DiscordMute.cs` decides, `companion\DiscordMic.cs` does it: Windows' own mute for what Discord records (Core Audio session), no Discord login or key. Setting `DiscordMic`: ask (a panel before GO, the - button; held: always), auto, off. After the match it is open again. `discord-muted.txt` lists what we muted (this recording, and Discord on that microphone) and is written before the mute: the next start opens it again. What the player muted is never opened. Discord's own icon does not show it. Three questions without an answer: quiet until the game starts anew.
+`route\hud.c` draws up to 64 sprites from `Local\osf_hud_<pid>` (`companion\GameHud.cs`) with the last plain pane of a frame, once more for each: no window, no overlay. The end of a frame is FRAME_END, on another thread. Do not guess it from panes that come again: some are drawn twice in one frame, and the pictures then vanish for seconds. `OPENSMASH_FRIENDS_DISCORDMIC=<process>`: a stand-in for Discord, tests only.
+
 ## The pipe
 One companion for each Windows user, CurrentUserOnly, JSON lines of at most 20000 bytes. First command within 10 s; a malformed one ends the connection.
 Who may do what (`ClientRole`): `hello` with this OpenSmash folder makes a launcher, which gets the page and may send commands. `who` and `tell` (a second start, or quit) get only the folder and whether Friends is free. Another folder's launcher gets only the reason. Any other command from one that is not a launcher ends its connection, and nothing it had already sent after that is carried out.

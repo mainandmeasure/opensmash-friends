@@ -16,7 +16,7 @@ namespace OpenSmash.FriendsCore
     {
         /// <summary>what there are sounds for</summary>
         public const string Invite = "invite", Online = "online", Message = "message", Call = "call", Request = "request", Info = "info", Select = "select", Back = "back";
-        const string Made = "2", KartMade = "1", OfKart = "kart-";   // (sounds.py's and kartsounds.py's MADE)
+        const string Made = "2", KartMade = "2", OfKart = "kart-";   // (sounds.py's and kartsounds.py's MADE)
         /// <summary>the same notice in Mario Kart World's own sounds; Smash's when they are not there</summary>
         public static string Kart(string what) => OfKart + what;
         public const string Opened = "opened";

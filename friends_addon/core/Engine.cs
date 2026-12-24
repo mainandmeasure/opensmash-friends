@@ -570,7 +570,7 @@ namespace OpenSmash.FriendsCore
             foreach (var i in _invites) if (_shown.Add(i.Id)) _shell.Notify(i);
         }
 
-        /// <summary>the notification, the page's button or Ctrl+Alt+J, each with its own invite</summary>
+        /// <summary>the notification or the page's button, each with its own invite</summary>
         public async Task Accept(string id, IFriendsFront front)
         {
             var invite = _invites.FirstOrDefault(i => i.Id == id);
@@ -611,7 +611,7 @@ namespace OpenSmash.FriendsCore
             Offer(NameOf(code), code, room, expires);
         }
 
-        /// <summary>Ctrl+Alt+J (also with clipboard watching off) and JOIN COPIED INVITE, which takes a bare address too</summary>
+        /// <summary>JOIN COPIED INVITE (also with clipboard watching off), which takes a bare address too</summary>
         public async Task JoinCopied(IFriendsFront front, bool address = false)
         {
             if (_starting) return;
@@ -860,13 +860,12 @@ namespace OpenSmash.FriendsCore
             const string Gone = "That friend was removed, blocked or has another address now: nothing was sent.";
             if (!await StartOver()) return;
             if (!Still()) { Message = Gone; Changed(); return; }
-            if (_running == "" || !Playing())
-            {   // (from a game that is no lobby too: its player says so first)
-                if (Data.Public) { Message = "Invites are for private lobbies: press MAKE PRIVATE first."; return; }
-                var over = Instead("Close this game and open a private lobby for " + friend.Name + "?");
-                if (!await StartRoom(true, "", "", "", front, over: over)) return;
+            if (_running != "private" || !Playing())
+            {   // (friends meet in the game's own arenas: an invite says so, and no game starts anew for it)
+                await Talk.Say(friend.Name, ComePlay);
+                Changed();
+                return;
             }
-            if (_running == "public") { Message = "The running lobby is public: they find it under PLAY, then Local Wireless > Rooms List."; return; }
             if (await LobbyInvite(front) is not { } lobby) { Changed(); return; }
             if (!Still()) { Message = Gone; Changed(); return; }
             bool copied = Copy(Friends.Invite(lobby.Code, lobby.Room, lobby.Until));
@@ -1122,7 +1121,7 @@ namespace OpenSmash.FriendsCore
                 case "soundtest": _shell.TrySounds(); break;
                 case "tellgame": Data.TellGame = !Data.TellGame; Save(); Tick(); Message = Data.TellGame ? "Friends see which game you play on Steam." : "Friends only see that you are online, not what you play."; break;
                 case "sound": Data.Sound = !Data.Sound; Save(); Message = Data.Sound ? "Notifications play a sound (never during a match)." : "Notifications are silent."; break;
-                case "gamechat": Data.GameChat = !Data.GameChat; Save(); Message = Data.GameChat ? "Messages show over the game. Ctrl+Alt+M writes one, Ctrl+Alt+V answers a call or mutes you." : "During a match messages wait until it is over."; break;
+                case "gamechat": Data.GameChat = !Data.GameChat; Save(); Message = Data.GameChat ? "Messages show over the game." : "During a match messages wait until it is over."; break;
                 case "chat": if (friend != null) _shell.OpenChat(friend.Name); break;
                 case "say": if (friend != null) await Talk.Say(friend.Name, c.Note); break;
                 case "call":
@@ -1136,7 +1135,7 @@ namespace OpenSmash.FriendsCore
                 case "tray": Data.Tray = !Data.Tray; Save(); Message = Data.Tray ? "Closing OpenSmash keeps Friends in the notification area, so invites still arrive." : "Closing OpenSmash closes Friends too."; break;
                 case "clip":
                     Data.SmartInvites = !Data.SmartInvites; Data.SmartInvitesAsked = true; Save(); _shell.Listen(Data.SmartInvites);
-                    Message = Data.SmartInvites ? "Copying an OpenSmash invite offers to join it. Other text is not kept." : "Clipboard not watched. Ctrl+Alt+J still joins a copied invite.";
+                    Message = Data.SmartInvites ? "Copying an OpenSmash invite offers to join it. Other text is not kept." : "Clipboard not watched.";
                     break;
                 case "clipasked": Data.SmartInvites = c.Yes; Data.SmartInvitesAsked = true; Save(); _shell.Listen(c.Yes); break;
                 case "visibility":

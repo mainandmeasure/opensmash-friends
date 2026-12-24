@@ -468,7 +468,7 @@ namespace OpenSmash.FriendsCore
             InviteStart + " Room code: " + code + "  Room name: " + room +
             "\nValid until: " + expires.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) + " UTC" +
             (Arena(room) ? "\nOpenSmash Friends 3.4 required. Copy this invite and choose My Lobby > Copied Invite. In Battle Arenas, choose Join Arena > Public Arenas inside this private lobby."
-                         : "\nTo join: copy this message, then press Ctrl+Alt+J. (No friends add-on? Run launchers\\Join SSBU Netplay.bat with this code and name.)");
+                         : "\nTo join: copy this message, then press JOIN in the notification. (No friends add-on? Run launchers\\Join SSBU Netplay.bat with this code and name.)");
 
         /// <summary>the next private lobby's key (100 random bits): kept while its lobby runs, replaced after</summary>
         public string LobbyKey(bool gameRunning, bool mods = false, bool arena = false)

@@ -14,15 +14,15 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sounds import adpcm, save, trimmed   # noqa: E402
 
-MADE = "1"
+MADE = "2"
 SOUNDS = {   # file: ((archive, sound in it, seconds of it or 0 for all), ...), how loud its loudest moment gets (of 32767)
-    "invite": ((("UI_GlobalSound", "SE_UI_Roulette_Normal00", 1.3), ("UI_GlobalSound", "SE_UI_ItemRoulette_Decide00", 0)), 17000),
-    "online": ((("Obj_Static", "Coin_Get01", 0),), 14000),
-    "opened": ((("UI_Static", "SE_UI_Footer_GameStart_00", 0),), 17000),
-    "request": ((("UI_Static", "SE_UI_FriendButtonDecide_00", 0),), 15000),
-    "message": ((("", "SE_Kart_StandardBike_Horn_00", 0),), 13000),
-    "select": ((("UI_Static", "SE_UI_Cmn_DecideMiddle", 0),), 11000),
-    "back": ((("UI_Static", "SE_UI_Cmn_CancelMiddle", 0),), 11000),
+    "invite": ((("UI_GlobalSound", "SE_UI_Roulette_Normal00", 1.3), ("UI_GlobalSound", "SE_UI_ItemRoulette_Decide00", 0)), 3600),
+    "online": ((("Obj_Static", "Coin_Get01", 0),), 3000),
+    "opened": ((("UI_Static", "SE_UI_Footer_GameStart_00", 0),), 3600),
+    "request": ((("UI_Static", "SE_UI_FriendButtonDecide_00", 0),), 3200),
+    "message": ((("", "SE_Kart_StandardBike_Horn_00", 0),), 2800),
+    "select": ((("UI_Static", "SE_UI_Cmn_DecideMiddle", 0),), 2400),
+    "back": ((("UI_Static", "SE_UI_Cmn_CancelMiddle", 0),), 2400),
 }
 
 

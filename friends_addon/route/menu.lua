@@ -83,8 +83,7 @@ osf.patch["menu/main/main_menu_layer_online"] = function(m)
         end
       end
     end
-    to(button.ONLINE_SHARE, "friends", "Your friends: who is online, messages, invites and voice.", "Friends")
-    to(button.ONLINE_TOURNAMENT, "tourney", "Run a tourney in your own lobby: everyone else watches.")
+    to(button.ONLINE_SHARE, "friends", "See who is online and invite them to play.", "Friends")
     return r
   end
 end

@@ -42,9 +42,9 @@ namespace OpenSmash.Launcher
             int step = Math.Clamp(_guide, 1, Pages);
             var (title, text) = step switch
             {
-                1 => ("ADD YOUR FRIENDS", "Press COPY MY CODE and paste it to a friend. When they add you, you are on each other's list: one of you is enough.\n\nFrom then on nobody types a code or an address again. INVITE opens a lobby and tells them, JOIN LOBBY takes you into theirs.\n\nYour code holds your IP address: give it to friends only."),
-                2 => (v.AutoVoice ? "VOICE CHAT IS ON" : "VOICE CHAT", "It starts by itself with friends in your lobby or arena, and your microphone closes when you leave. Only friends on your list hear you.\n\nIn a fight you hear them from where they are: quieter far away, left or right of you, and higher the closer they get to the edge."),
-                3 => ("NEVER LEAVE THE GAME", "Your friends, invites, messages, voice and all settings open over Smash.\n\nWhen a friend invites you, press JOIN on the notification: the game goes there by itself."),
+                1 => ("ADD YOUR FRIENDS", "Press COPY MY CODE and paste it to a friend. When they add you, you are on each other's list: one of you is enough.\n\nAfter that nobody types a code again.\n\nYour code holds your IP address: give it to friends only."),
+                2 => (v.AutoVoice ? "VOICE CHAT IS ON" : "VOICE CHAT", "It starts by itself when a friend is in your arena, and stops when you leave. Only friends hear you.\n\nIn a fight, friends who are far away sound quieter."),
+                3 => ("PLAY TOGETHER", "One of you makes an arena. The others find it under Friends' Arenas.\n\nHold + (or Start) for two seconds, anywhere in the game: your mic, the volume and your friends."),
                 _ => ("THE REST RUNS BY ITSELF", ""),
             };
             using (var p = Theme.Para(x, y, w, high, 14 * s))
@@ -104,7 +104,7 @@ namespace OpenSmash.Launcher
             float s = _s;
             var rows = new[]
             {
-                new FriendRow { Name = "Your friend", Picture = "mario", Place = 0, Game = "Super Smash Bros. Ultimate", Doing = "Hosting a lobby", Up = true },
+                new FriendRow { Name = "Your friend", Picture = "mario", Place = 0, Game = "Super Smash Bros. Ultimate", Doing = "In a Battle Arena", Up = true },
                 new FriendRow { Name = "Another one", Picture = "kirby", Place = 1, Doing = "Online", Up = true },
                 new FriendRow { Name = "And another", Picture = "link", Place = 3, LastOnline = "Last online 2 h ago" },
             };
@@ -164,14 +164,13 @@ namespace OpenSmash.Launcher
                     Theme.Label(g, k, font, _h.A(Theme.Text), kx, at, 40 * s, 0, StringAlignment.Center, kw);
                     kx += kw + 9 * s;
                 }
-                Theme.Label(g, what, _h.FB(15 * s), _h.A(Theme.Muted), x + 262 * s, at + 9 * s, 24 * s);
+                Theme.Label(g, what, _h.FB(15 * s), _h.A(Theme.Muted), x + 268 * s, at + 9 * s, 24 * s);
                 at += row;
             }
-            Keys("Friends, in the game", "ONLINE", ">", "FRIENDS");
-            Keys("Write a message", "ENTER");
-            Keys("Mute yourself, take a call", "CTRL", "+", "ALT", "+", "V");
-            Keys("Join a copied invite", "CTRL", "+", "ALT", "+", "J");
-            Keys("Write from any window", "CTRL", "+", "ALT", "+", "M");
+            Keys("Make an arena", "BATTLE ARENAS", ">", "CREATE");
+            Keys("Go to a friend's", "BATTLE ARENAS", ">", "JOIN");
+            Keys("Mic, volume, friends", "HOLD  +");
+            Keys("Add friends", "ONLINE", ">", "FRIENDS");
         }
 
         static GraphicsPath Round(float x, float y, float w, float h, float r)
@@ -221,7 +220,6 @@ namespace OpenSmash.Launcher
                 new("fr:funny", "VOICE EFFECTS", "What happens to fighters is heard in their voices", v.Funny > 0, v.Funny switch { 0 => "OFF", 1 => "ON", _ => "ALL" }),
                 new("fr:online", "SHOW ME ONLINE", "Friends see you, and can invite and message you", v.Online),
                 new("fr:tellgame", "SHOW MY GAME", "Friends see which other game you play on Steam", v.TellGame),
-                new("fr:openlobby", "FRIENDS CAN JOIN", "They get into your private lobby without an invite", v.OpenLobby),
                 new("fr:clip", "COPIED INVITES", "Copy one, and JOIN shows. Looked at on this PC only", v.Clip),
                 new("fr:gamechat", "MESSAGES IN THE GAME", "They show over the match. ENTER writes one", v.GameChat),
                 new("fr:sound", "SOUNDS", "For messages, invites and calls", v.Sound),

@@ -100,7 +100,7 @@ static class Starts
                 bool Waits(string text) { Put(discord, text); return GameStart.DiscordJoin(root, now) != null; }
                 Check(Waits("r auto - 10.13.0.2 " + Unix(-60)) && Waits("a eu lobby1 XY12 " + Unix(-600) + "\n") && !Waits("r auto - 10.13.0.2 " + Unix(-1000)) && !Waits("x auto - y " + Unix(0)) && !Waits("r auto - y") && !Waits("") && !Waits("r auto - y soon"), "a Join from Discord counts for 15 minutes, a damaged one never");
                 now = DateTime.UnixEpoch.AddSeconds(1_800_000_000.9);   // (most of a second gone: the game reckons in whole ones)
-                Check(Waits("r auto - y 1799999101") && Waits("r auto - y 1799999100") && !Waits("r auto - y 1799999099"), "to the second as the game does: 899 and 900 seconds old it is taken, 901 it is not");
+                Check(Waits("r auto - y 1799999101") && Waits("r auto - y 1799999100") && !Waits("r auto - y 1799999099"), "to the second as the game does: 899 and 900 seconds old it is taken, 901 it is not"); File.Delete(discord);   // (or the next Join is read before the companion wrote it)
 
                 // ---- a friend's list from the version before: a lobby whose invite is over is not kept
                 Put(Path.Combine(data, "friends.json"), "{\"Version\":2,\"Tray\":true,\"List\":[{\"Name\":\"Alex\",\"Code\":\"" + alex + "\",\"Room\":\"den\"}],\"LastHost\":false,\"LastCode\":\"" + alex + "\",\"LastRoom\":\"" + Secret('Q') + "\",\"LastAt\":\"" + DateTime.UtcNow.AddMinutes(-50).ToString("o") + "\"}");
@@ -156,20 +156,11 @@ static class Starts
                     await End(); if (how == "block") Do("unblock", "Alex"); await Task.Delay(200); Do("save", "Alex", code: alex, room: "den"); await Until(() => tab.View.Friends.Count == 1);
                 }
 
-                // INVITE with no game running, then with the friend changed while the game starts
+                // INVITE with no game running: the friend is told, and nothing starts
                 lock (heard) heard.Clear();
                 Do("invite", "Alex");
-                Check(await Until(() => tab.View.Message.Contains("received it"), 30) && Games().Length == 1 && tab.View.Running == "private", "INVITE with no game: a private lobby is hosted, then the friend's PC is told: " + tab.View.Message);
-                string sent; lock (heard) sent = heard[0];
-                Check(sent.Split(' ')[3] == Env("SSBU_NET_ROOM") && Env("OSF_ROUTE") == "host" && Env("SSBU_NET_HOST") == "1", "with the very room the game was started with");
-                await End(); lock (heard) heard.Clear();
-                Do("invite", "Alex"); await Until(() => tab.View.Message.Contains("Starting the game"), 10); Do("save", "Alex", code: moved, old: "Alex");
-                Check(await Until(() => tab.View.Message.Contains("nothing was sent"), 20) && Heard() == 0, "the friend's address was changed meanwhile: nothing is sent, neither to the old nor to the new one");
-                await End(); Do("save", "Alex", code: alex, old: "Alex", room: "den"); await Task.Delay(300);
-                Do("invite", "Alex"); await Until(() => tab.View.Message.Contains("Starting the game"), 10); Do("block", "Alex");
-                await Until(() => tab.View.Message.Contains("nothing was sent"), 20); await Task.Delay(500);
-                Check(tab.View.Message.Contains("nothing was sent") && Heard() == 0, "nor to one who was blocked meanwhile");
-                await End(); Do("unblock", "Alex"); await Task.Delay(200); Do("save", "Alex", code: alex, room: "den"); await Until(() => tab.View.Friends.Count == 1);
+                await Task.Delay(3000);
+                Check(Games().Length == 0 && tab.View.Running == "" && Heard() == 0 && !tab.View.Starting, "INVITE with no game: a message, no lobby and no game: " + tab.View.Message);
             }
 
             if (Part("card"))
@@ -293,7 +284,7 @@ static class Starts
                 Check(can && askedBeforeEnd && expired && dropped && held && refused && !GameStart.Running(), "REJOIN: offered until the invite's end, not after it, and the secret leaves the list and its backup: " + tab.View.Message);
                 Do("again"); await Task.Delay(500); Check(!GameStart.Running(), "a late press on it starts nothing");
                 Do("join", "Alex"); await Until(() => GameStart.Running(), 15); await Until(() => Env("SSBU_NET_ROOM").Length > 0);
-                Check(Env("SSBU_NET_ROOM") == "den" && Env("OSF_ROUTE") == "menus", "JOIN LOBBY after it: the friend's own room name, and the player picks the room");
+                Check(Env("SSBU_NET_ROOM") == "den" && Env("OSF_ROUTE") == "menus", "JOIN LOBBY after it: the friend's own room name, and the player picks the room: " + Env("SSBU_NET_ROOM") + ", " + Env("OSF_ROUTE"));
                 await Until(() => tab.View.Started > 0); await End();
             }
 

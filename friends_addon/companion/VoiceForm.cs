@@ -227,7 +227,7 @@ namespace OpenSmash.Launcher
             if (_peak > .4f) _heard = true;
             string says = SoundDevice.Blocked() ? "Windows does not let programs use the microphone. Press WINDOWS' MICROPHONE PERMISSION below and turn on \"Let desktop apps access your microphone\"."
                 : v is not { HasMicrophone: true } ? "This microphone does not open. Plug it in, or choose another one."
-                : v.Muted ? "You are muted in the call: Ctrl+Alt+V turns the microphone on."
+                : v.Muted ? "You are muted: My Mic in the quick menu turns the microphone on (hold Start in the game)."
                 : v.Speaking ? "Your friends hear this."
                 : _heard && Voice.Tuned.Key != 0 ? "It hears you. Friends hear you while you hold " + Key(Voice.Tuned.Key) + "."
                 : _heard ? "It hears you." : DateTime.UtcNow - _since > TimeSpan.FromSeconds(6) ? "Nothing is heard. Choose another microphone, or look for a mute button on your headset." : "Say something: the bar moves when it hears you.";

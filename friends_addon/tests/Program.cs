@@ -532,7 +532,7 @@ try
         var byHost = await Bat("Host SSBU Netplay.bat", "Marky", key2, ""); string hostLog = batLog;
         var byJoin = await Bat("Join SSBU Netplay.bat", friendCode, "Marky", room1);
         Check(hosted.Except(byHost).SequenceEqual(new[] { "SSBU_DISCORD=0", "SSBU_NET_LAN=0", "SSBU_NET_LOG=1" }) && !byHost.Except(hosted).Any(), "Host .bat and Friends: the same but SSBU_DISCORD=0, SSBU_NET_LAN=0 and SSBU_NET_LOG=1 (" + string.Join(" ", hosted.Except(byHost).Concat(byHost.Except(hosted))) + ")");
-        Check(byJoin.SequenceEqual(joined), "Join .bat and Friends: the same environment (" + string.Join(" ", joined.Except(byJoin).Concat(byJoin.Except(joined))) + ")");
+        Check(joined.Except(byJoin).SequenceEqual(new[] { "SSBU_DISCORD=0" }) && !byJoin.Except(joined).Any(), "Join .bat and Friends: the same but SSBU_DISCORD=0 (" + string.Join(" ", joined.Except(byJoin).Concat(byJoin.Except(joined))) + ")");
         string Head(string l) => string.Join('\n', l.Split('\n').Take(3));
         Check(Head(hostLog) == Head(batLog) && Head(batLog) == Head(log), "both .bat files and Friends: the same command, folder and priority");
         await Task.Delay(3000);

@@ -58,7 +58,6 @@ namespace OpenSmash.Launcher
         // A button's or row's id holds whom it was drawn for: when the list changes between the press and the release, the
         // id under the mouse is another one and nothing is done.
         string For(string id, FriendRow r) => id + Mark + Who(r) + Mark + r.Code;
-        static bool OtherRuns(FriendsView v) => v.Playing && v.Running.Length > 0 && (v.Running == "public") != v.Public;
         void Send(string op, string name = "", bool yes = false, string code = "", string note = "") => _link.Send(new FriendsCommand { Op = op, Name = name, Yes = yes, Code = code, Note = note });
         bool Sure(string text) => Modern.Ask(_h.Window, "Are you sure?", text, "YES", "NO") == 0;
 
@@ -188,7 +187,7 @@ namespace OpenSmash.Launcher
             else if (_tab == 5) AllSwitches(g, v, x, y, listW);
             else if (rows.Count == 0)
                 Theme.DrawWrapped(g, _tab == 0 ? "No friends yet. Press ADD FRIEND and paste their code, or press COPY MY CODE and send them yours."
-                    : _tab == 1 ? "People who join a private lobby you host, and matchmaking opponents, appear here after you play."
+                    : _tab == 1 ? "People you played with appear here."
                     : _tab == 3 ? "No Steam friends found on this PC. Sign in to Steam, then press REFRESH."
                     : "Nobody is blocked.", _h.FB(15 * s), _h.A(Theme.Muted), x, y + 12 * s, listW, 60 * s);
             else PaintList(g, v, all, x, y, listW);
@@ -221,9 +220,8 @@ namespace OpenSmash.Launcher
             else if (v.LastMatch.Length > 0 && _tab != 4) Theme.Label(g, v.LastMatch, _h.FM(11 * s), _h.A(Theme.Dim), x, 208 * s + ListH * s + 44 * s, 14 * s);
 
             // the right column: the private lobby and invites
-            bool full = OtherRuns(v) && v.InviteId.Length > 0 && v.CanAgain;   // (every button at once: closer together, so the note stays on the page)
-            float py = 160 * s, ph = (full ? 32 : 36) * s, step = (full ? 37 : 42) * s;
-            void Head(string t) { FriendWords.Label(g, t, _h.FM(12 * s, true), _h.A(Theme.Accent), panelX, py, 16 * s, panelW); py += (full ? 19 : 22) * s; }
+            float py = 160 * s, ph = 36 * s, step = 42 * s;
+            void Head(string t) { FriendWords.Label(g, t, _h.FM(12 * s, true), _h.A(Theme.Accent), panelX, py, 16 * s, panelW); py += 22 * s; }
             void Button(string id, string label, bool primary = false) { FriendButton(g, id, label, panelX, py, panelW, ph, primary); py += step; }
             void Pair(string id1, string label1, string id2, string label2, bool first = false)
             {
@@ -241,15 +239,10 @@ namespace OpenSmash.Launcher
                 FriendButton(g, "fr:funny", funny, panelX + panelW - third, py, third, ph, false);
                 py += step;
             }
-            Head(v.Public ? "LOBBY: PUBLIC (ONLINE SERVER, LISTED)" : "LOBBY: PRIVATE (DIRECT + ROLLBACK)");
-            string mode = v.Public ? "public" : "private";
-            Button("fr:host:" + mode, v.Public ? "HOST PUBLIC LOBBY" : "HOST PRIVATE LOBBY", true);
-            if (OtherRuns(v)) Button("fr:rehost:" + mode, "CLOSE + REHOST AS " + (v.Public ? "PUBLIC" : "PRIVATE"));
+            Head("PLAY TOGETHER");
             if (v.InviteId.Length > 0) Button("fr:accept:" + v.InviteId, "JOIN " + FriendWords.Fit(g, FriendWords.Plain(v.InviteFrom).ToUpperInvariant(), _h.FB(12 * s, true), 150 * s, 1.2f * s) + "'S LOBBY", true);
-            Pair("fr:paste", "JOIN COPIED INVITE", "fr:vis:" + mode, v.Public ? "MAKE PRIVATE" : "MAKE PUBLIC");
-            if (v.CanAgain) Button(v.LastHost ? "fr:again:" + mode : "fr:again:rejoin", v.LastHost ? "HOST AGAIN" : "REJOIN LAST LOBBY");
-            Head("INVITE THROUGH");
-            Pair("fr:discord", "DISCORD", "fr:steam", "STEAM");
+            Theme.DrawWrapped(g, "1.  Press PLAY\n2.  In the game: Online, Battle Arenas\n3.  One of you: Create Arena\n4.  The others: Join Arena, Friends' Arenas", _h.FB(14 * s), _h.A(Theme.Text), panelX, py, panelW, 92 * s);
+            py += 98 * s;
             Head("NEW FRIENDS");
             Pair("fr:mine", "COPY MY CODE", "fr:add", "ADD FRIEND");
             if (v.UpdateTo.Length > 0 || v.Update.Length > 0) Button("fr:update", v.Update switch { "checking" => "CHECKING...", "loading" => "LOADING " + v.UpdatePercent + "%", "installing" => "INSTALLING...", _ => "UPDATE TO " + v.UpdateTo }, v.Update.Length == 0);
@@ -261,13 +254,10 @@ namespace OpenSmash.Launcher
             string note = !_link.Connected ? "Starting Friends..."
                 : says.Length > 0 ? says
                 : v.RollbackOff ? "Rollback is OFF: BEST SETUP turns it on."
-                : OtherRuns(v) ? "The lobby running now is " + v.Running.ToUpperInvariant() + ". Close the game to change it."
                 : doubt ? doubts.Trim()
                 : v.NetState == FriendsState.Checking ? v.NetState + "..."
                 : !v.Public && v.Ports && v.Router is "None" or "Taken" or "Shared" ? RouterStatus(v)
-                : v.Public ? "Public: anyone in the online lobby can see and join your room. Relayed by the server, so it can lag more."
-                : v.Mods ? "Private, with HewDraw Remix: every fighter is changed. Whoever joins gets the same mods by themselves."
-                : "Private: only people with your invite can join. " + (v.MyCode.Length > 0 ? "Code " + v.MyCode + " holds your IP address." : "");
+                : "";
             string hint = Hint(_h.Hover);   // (what a short button does, while the mouse is on it)
             Theme.DrawWrapped(g, hint.Length > 0 ? hint : note, _h.FB(12 * s), _h.A(hint.Length > 0 ? Theme.Text : says.Length > 0 || v.RollbackOff || doubt ? Theme.Warn : Theme.Dim), panelX, py + 2 * s, panelW, 40 * s);
         }

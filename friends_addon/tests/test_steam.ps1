@@ -67,7 +67,7 @@ try {
     Set-Text $hand; Run -Account $user; Check ($code -eq 0 -and (Get-Text) -ceq $hand -and (Get-Content $told -Raw).StartsWith("$(([uint64]3000000000 -shl 32) -bor [uint64]33554432) OpenSmash-Steam")) 'an entry set up by hand is used as it is, no second one'
     Run -Account $user -Remove; Check ($code -eq 0 -and (Get-Text) -ceq $hand) 'and is not taken away'
     $off = Entry 'Smash' 'Q:\old\steam\OpenSmash-Steam.exe' 3000000001; Set-Text (List $off $other); Run -Account $user; $t = Get-Text
-    Check ($code -eq 0 -and $t.StartsWith((List $off $other).Substring(0, (List $off $other).Length - 2), "Ordinal") -and $t.Contains('Ultimate')) 'one made by hand whose drive is not there now: it stays, ours is added'
+    Check ($code -eq 0 -and $t.Contains("AppName`0Smash`0") -and -not $t.Contains('Q:\old') -and -not $t.Contains('Ultimate') -and $t.Contains($raw.GetString([Text.Encoding]::UTF8.GetBytes($exe)))) 'one whose program is gone becomes ours: no second one'
 
     # an entry made here whose folder is then moved: only the program's place changes, all that the player set stays
     Remove-Item $list, "$data\steam-made.txt", $told -ErrorAction SilentlyContinue; Set-Text (List $other); Run -Account $user; $t = Get-Text
@@ -117,6 +117,30 @@ try {
     Set-Content "$a\steam\built.txt" 'older'; $h0 = (Get-FileHash $exe).Hash; $null = New-Item -ItemType Directory "$exe.old\x" -Force; $lock = [IO.File]::Open($exe, 'Open', 'Read', 'Read'); Run -Account $user; $lock.Dispose()
     Check ($code -eq 1 -and $said -match 'folder occupies' -and (Test-Path -LiteralPath "$exe.old\x" -PathType Container) -and (Get-FileHash $exe).Hash -eq $h0) 'a new helper that cannot be put in place: the one before stays'
     Remove-Item "$exe.old" -Recurse -Force -ErrorAction SilentlyContinue; Run -Account $user; Check ($code -eq 0 -and (Get-Content "$a\steam\built.txt" -TotalCount 1) -ne 'older') 'and the next time it goes in'; Run -Account $user -Remove
+    # OpenSmash itself was in Steam, twice, and an older Friends: one entry is left, and it is ours
+    $first = Entry 'OpenSmash' 'D:\Smash\OpenSmash.exe' 2900000001; $again = Entry 'Smash Bros' 'E:\Old\OpenSmash.exe' 2900000002
+    Set-Text (List $other $first $second $again); Run -Account $user; $t = Get-Text; $mine = $raw.GetString([Text.Encoding]::UTF8.GetBytes($exe))
+    Check ($code -eq 0 -and $t.StartsWith((List $other).Substring(0, (List $other).Length - 2), 'Ordinal') -and $t.Contains($second) -and [regex]::Matches($t, 'appid').Count -eq 3 -and $t.Contains($mine) -and $t.Contains("AppName`0Super Smash Bros Ultimate`0") -and -not $t.Contains('OpenSmash.exe') -and (Get-Content $told -Raw).StartsWith("$(([uint64]2900000001 -shl 32) -bor [uint64]33554432) ")) 'the original OpenSmash is replaced: one entry, with its number, and the other games stay'
+    Check ($raw.GetString([IO.File]::ReadAllBytes("$list.opensmash.bak")) -ceq (List $other $first $second $again)) 'and the list before is kept'
+    Run -Account $user; Check ($code -eq 0 -and (Get-Text) -ceq $t) 'a second time changes nothing there'
+    $late = $t.Substring(0, $t.Length - 2) + "`03`0$again" + [char]8 + [char]8; Set-Text $late; Run -Account $user; Check ($code -eq 0 -and (Get-Text) -ceq $t) 'the original added again beside ours: only ours is left'
+    $here0 = "$box\Was"; New-Item -ItemType Directory $here0 -Force | Out-Null; Set-Content "$here0\OpenSmash.exe" 'x'; $w = $raw.GetString([Text.Encoding]::UTF8.GetBytes("$here0\OpenSmash.exe"))
+    Run -Account $user -Remove; Set-Text (List $other (Entry 'OpenSmash' $w 2900000003)); Run -Account $user; $c1 = $code; Run -Account $user -Remove; $t = Get-Text
+    Check ($c1 -eq 0 -and $code -eq 0 -and $t.Contains($w) -and -not $t.Contains('OpenSmash-Steam') -and -not (Test-Path $told)) 'Restore: OpenSmash is back in Steam as it was before Friends'
+    Set-Content "$a\version.txt" '3.7.0'; $o = "$box\Older\friends_addon"; New-Item -ItemType Directory "$o\steam" -Force | Out-Null; Set-Content "$o\version.txt" '3.4.0'; Set-Content "$o\steam\OpenSmash-Steam.exe" 'x'; $w = $raw.GetString([Text.Encoding]::UTF8.GetBytes("$o\steam\OpenSmash-Steam.exe"))
+    Set-Text (List $other (Entry 'Smash' $w 2900000004)); Run -Account $user; $t = Get-Text; Check ($code -eq 0 -and $t.Contains($mine) -and -not $t.Contains($w) -and [regex]::Matches($t, 'appid').Count -eq 2) 'an older Friends in another folder is replaced'
+    Set-Content "$o\version.txt" '3.7.0'; Set-Text (List $other (Entry 'Smash' $w 2900000004)); $t = Get-Text; Run -Account $user; Check ($code -eq 0 -and (Get-Text) -ceq $t) 'one of the same version stays'; Remove-Item "$a\version.txt"
+    # Steam is open and this may not close it
+    Set-Text $two; $had = Asked; Start-Fake; Run -Account $user -Quiet -Game 0; Check ($code -eq 11 -and (Asked) -eq $had -and (Get-Text) -ceq $two) 'quiet: Steam is open, so nothing is closed or changed, and it says so'
+    Stop-Fake; Run -Account $user -Quiet -Game 0; Check ($code -eq 0 -and (Get-Text).Contains($mine)) 'quiet, and Steam is closed: it goes in'
+    Start-Fake; Run -Account $user -Quiet -Game 0; Check ($code -eq 0 -and (Asked) -eq $had) 'quiet, and all is well: nothing to do'; Stop-Fake
+    # everybody who signs in to Steam here
+    Remove-Item $list, "$data\steam-made.txt", $told, "$steam\userdata\55\config\shortcuts.vdf" -ErrorAction SilentlyContinue; New-Item -ItemType Directory "$steam\userdata\56\config" -Force | Out-Null
+    $both = "`"users`"`n{`n`"$(76561197960265728 + $user)`"`n{`n`"MostRecent`"`t`t`"1`"`n}`n`"$(76561197960265728 + 55)`"`n{`n`"MostRecent`"`t`t`"0`"`n}`n}"; [IO.File]::WriteAllText("$steam\config\loginusers.vdf", $both)
+    Run -Account -1 -Quiet; $n55 = "$steam\userdata\55\config\shortcuts.vdf"
+    if ([int](Get-ItemProperty 'HKCU:\Software\Valve\Steam\ActiveProcess' -ErrorAction SilentlyContinue).ActiveUser) { 'somebody is signed in to the real Steam: the made-up accounts were not all tested' }
+    else { Check ($code -eq 0 -and (Get-Text).Contains($mine) -and (Test-Path $n55) -and -not (Test-Path "$steam\userdata\56\config\shortcuts.vdf") -and @(Get-Content $told).Count -eq 2) 'every account that signed in here gets it, no other' }
+    Remove-Item $n55, "$data\steam-made.txt", $told, "$steam\config\loginusers.vdf" -ErrorAction SilentlyContinue; Set-Text $two
     # which account
     Remove-Item $list; Run -Account 0; Check ($code -eq 1 -and $said -match 'signed in' -and -not (Test-Path $list)) 'nobody signed in yet: said, nothing made'
     [IO.File]::WriteAllText("$steam\config\loginusers.vdf", "`"users`"`n{`n`"76561197960265800`"`n{`n`"MostRecent`"`t`t`"0`"`n}`n`"$(76561197960265728 + $user)`"`n{`n`"MostRecent`"`t`t`"1`"`n}`n}")

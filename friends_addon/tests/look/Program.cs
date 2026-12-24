@@ -74,6 +74,9 @@ static class P
         gate.SetValue(window, (true, true, "")); Look("signin_waits"); gate.SetValue(window, (true, false, "Cannot reach the accounts server")); Look("signin_trouble");
         gate.SetValue(window, (false, false, "")); Frames(5); Check(Focus() != "fr:signin", "signed in: the page as it was " + Focus()); Key(Keys.Escape); Frames(2);
         window.GetType().GetField("Name1", All)!.SetValue(window, "Marky"); Click("fr:go:menu"); Look("menu_account"); Check(Spots().Any(s => s.StartsWith("fr:signout")), "Settings: Sign Out, for another account"); Key(Keys.Escape); Frames(2);
+        link.View.SteamApp = "ready"; Click("fr:go:menu"); Frames(3); Check(Spots().Contains("fr:fixsteam") && !Spots().Contains("fr:steamguide"), "Settings: Smash's place in Steam");
+        link.View.SteamApp = "trouble It did not close. Nothing was changed."; Look("menu_steam"); link.Sent.Clear(); Click("fr:fixsteam"); Check(link.Sent is [{ Op: "fixsteam" }], "Fix Steam: one press");
+        Click("fr:steamguide"); Look("steamguide"); Check(Focus() == "fr:steamfile", "how to do it by hand " + Focus()); Key(Keys.Escape); Frames(2); Check(Spots().Contains("fr:fixsteam"), "back: Settings"); Key(Keys.Escape); Frames(2);
         // the games: made-up ones
         string shots = Path.Combine(to, "made"); Directory.CreateDirectory(shots);
         var games = new List<GameEntry>();

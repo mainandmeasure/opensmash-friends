@@ -99,6 +99,7 @@ namespace OpenSmash.Launcher
             _hooks = new Hooks(() => _engine!.ClipboardChanged(), () => { if (_engine!.Data.GameChat && _gameMenu is not { Open: true }) Over.Write(_engine.Talk.LastFrom.Length > 0 ? _engine.Talk.LastFrom : _engine.Data.List.FirstOrDefault(f => f.Code.Length > 0 && f.Code == _engine.Data.LastCode)?.Name ?? ""); });
             if (SynchronizationContext.Current is not WindowsFormsSynchronizationContext) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             int port = int.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_PORT"), out int p) ? p : Presence.DefaultPort;
+            _steamFix = new SteamFix(addon, () => { if (_engine != null) Changed(); });
             _engine = new Engine(root, FriendsPlace.Folder, this, port) { NoTab = noTab, Addon = addon, Route = Path.Combine(AppContext.BaseDirectory, "route") };
             using (var s = typeof(Companion).Assembly.GetManifestResourceStream("opensmash.ico")!) _icon = new Icon(s);
             var menu = new ContextMenuStrip();
@@ -320,6 +321,7 @@ namespace OpenSmash.Launcher
         {
             _engine.Tick();
             TellPort();
+            Run(LookAtSteam(false));
             if (!_engine.Data.Sound) Chime.Stop();
             if (_tidy && _window == null) { _tidy = false; GC.Collect(2, GCCollectionMode.Aggressive, true, true); }   // (Steam's and the game's files were read: their memory goes back)
             if (_engine.Net.Result == "checking" && !_checking) Run(Check());
@@ -349,6 +351,7 @@ namespace OpenSmash.Launcher
                     _sawLauncher = true;
                     client.Busy = c.Yes;
                     SteamShow.Begin(this, LauncherOpen);
+                    Run(LookAtSteam(true));   // (at every start of the launcher, and then once an hour)
                     client.CanPublic = c.Silence && c.Id == "public";   // (one that also says which game it started)
                     client.Push = () => Push(client);
                     _engine.NoTab = "";
@@ -711,6 +714,17 @@ namespace OpenSmash.Launcher
         readonly System.Windows.Forms.Timer _nearby = new() { Interval = 50 };   // (only during a call)
         volatile bool _hearMe;
         volatile Voice? _trial;   // the microphone of that window, while there is no call
+
+        // ---- Smash in the Steam library
+
+        readonly SteamFix _steamFix;
+        public string SteamApp => _steamFix.Busy ? "busy" : _steamFix.State == "trouble" ? "trouble " + _steamFix.Trouble : _steamFix.State;
+        public void FixSteam() => Run(_steamFix.Fix());
+        async Task LookAtSteam(bool now)
+        {
+            if (Quiet || GameChat.Smash() != 0 || SteamPlace.Running() != 0 || !await _steamFix.Look(now)) return;
+            Card("steam", "Steam", "is missing Smash", "Steam closes and opens again once", "ADD IT", "LATER", Sounds.Info, 20, word => { if (word == "open") ShowFriends(); else if (word == "yes") FixSteam(); });
+        }
 
         public void OpenVoice()
         {

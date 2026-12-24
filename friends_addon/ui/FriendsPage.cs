@@ -278,6 +278,14 @@ namespace OpenSmash.Launcher
             else if (id.StartsWith("fr:voiceauto:")) Send("voiceauto", "", id.EndsWith(":on"));
             else if (id is "fr:row" or "fr:tile") { _chosen = _card = Who(row!); _more = false; }
             else if (id == "fr:signin") { _h.SignIn(); }
+            else if (id == "fr:fixsteam") Send("fixsteam");
+            else if (id == "fr:steamguide") _screen = "steamguide";
+            else if (id == "fr:steamfile")
+            {   // (the folder opens with the right file marked)
+                string file = System.IO.Path.Combine(_link.View.Root, "friends_addon", "steam", "OpenSmash-Steam.exe");
+                if (!System.IO.File.Exists(file)) file = System.IO.Path.Combine(_link.View.Root, "OpenSmash.exe");
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", "/select,\"" + file + "\"") { UseShellExecute = true })?.Dispose(); } catch (System.ComponentModel.Win32Exception) { _note = "It is here: " + file; }
+            }
             else if (id == "fr:signout")
             {   // (the page to sign in is there right after it: with the same account or another one)
                 if (_link.View.Playing) _note = "Close your game first, then sign out.";

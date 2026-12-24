@@ -254,19 +254,25 @@ if ($Keep) {
 }
 if ($Shortcut) {
     $desktop = if ($env:OPENSMASH_FRIENDS_DESKTOP) { $env:OPENSMASH_FRIENDS_DESKTOP } else { [Environment]::GetFolderPath('Desktop') }
-    $shell = New-Object -ComObject WScript.Shell; $free = ''
+    $start = if ($env:OPENSMASH_FRIENDS_DESKTOP) { "$desktop\Start" } else { [Environment]::GetFolderPath('Programs') }
+    $shell = New-Object -ComObject WScript.Shell; $bad = 0
+    foreach ($desktop in $desktop, $start) {   # (the desktop and the Start menu: with or without Steam it is always found)
+    if (-not $desktop -or -not (Test-Path -LiteralPath $desktop)) { if ($desktop -ne $start) { $bad = 1 }; continue }
+    $free = ''; $there = $false
     foreach ($n in @('') + @(2..99 | ForEach-Object { " $_" })) {
         $file = Join-Path $desktop "OpenSmash Friends$n.lnk"
         if (-not (Test-Path -LiteralPath $file)) { $free = $file; break }
         $starts = if ($shell.CreateShortcut($file).Arguments -match '"([^"]+\\friends\.ps1)"') { $Matches[1] }
-        if ($starts -eq "$here\friends.ps1") { exit 0 }   # (it is there: as the player has it. Any other stays, also one whose folder is not there now: a drive can be unplugged)
+        if ($starts -eq "$here\friends.ps1") { $there = $true; break }   # (it is there: as the player has it. Any other stays, also one whose folder is not there now: a drive can be unplugged)
     }
-    if (-not $free) { exit 1 }
+    if ($there) { continue }
+    if (-not $free) { $bad = 1; continue }
     $s = $shell.CreateShortcut($free); $s.TargetPath = "$env:SystemRoot\System32\conhost.exe"
     $s.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$here\friends.ps1`""
     $s.IconLocation = Join-Path (Get-Root $here) 'OpenSmash.exe'; $s.Save()
     if ($free -notmatch 'Friends\.lnk$') { "There is another shortcut `"OpenSmash Friends`": this one's is `"$([IO.Path]::GetFileNameWithoutExtension($free))`"." }
-    exit 0
+    }
+    exit $bad
 }
 if ($Recover -or $Back) {
     $place = $here

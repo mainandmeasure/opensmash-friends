@@ -92,6 +92,7 @@ namespace OpenSmash.FriendsCore
         public string Router { get; set; } = "";      // one of PortState
         public bool SteamFind { get; set; }
         public bool SteamAsked { get; set; }
+        public string SteamApp { get; set; } = "";   // Smash's entry in the Steam library: "", busy, ready, restart, or trouble and why
         public string SteamHow { get; set; } = "";   // how adding by itself stands, and what it still needs
         public ulong SteamMe { get; set; }   // the account that this is about: goes back with the answer
         public string Version { get; set; } = "";      // of this add-on

@@ -1,4 +1,4 @@
-# Run through tests/apart.py on its own desktop. No firewall, Steam or router access.
+﻿# Run through tests/apart.py on its own desktop. No firewall, Steam or router access.
 param([switch]$Window, [switch]$Flow, [switch]$Copy, [switch]$Finish, [switch]$Rules, [switch]$Tab)
 $ErrorActionPreference = 'Stop'
 $src = Split-Path $PSScriptRoot
@@ -102,7 +102,7 @@ try {
         [IO.File]::WriteAllText("$box\steam.exe",'')
         [IO.File]::WriteAllText("$folder\update.ps1",'exit 0')
         [IO.File]::WriteAllText("$folder\friends.ps1",'exit 0')
-        [IO.File]::WriteAllText("$folder\steam.ps1",'exit 0')
+        [IO.File]::WriteAllText("$folder\steam.ps1","Set-Content '$box\steam-ran.txt' x; exit 0"); [IO.File]::WriteAllText("$folder\friends.ps1","Set-Content '$box\opened.txt' x; exit 0")
         Copy-Item -LiteralPath "$src\firewall.ps1" -Destination $folder
         $saved = Get-FirewallHelper $folder
         [IO.File]::WriteAllText("$folder\firewall.ps1",'throw "swapped"')
@@ -121,11 +121,12 @@ try {
         }
         function Get-FirewallHelper { { param($Folder,[switch]$Apply); if ($Apply) { 'failed' } else { 'change' } } }
         Finish-Friends $folder
-        Offer-Shortcuts $folder
+        Add-Steam $folder
+        Open-Friends $folder
         $log = Get-SetupLog
-        Check ($log -contains 'ALLOW' -and $setup.Notes -match 'Firewall access') 'declined elevation is explained'
-        Check ($log -contains 'ADD TO STEAM' -and $setup.Notes -contains 'Added to Steam.') 'Steam still offered after firewall failure'
-        Check ($log -contains 'OPEN' -and $log -contains 'CLOSE') 'setup still finishes'
+        Check ($setup.Notes -match 'Firewall access') 'declined elevation is kept in mind'
+        Check ((Test-Path "$box\steam-ran.txt") -and (Test-Path "$box\opened.txt")) 'Steam and the start still happen after a firewall failure'
+        Check (!($log | Where-Object { $_ -cmatch '^(ALLOW|SKIP|ADD TO STEAM|OPEN|CLOSE|INSTALL SDK)$' })) 'nothing was asked'
     } elseif ($Copy -or $Tab) {
         $zip = "$box\package"
         [void][IO.Directory]::CreateDirectory($zip)

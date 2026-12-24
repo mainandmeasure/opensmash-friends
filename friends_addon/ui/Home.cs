@@ -325,6 +325,7 @@ namespace OpenSmash.Launcher
             else if (guide) Guide(g, v);
             else if (_screen == "options") Options(g, v);
             else if (_screen == "games") Games(g);
+            else if (_screen == "steamguide") SteamGuide(g);
             else if (_screen.Length > 0 || _tab != 0) Sheet(g, v);
             else Home(g, v);
             Frame(g);
@@ -624,6 +625,13 @@ namespace OpenSmash.Launcher
                     all.Add(new("fr:tab:5", "Friends Settings", "Who sees you, sounds, voice chat, notices", Glyph: "people", Ink: Look.Green));
                     all.Add(new("fr:tab:4", "Best Setup", "The best settings for this PC", Glyph: "star", Ink: Color.FromArgb(245, 160, 0)));
                     all.Add(new("fr:tab:2", "Blocked Players", "", v.Blocked.Count > 0 ? v.Blocked.Count.ToString() : "", Glyph: "block", Ink: Look.Red));
+                    if (v.SteamApp.Length > 0)
+                    {
+                        bool bad = v.SteamApp.StartsWith("trouble ");
+                        all.Add(new("fr:fixsteam", bad || v.SteamApp == "restart" ? "Fix Steam" : "Steam", bad ? v.SteamApp[8..] : v.SteamApp switch { "busy" => "One moment...", "ready" => "Smash is in your Steam library", _ => "Smash is missing there. Steam closes and opens again once" },
+                            v.SteamApp switch { "ready" => "Set", "busy" => "", _ => "Fix" }, Glyph: "play", Ink: Look.Green));
+                        if (bad) all.Add(new("fr:steamguide", "Add It to Steam Yourself", "Four small steps, with pictures", Glyph: "help", Ink: Look.Blue));
+                    }
                     if (_h.SignedInAs is { Length: > 0 } me) all.Add(new("fr:signout", "Account", "Signed in as " + me, "Sign Out", Glyph: "people", Ink: Look.Blue));
                     all.Add(new("fr:guide:1", "How It Works", "Three short pages", Glyph: "help", Ink: Look.Blue));
                     all.Add(new("fr:bugform", "Report a Problem", "Tell the maker of Friends what went wrong", Glyph: "talk", Ink: Color.FromArgb(240, 120, 0)));

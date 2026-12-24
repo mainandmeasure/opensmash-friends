@@ -56,7 +56,8 @@ if (-not $KeepShortcut) {
     function Test-Made($link) { $l = $shell.CreateShortcut($link); $l.TargetPath -eq "$env:SystemRoot\System32\conhost.exe" -and $l.Arguments -eq "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$addon\friends.ps1`"" }
     $was = Join-Path $addon 'OpenSmash.original.lnk'; $now = Join-Path $desktop 'OpenSmash.lnk'
     if ((Test-Path $was) -and (-not (Test-Path $now) -or (Test-Mine $now))) { Copy-Item $was $now -Force; 'Put the old desktop shortcut back.' }
-    foreach ($l in Get-ChildItem -LiteralPath $desktop -Filter 'OpenSmash Friends*.lnk' | Where-Object BaseName -Match '^OpenSmash Friends( \d+)?$') {   # (a number behind the name: another folder's was there first)
+    $start = if ($env:OPENSMASH_FRIENDS_DESKTOP) { "$desktop\Start" } else { [Environment]::GetFolderPath('Programs') }
+    foreach ($l in Get-ChildItem -LiteralPath @(@($desktop, $start) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) -Filter 'OpenSmash Friends*.lnk' | Where-Object BaseName -Match '^OpenSmash Friends( \d+)?$') {   # (a number behind the name: another folder's was there first)
         if (Test-Made $l.FullName) { Remove-Item -LiteralPath $l.FullName -Force; "Removed the $($l.BaseName) shortcut." } else { "The shortcut `"$($l.BaseName)`" on your desktop is not the one that this setup made: it stays." }
     }
 }

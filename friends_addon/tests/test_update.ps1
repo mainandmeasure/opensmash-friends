@@ -92,18 +92,18 @@ try {
         Remove-Item -LiteralPath $exe -Force
     } else { 'NOT RUN: the launchers of two folders (OpenSmash or Smash is open)' }
     # the desktop shortcut, on a made-up desktop (in a folder without brackets)
-    $p3 = Join-Path ([IO.Path]::GetTempPath()) "friends desk $PID"; $desk = "$p3\desktop"; $c = "$p3\Third\friends_addon"; [void][IO.Directory]::CreateDirectory($desk); $env:OPENSMASH_FRIENDS_DESKTOP = $desk; $shell = New-Object -ComObject WScript.Shell
+    $p3 = Join-Path ([IO.Path]::GetTempPath()) "friends desk $PID"; $desk = "$p3\desktop"; $c = "$p3\Third\friends_addon"; [void][IO.Directory]::CreateDirectory("$desk\Start"); $env:OPENSMASH_FRIENDS_DESKTOP = $desk; $shell = New-Object -ComObject WScript.Shell
     try {
         Put "$p3\Third\OpenSmash.exe" 'x'; Put "$p3\Third\tools\install_opensmash.ps1" ''; Put "$c\steam.ps1" 'exit 0'; Put "$p3\first\friends.ps1" 'x'; [IO.File]::Copy("$src\update.ps1", "$c\update.ps1"); foreach ($f in 'window.ps1', 'firewall.ps1') { [IO.File]::Copy("$src\$f", "$c\$f") }
         [IO.File]::WriteAllText("$c\restore.ps1", (([IO.File]::ReadAllText("$src\restore.ps1") -split "`r?`n" | Where-Object { $_ -notmatch 'AppUserModelId' }) -join "`r`n"))
         $l = $shell.CreateShortcut("$desk\OpenSmash Friends.lnk"); $l.TargetPath = "$env:SystemRoot\System32\conhost.exe"; $l.Arguments = "-File `"$p3\first\friends.ps1`" mine"; $l.Save(); [IO.File]::Delete("$p3\first\friends.ps1"); $was1 = (Get-FileHash "$desk\OpenSmash Friends.lnk").Hash
         Setup $c -Shortcut; $c1 = $code; Setup $c -Shortcut; $l = $shell.CreateShortcut("$desk\OpenSmash Friends 2.lnk")
-        Check ($c1 -eq 0 -and $code -eq 0 -and @(Get-ChildItem $desk).Count -eq 2 -and $l.Arguments -match [regex]::Escape("`"$c\friends.ps1`"") -and (Get-FileHash "$desk\OpenSmash Friends.lnk").Hash -eq $was1) 'the shortcut of another folder stays, also of one that is not there now; this one''s gets a number, once'
+        Check ($c1 -eq 0 -and $code -eq 0 -and @(Get-ChildItem $desk -File).Count -eq 2 -and @(Get-ChildItem "$desk\Start").Name -eq 'OpenSmash Friends.lnk' -and $l.Arguments -match [regex]::Escape("`"$c\friends.ps1`"") -and (Get-FileHash "$desk\OpenSmash Friends.lnk").Hash -eq $was1) 'the shortcut of another folder stays, also of one that is not there now; this one''s gets a number, once'
         $l = $shell.CreateShortcut("$desk\OpenSmash Friends Logs.lnk"); $l.TargetPath = "$c\friends.log"; $l.Save(); $l = $shell.CreateShortcut("$desk\OpenSmash Friends 3.lnk"); $l.TargetPath = "$env:SystemRoot\notepad.exe"; $l.Arguments = "`"$c\friends.log`""; $l.Save()
         if (-not (Get-Process OpenSmash, ssbu -ErrorAction SilentlyContinue)) {
-            $m = New-Object Threading.Mutex($true, ('Local\OpenSmashFriendsUpdate' + ($c -replace '\W', '_'))); $null = & powershell -NoProfile -ExecutionPolicy Bypass -File "$c\restore.ps1"; $c1 = $LASTEXITCODE; $m.ReleaseMutex(); $m.Dispose(); $n = @(Get-ChildItem $desk).Count
+            $m = New-Object Threading.Mutex($true, ('Local\OpenSmashFriendsUpdate' + ($c -replace '\W', '_'))); $null = & powershell -NoProfile -ExecutionPolicy Bypass -File "$c\restore.ps1"; $c1 = $LASTEXITCODE; $m.ReleaseMutex(); $m.Dispose(); $n = @(Get-ChildItem $desk -File).Count
             $script:said = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$c\restore.ps1") -join ' | '; $script:code = $LASTEXITCODE
-            Check ($c1 -eq 3 -and $n -eq 4 -and $code -eq 0 -and @(Get-ChildItem $desk).Count -eq 3 -and (Test-Path "$desk\OpenSmash Friends Logs.lnk") -and (Test-Path "$desk\OpenSmash Friends 3.lnk") -and -not (Test-Path "$desk\OpenSmash Friends 2.lnk") -and (Get-FileHash "$desk\OpenSmash Friends.lnk").Hash -eq $was1) 'Restore waits for a setup, then takes only its own shortcut away: the player''s into its folder stay'
+            Check ($c1 -eq 3 -and $n -eq 4 -and $code -eq 0 -and @(Get-ChildItem $desk -File).Count -eq 3 -and -not (Get-ChildItem "$desk\Start") -and (Test-Path "$desk\OpenSmash Friends Logs.lnk") -and (Test-Path "$desk\OpenSmash Friends 3.lnk") -and -not (Test-Path "$desk\OpenSmash Friends 2.lnk") -and (Get-FileHash "$desk\OpenSmash Friends.lnk").Hash -eq $was1) 'Restore waits for a setup, then takes only its own shortcut away: the player''s into its folder stay'
         } else { 'NOT RUN: Restore and the shortcut (OpenSmash or Smash is open)' }
     }
     finally { $env:OPENSMASH_FRIENDS_DESKTOP = $null; Remove-Item -LiteralPath $p3 -Recurse -Force -ErrorAction SilentlyContinue }

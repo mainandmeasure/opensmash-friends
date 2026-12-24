@@ -9,16 +9,16 @@ function Build-Friends($folder) {
     $run = "$folder\friends.ps1"
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $run -Check | Out-Null
     if ($LASTEXITCODE) {
-        $setup.Why = 'Install the .NET 8 SDK, then run setup again.'
-        if ((Ask-Setup -Question 'Friends needs the free .NET 8 SDK.' -Small 'Windows can install it from Microsoft.' -Buttons @('INSTALL SDK','CANCEL')) -ne 0) { return 1 }
-        Set-SetupText 'Installing the .NET 8 SDK'
-        & winget install --id Microsoft.DotNet.SDK.8 -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
+        $setup.Why = 'Windows could not install the free .NET 8 SDK from Microsoft. Check your internet connection, then press TRY AGAIN.'
+        Set-SetupText 'Getting a free part from Microsoft' 'The .NET 8 SDK. This can take a few minutes, and Windows may ask you to allow it.'
+        try { & winget install --id Microsoft.DotNet.SDK.8 -e --silent --accept-package-agreements --accept-source-agreements | Out-Null }
+        catch { $setup.Why = 'This Windows cannot install the free .NET 8 SDK by itself. Get it from dotnet.microsoft.com, then press TRY AGAIN.' }
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $run -Check | Out-Null
         if ($LASTEXITCODE) { return 1 }
     }
     if (Test-SetupClosed) { return 1 }
     Set-SetupText 'Setting up Friends' 'This can take a few minutes.'
-    $setup.Why = 'Check build.log in the Friends folder and run setup again.'
+    $setup.Why = 'Something went wrong while building Friends. Press TRY AGAIN; build.log in the Friends folder says what it was.'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $run -NoStart | Out-Null
     if (Test-SetupClosed) { return 1 }
     if ($LASTEXITCODE -eq 2) { $setup.Notes += 'Some features will be tried again next time.' }
@@ -40,7 +40,8 @@ function Finish-Friends($folder) {
     Set-SetupText 'Checking Windows Firewall' 'Friends asks your router to open the ports when you start it.'
     $helper = Get-FirewallHelper $folder
     $status = if ($helper) { & $helper -Folder $folder } else { 'failed' }
-    if ($status -eq 'change' -and (Ask-Setup -Question 'Let friends connect to this PC?' -Small 'Windows needs permission for Smash and Friends only, on UDP ports 39420 and 39421.' -Buttons @('ALLOW','SKIP')) -eq 0) {
+    if ($status -eq 'change') {   # (Windows itself asks: that is the question)
+        Set-SetupText 'Letting friends connect' 'Windows asks now: press Yes. It is for Smash and Friends only, on UDP ports 39420 and 39421.'
         $status = & $helper -Folder $folder -Apply
     }
     if ($status -ne 'ready') {
@@ -53,22 +54,26 @@ function Finish-Friends($folder) {
     } else { Set-SetupStep 2 -State done }
 }
 
-function Offer-Shortcuts($folder) {
+function Add-Steam($folder) {
+    Set-SetupStep 3 -State doing
     $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
-    if ($steam -and (Test-Path -LiteralPath "$steam\steam.exe") -and (Ask-Setup -Question 'Play from your Steam library?' -Small 'Steam may close and reopen once. Finish any game first.' -Buttons @('ADD TO STEAM','SKIP')) -eq 0) {
-        Set-SetupText 'Adding Friends to Steam'
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$folder\steam.ps1" | Out-Null
-        if ($LASTEXITCODE) { $setup.Notes += 'Could not add to Steam. Sign in, close any game and run setup again.' }
-        else { $setup.Notes += 'Added to Steam.' }
-    }
-    $setup.Notes += 'Friends opens router ports at startup. Check Settings for the result.'
-    if ((Show-SetupEnd -Good $true -Text 'Friends is installed' -Small ($setup.Notes -join "`n") -Buttons @('OPEN','CLOSE')) -eq 0) {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$folder\friends.ps1" | Out-Null
-        if ($LASTEXITCODE) { throw 'open' }
-    }
+    if (!$steam -or !(Test-Path -LiteralPath "$steam\steam.exe")) { Set-SetupStep 3 -State skipped; return }
+    Set-SetupText 'Adding Smash to Steam' 'Steam may close and open again once.'
+    $how = @(if ($Placed) { '-Quiet' })   # (an update that installs itself never closes Steam)
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$folder\steam.ps1" @how | Out-Null
+    # (not now, because a game runs or nobody is signed in: Friends looks again at every start)
+    Set-SetupStep 3 -State $(if ($LASTEXITCODE) { 'skipped' } else { 'done' })
 }
 
-Open-SetupWindow -Title 'OpenSmash Friends' -Steps @('Finding OpenSmash','Setting up Friends','Checking your connection')
+function Open-Friends($folder) {
+    $bad = @($setup.Notes | Where-Object { $_ -match 'blocks' })
+    if ($bad -and (Show-SetupEnd -Good $true -Text 'Almost there' -Small ($bad -join "`n") -Buttons @('OPEN','CLOSE')) -ne 0) { return }
+    Set-SetupText 'All set' 'Opening your games.'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$folder\friends.ps1" | Out-Null
+    if ($LASTEXITCODE) { throw 'open' }
+}
+
+Open-SetupWindow -Title 'OpenSmash Friends' -Steps @('Finding OpenSmash','Setting up Friends','Checking your connection','Adding Smash to Steam')
 try {
     Set-SetupStep 0 -State doing
     Set-SetupText 'Finding OpenSmash'
@@ -83,11 +88,15 @@ try {
         $code = $LASTEXITCODE
     }
     if ($code -ne 0 -or !$setup.Folder) { throw 'setup' }
-    Offer-Shortcuts $setup.Folder
+    Add-Steam $setup.Folder
+    Open-Friends $setup.Folder
     exit 0
 } catch {
-    foreach ($i in 0..2) { Set-SetupStep $i -State skipped }
+    foreach ($i in 0..3) { Set-SetupStep $i -State skipped }
     if ($setup.Folder) { $null = Show-SetupEnd -Good $false -Text 'Friends is installed' -Small 'Could not finish the last step. Try the desktop shortcut.'; exit 1 }
-    $null = Show-SetupEnd -Good $false -Text 'Setup stopped' -Small $setup.Why
+    # (every step looks first at what is there already: a second try goes on where this one stopped)
+    if ((Show-SetupEnd -Good $false -Text 'Setup stopped' -Small $setup.Why -Buttons @('TRY AGAIN','CLOSE')) -eq 0 -and !(Test-SetupClosed) -and $SetupSession.Mode -ne 'Hidden') {
+        Start-Process powershell.exe "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSScriptRoot\setup.ps1`"" -WindowStyle Hidden
+    }
     exit 1
 } finally { Close-SetupWindow }

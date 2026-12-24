@@ -27,6 +27,8 @@ namespace OpenSmash.Launcher
         List<(string From, string Text)> Lines(string friend);
         /// <summary>the game starts anew: a card says so until it is there again</summary>
         void Leaving(string what);
+        /// <summary>"come and play"; true: their PC has it</summary>
+        Task<bool> Invite(string friend);
     }
 
     /// <summary>the memory shared with the game that runs</summary>
@@ -293,6 +295,14 @@ namespace OpenSmash.Launcher
             _host.Do(new FriendsCommand { Op = op, Name = name, Note = note, Code = op == "join" ? f.Code.Length > 0 ? f.Code : FriendsCommand.NoCode : f.Code, SteamId = op == "steamadd" ? f.SteamId : 0 });
         }
 
+        async void Invite(string friend)
+        {
+            _said = "Inviting " + friend + "...";
+            bool there = await _host.Invite(friend);
+            _said = there ? friend + " is invited." : friend + " did not get the invite. Try again.";
+            Show();
+        }
+
         async void Sure(string text, Action yes) { if ((await Ask(new FriendsAsk { Text = text })).Yes) { yes(); Show(); } }
 
         internal static string Short(FriendRow f) => f.Pending ? "Request sent" : f.Unread > 0 ? f.Unread + (f.Unread == 1 ? " new message" : " new messages")
@@ -341,7 +351,8 @@ namespace OpenSmash.Launcher
                 {
                     _sub = v.Friends.Count == 0 ? "" : v.Friends.Count(f => f.Place < 3) + " of " + v.Friends.Count + " online";
                     if (v.InviteId.Length > 0) Add("invite", v.InviteFrom, "invites you: JOIN", "Your game changes over to their lobby", "\uE8FA", () => { _host.Leaving("Joining " + v.InviteFrom); _host.Do(new FriendsCommand { Op = "accept", Id = v.InviteId }); });
-                    if (v.Call == "Ringing") CallButton("answercall", v.CallWith, "is calling: ANSWER");
+                    if (v.InviteId.Length > 0) { string old = v.InviteId; Bind(Add("notnow", "Not Now", "", "The invite goes away", "\uE711", () => _host.Do(new FriendsCommand { Op = "notnow", Id = old })), ("notnow", old)); }
+                    if (v.Call == "Ringing") { CallButton("answercall", v.CallWith, "is calling: ANSWER"); CallButton("hang", "Don't Answer", ""); }
                     foreach (var r in v.Recent.Where(r => r.Ask.Length > 0)) Add("ask" + r.Name, r.Name, "wants to be friends", r.Detail, "\uE8FA", () => Go("player:" + r.Name));
                     int own = 0;
                     foreach (var f in v.Friends)
@@ -363,10 +374,11 @@ namespace OpenSmash.Launcher
                 {
                     if (v.Friends.FirstOrDefault(f => f.Name == who) is not { } it) { _sub = "not in your friends any more"; break; }
                     _sub = Short(it);
-                    if (v.CallWith == who && v.Call.Length > 0) { if (v.Call == "Ringing") CallButton("answercall", "Answer", "their call"); else CallButton("hang", "Hang Up", v.Call); }
+                    if (v.CallWith == who && v.Call.Length > 0) { if (v.Call == "Ringing") { CallButton("answercall", "Answer", "their call"); CallButton("hang", "Don't Answer", ""); } else CallButton("hang", "Hang Up", v.Call); }
                     if (it.State.StartsWith("HOST")) Person("join", it, "their lobby", "Your game changes over to it", () => Friend("join", who)).Name = "Join";
                     else if (it.State == "IN AN ARENA") Add(Arena, "Join", "their arena", "Choose Join Arena, then Friends' Arenas", "\uE8AF");
-                    else if (it.Up && !it.Pending) Add("invite", "Invite", "to play with you", "Tells them to come and play. Make an arena in Battle Arenas: they find it under Friends' Arenas", "\uE8FA", () => { Friend("say", who, Engine.ComePlay); _said = who + " is invited."; });
+                    else if (it.Up && !it.Pending) Add("invite", "Invite", "to play with you", "Tells them to come and play. Make an arena in Battle Arenas: they find it under Friends' Arenas", "\uE8FA", () => Invite(who));
+                    if (it.Up && !it.Pending && v.Call.Length == 0) Add("call", "Call", "", "Talk to them, wherever they are", "\uE717", () => Friend("call", who));
                     if (!it.Pending)
                     {
                         var last = _host.Lines(who).LastOrDefault();
@@ -427,6 +439,7 @@ namespace OpenSmash.Launcher
                     Bind(talk, ("voice", shown, room));
                     Device("mic", "Microphone", true);
                     Device("speakers", "Headset", false);
+                    Add("near", "Hear Friends", Voice.Tuned.Near != 0 ? "Near me" : "Always", "Near me: quieter when their fighter is far away. Always: as loud everywhere", "\uE8D6", () => Say("near"));
                     Switch("sound", "Sounds", "For messages and invites, never in a match", v.Sound, "\uE767");
                     Switch("online", "Show Me Online", "Off: nobody sees you, or can write to you", v.Online, "\uE774");
                     var report = Add("bug", "Report a Bug", "", "Write what went wrong. It goes to the maker of Friends with the logs of the last game", "\uEBE8");
@@ -477,7 +490,8 @@ namespace OpenSmash.Launcher
                 var (m, s) = _host.Devices;
                 string now = mic ? m : s;
                 int at = now.Length == 0 ? 0 : all.FindIndex(d => d.Id == now) + 1;
-                string shown = all.Count == 0 ? "None was found" : at == 0 ? now.Length == 0 ? "Windows' default" : "Not plugged in" : all[at - 1].Name;
+                string shown = all.Count == 0 ? "None was found" : at == 0 ? mic ? "Automatic: " + SoundDevice.Short(SoundDevice.Auto()?.Name ?? "") : now.Length == 0 ? "Windows' default" : "Not plugged in" : all[at - 1].Name;
+                if (mic && SoundDevice.Blocked()) shown = "Blocked in Windows' settings";
                 Add(key, name, shown, shown + ". A: the next one", mic ? "\uE720" : "\uE7F6", () =>
                 {
                     int next = (at + 1) % (all.Count + 1);

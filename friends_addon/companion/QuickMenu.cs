@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The quick menu: Start held for two seconds, anywhere in the game. Four rows and the friends, nothing else. The controller is
+// The quick menu: Start held for two seconds, anywhere in the game. Five rows and the friends, nothing else. The controller is
 // route\quick.c's, the drawing the game's own (GameHud). What it shows is what is so now, and what is changed counts at once.
 #nullable enable
 using System.Drawing;
@@ -12,12 +12,24 @@ using OpenSmash.FriendsCore;
 namespace OpenSmash.Launcher
 {
     /// <summary>what the menu shows. Friends: who is there now, with the ones in this voice chat first</summary>
-    sealed record QuickState(bool Mic, int Volume, bool Funny, bool Discord, IReadOnlyList<(string Name, string Line, bool Here)> Friends);
+    sealed record QuickState(bool Mic, int Volume, bool Funny, bool Discord, IReadOnlyList<(string Name, string Line, bool Here)> Friends)
+    {
+        /// <summary>the microphones, the first one "by itself"; which one is used; what is wrong with it ("": nothing); how loud it is now, 0 to 5 (-1: it is closed)</summary>
+        public IReadOnlyList<string> Mics { get; init; } = Array.Empty<string>();
+        public int MicAt { get; init; }
+        public string MicWrong { get; init; } = "";
+        public int Level { get; init; } = -1;
+        /// <summary>the friends this player does not want to hear now</summary>
+        public IReadOnlyCollection<string> Silent { get; init; } = Array.Empty<string>();
+    }
 
     interface IQuickHost
     {
         QuickState Quick { get; }
         void QuickMic(bool on);
+        /// <summary>that one of Mics; false: that is another one by now</summary>
+        void QuickMicrophone(int which, string name);
+        void QuickSilence(string friend, bool silent);
         void QuickVolume(int percent);
         void QuickFunny(bool on);
         void QuickDiscord(bool hears);
@@ -34,10 +46,11 @@ namespace OpenSmash.Launcher
     /// <summary>which row is chosen and what a button does there: no drawing and no game in it</summary>
     sealed class QuickRows
     {
-        public const int Mic = 0, Volume = 1, Funny = 2, Discord = 3, People = 4, Count = 5, Seen = 5;
+        public const int Mic = 0, Which = 1, Volume = 2, Funny = 3, Discord = 4, People = 5, Count = 6, Seen = 6, Wait = 600;
         public static readonly int[] Steps = { 0, 40, 70, 100, 150, 200 };
         readonly IQuickHost _host;
         readonly Dictionary<string, bool> _sent = new();   // (false: on its way)
+        readonly HashSet<string> _failed = new();
         string _who = "";                                  // the friend who is shown as chosen: the list changes under the menu
         public int At { get; private set; }
         public bool InPeople { get; private set; }
@@ -47,17 +60,32 @@ namespace OpenSmash.Launcher
         public int Person { get; private set; }
         public int First { get; private set; }
 
+        // a player steps through the microphones: the one they stop at is opened, not each on the way
+        int _to = -1;
+        string _name = "";
+        long _when;
+        public int MicAt(QuickState now) => _to >= 0 && _to < now.Mics.Count && now.Mics[_to] == _name ? _to : now.MicAt;
+        public void Tick(bool at_once = false)
+        {
+            if (_to < 0 || !at_once && Environment.TickCount64 < _when) return;
+            var (to, now) = (_to, _host.Quick);
+            _to = -1;
+            if (to < now.Mics.Count && now.Mics[to] == _name && to != now.MicAt) _host.QuickMicrophone(to, _name);
+        }
+
         public QuickRows(IQuickHost host) { _host = host; }
-        public void Open() { (At, Person, First, InPeople) = (0, 0, 0, false); _sent.Clear(); }
+        public void Open() { Tick(true); (At, Person, First, InPeople) = (0, 0, 0, false); _sent.Clear(); _failed.Clear(); }
+        public bool Failed(string friend) => _failed.Contains(friend);
         /// <summary>null: not invited; false: on its way; true: it arrived</summary>
         public bool? Sent(string friend) => _sent.TryGetValue(friend, out var there) ? there : null;
         async void Invite(string friend)
         {
             _sent[friend] = false;
+            _failed.Remove(friend);
             bool there = false;
             try { there = await _host.QuickInvite(friend); } catch (Exception e) when (e is InvalidOperationException or IOException) { }
             if (!_sent.ContainsKey(friend)) return;   // (the menu was opened anew)
-            if (there) _sent[friend] = true; else _sent.Remove(friend);
+            if (there) _sent[friend] = true; else { _sent.Remove(friend); _failed.Add(friend); }
         }
         /// <summary>the chosen friend stays the chosen one when others come and go; false: that one is gone, and another is shown</summary>
         public bool Follow(QuickState now)
@@ -84,14 +112,18 @@ namespace OpenSmash.Launcher
                 if (key == QuickKey.Left || key == QuickKey.Yes && n == 0) InPeople = false;
                 else if (key == QuickKey.Up && Person > 0) Person--;
                 else if (key == QuickKey.Down && Person < n - 1) Person++;
-                else if (key == QuickKey.Yes && now.Friends[Person] is { Here: false } f && same && Sent(f.Name) == null) Invite(f.Name);
+                else if (key == QuickKey.Yes && same && now.Friends[Person] is var f)
+                {
+                    if (f.Here) _host.QuickSilence(f.Name, !now.Silent.Contains(f.Name));
+                    else if (Sent(f.Name) == null) Invite(f.Name);
+                }
                 if (n > 0) _who = now.Friends[Person].Name;
                 First = Math.Clamp(First, Math.Max(0, Person - Seen + 1), Person);
                 return key != QuickKey.Back;
             }
             switch (key)
             {
-                case QuickKey.Back: return false;
+                case QuickKey.Back: Tick(true); return false;
                 case QuickKey.Up: At = Math.Max(0, At - 1); break;
                 case QuickKey.Down: At = Math.Min(Count - 1, At + 1); break;
                 default:
@@ -99,6 +131,12 @@ namespace OpenSmash.Launcher
                     if (At == Mic) { if ((to ?? !now.Mic) != now.Mic) _host.QuickMic(!now.Mic); }
                     else if (At == Funny) { if ((to ?? !now.Funny) != now.Funny) _host.QuickFunny(!now.Funny); }
                     else if (At == Discord) { if ((to ?? !now.Discord) != now.Discord) _host.QuickDiscord(!now.Discord); }
+                    else if (At == Which && now.Mics.Count > 1)
+                    {
+                        int n = now.Mics.Count;
+                        _to = (MicAt(now) + (to == false ? n - 1 : 1)) % n;
+                        (_name, _when) = (now.Mics[_to], Environment.TickCount64 + Wait);
+                    }
                     else if (At == Volume && to is { } louder)
                     {
                         int step = Bars(now.Volume), next = Math.Clamp(step + (louder ? 1 : -1), 0, Steps.Length - 1);
@@ -157,8 +195,9 @@ namespace OpenSmash.Launcher
     /// <summary>its pictures and where they are. All words are pictures that stay; what changes are plain areas and switches, at once</summary>
     sealed class QuickPanel
     {
-        const int First = HudLink.Shared, Title = First, Row = First + 1, On = First + 6, Off = First + 7, Foot = First + 8, People = First + 9, NoMic = First + 10, Later = First + 11, Hint = First + 12, Name = First + 13;
-        const float Wide = 620, X = 960 - Wide / 2, Top = 330, Step = 92, RowHigh = 84;
+        const int First = HudLink.Shared, Title = First, Row = First + 1, On = First + 7, Off = First + 8, Foot = First + 9, People = First + 10, NoMic = First + 11, Later = First + 12, Hint = First + 13, Name = First + 14, Mics = Name + QuickRows.Seen;
+        const int MicPictures = HudLink.Images - Mics;   // (more microphones than that: their pictures take turns)
+        const float Wide = 620, X = 960 - Wide / 2, Top = 380, Step = 92, RowHigh = 84, High = 742, Middle = 76;
         readonly HudLink _link;
         readonly IQuickHost _host;
         readonly QuickRows _rows;
@@ -170,7 +209,7 @@ namespace OpenSmash.Launcher
         public QuickPanel(HudLink link, IQuickHost host) { (_link, _host) = (link, host); _rows = new QuickRows(host); }
         /// <summary>another game: it has none of the pictures</summary>
         public void Forget() { Array.Clear(_drawn); _open = false; _ready = 0; }
-        public void Close() => _open = false;
+        public void Close() { _open = false; _rows.Tick(true); }
 
         int _ready;
         long _next;
@@ -178,11 +217,12 @@ namespace OpenSmash.Launcher
         /// anybody asks for them, and none is made in a match.</summary>
         public bool Ready(List<HudSprite> to)
         {
-            if (_ready >= Name - First) return false;
+            if (_ready >= HudLink.Images - First) return false;
             long now = Environment.TickCount64;
             if (_ready == 0) { Pictures(_host.Quick, false); Need(Hint, "h" + _host.QuickButton, () => HintOf(_host.QuickButton)); }
+            while (_ready > 0 && _ready < HudLink.Images - First && _drawn[First + _ready] == null) _ready++;   // (nothing there to show)
             if (now >= _next) { _ready++; _next = now + 700; }
-            to.Add(HudSprite.Still(First + Math.Max(0, _ready - 1), 0, 0, 8, 8, alpha: 0));   // (not seen)
+            to.Add(HudSprite.Still(First + Math.Clamp(_ready - 1, 0, HudLink.Images - First - 1), 0, 0, 8, 8, alpha: 0));   // (not seen)
             return true;
         }
 
@@ -201,23 +241,32 @@ namespace OpenSmash.Launcher
             Need(Row + 0, "m1", () => Words("\uE720", "My Mic", ""));
             Need(NoMic, "m0", () => Words("\uF781", "My Mic", ""));
             Need(Later, "later", () => Words("\uE716", "Play Together", "after this match"));
-            Need(Row + 1, "v", () => Words("\uE767", "Friends' Volume", ""));
-            Need(Row + 2, "f", () => Words("\uE76E", "Funny Voices", ""));
-            Need(Row + 3, "d", () => Words("\uE7F6", "Discord Hears Me", "in matches"));
+            Need(Row + 2, "v", () => Words("\uE767", "Friends' Volume", ""));
+            Need(Row + 3, "f", () => Words("\uE76E", "Funny Voices", ""));
+            Need(Row + 4, "d", () => Words("\uE7F6", "Discord Hears Me", "in matches"));
             int here = s.Friends.Count(f => f.Here), n = s.Friends.Count;
             string who = n == 0 ? "nobody online" : here > 0 ? here + " here, " + n + " online" : n + " online";
-            if (!match) Need(Row + 4, "p" + who, () => Words("\uE716", "Play Together", who, more: true));
+            if (!match) Need(Row + 5, "p" + who, () => Words("\uE716", "Play Together", who, more: true));
+            for (int i = 0; i < Math.Min(MicPictures, s.Mics.Count); i++) if (!match) Microphone(s, i);
+            if (s.MicWrong.Length > 0 || s.Mics.Count == 0) Need(Row + 1, "w" + s.MicWrong, () => Words("\uE720", "Microphone", s.MicWrong.Length > 0 ? s.MicWrong : "none found"));
             Need(On, "on", () => Switch(true));
             Need(Off, "off", () => Switch(false));
             Need(Foot, "b" + button, () => Words("", button + " closes this", "", 26));
             Need(People, "who", () => Words("", "Play Together", "", 44, true));
         }
 
+        int Microphone(QuickState s, int i)
+        {
+            string name = s.Mics[i];
+            Need(Mics + i % MicPictures, "x" + name, () => Words("\uE713", "Microphone", name, more: true));
+            return Mics + i % MicPictures;
+        }
+
         /// <summary>while Start is held: a small bar that fills, and the pictures are made ready behind it</summary>
         public void Holding(List<HudSprite> to, float held, int hold, bool match)
         {
             Pictures(_host.Quick, match);
-            if (!match) for (int i = First; i < Hint; i++) to.Add(HudSprite.Still(i, 0, 0, 8, 8, alpha: 0));   // (not seen: the game makes them now)
+            if (!match) for (int i = First; i < HudLink.Images; i++) if (_drawn[i] != null && i != Hint) to.Add(HudSprite.Still(i, 0, 0, 8, 8, alpha: 0));   // (not seen: the game makes them now)
             if (held * hold < 400) return;
             float done = Math.Clamp((held * hold - 400) / Math.Max(1, hold - 500), 0, 1);
             Pill(to, 1);
@@ -244,11 +293,12 @@ namespace OpenSmash.Launcher
             var s = _host.Quick;
             Pictures(s, match);
             _rows.Match = match;
+            _rows.Tick();
             _rows.Follow(s);
             int from = to.Count;
             void Put(int image, float x, float y, float wide, float high, uint colour = 0xffffffff, float alpha = 1) => to.Add(HudSprite.Still(image, x, y, wide, high, colour, alpha));
-            Put(-1, X, 72, Wide, 650, 0xff0c0a0a, .94f);
-            Put(-1, 960 - Wide + 4, 72, 8, 650, 0xff1200e6);
+            Put(-1, X, Middle, Wide, High, 0xff0c0a0a, .94f);
+            Put(-1, 960 - Wide + 4, Middle, 8, High, 0xff1200e6);
             void Chosen(float y) => Put(-1, X + 4, y, Wide - 8, RowHigh, 0xff1200e6);
             void Picture(int image, float y) => Put(image, X + 14, y, Wide - 28, RowHigh);
             void Turn(bool on, float y) => Put(on ? On : Off, 960 - 92, y, 112, 56);
@@ -259,9 +309,10 @@ namespace OpenSmash.Launcher
                 for (int i = _rows.First; i < Math.Min(s.Friends.Count, _rows.First + QuickRows.Seen); i++, y -= Step)
                 {
                     var (name, line, here) = s.Friends[i];
-                    string now = here ? "here with you" : _rows.Sent(name) is { } there ? there ? "Invited!" : "Inviting..." : i == _rows.Person ? "Press A to invite" : line;
+                    bool silent = here && s.Silent.Contains(name);
+                    string now = here ? silent ? i == _rows.Person ? "muted. A: hear them" : "muted" : i == _rows.Person ? "here with you. A: mute" : "here with you" : _rows.Sent(name) is { } there ? there ? "Invited!" : "Inviting..." : _rows.Failed(name) ? "did not arrive. A: again" : i == _rows.Person ? "Press A to invite" : line;
                     int slot = Name + i % QuickRows.Seen;
-                    Need(slot, name + "|" + now, () => Words(here ? "\uE73E" : "\uE77B", name, now));
+                    Need(slot, name + "|" + now, () => Words(silent ? "\uE74F" : here ? "\uE73E" : "\uE77B", name, now));
                     if (i == _rows.Person) Chosen(y);
                     Picture(slot, y);
                 }
@@ -274,8 +325,12 @@ namespace OpenSmash.Launcher
                 {
                     float y = Top - 70 - i * Step;
                     if (i == _rows.At) Chosen(y);
-                    Picture(i == QuickRows.Mic && !s.Mic ? NoMic : i == QuickRows.Count - 1 && match ? Later : Row + i, y);
-                    if (i == QuickRows.Mic) Turn(s.Mic, y);
+                    Picture(i == QuickRows.Mic && !s.Mic ? NoMic : i == QuickRows.Which && s.MicWrong.Length == 0 && s.Mics.Count > 0 ? Microphone(s, Math.Clamp(_rows.MicAt(s), 0, s.Mics.Count - 1)) : i == QuickRows.Count - 1 && match ? Later : Row + i, y);
+                    if (i == QuickRows.Mic)
+                    {
+                        Turn(s.Mic, y);
+                        for (int b = 1; s.Mic && s.Level >= 0 && b <= 5; b++) Put(-1, 960 - 272 + b * 18, y, 11, 10 + b * 6, b <= s.Level ? 0xff78ef40 : 0xff6c6c76);   // (it moves when the player talks)
+                    }
                     if (i == QuickRows.Funny) Turn(s.Funny, y);
                     if (i == QuickRows.Discord) Turn(s.Discord, y);
                     if (i == QuickRows.Volume)
@@ -283,7 +338,7 @@ namespace OpenSmash.Launcher
                             Put(-1, 960 - 146 + b * 22, y - 22 + (12 + b * 7) / 2f, 14, 12 + b * 7, b <= QuickRows.Bars(s.Volume) ? 0xff78ef40 : 0xff6c6c76);
                 }
             }
-            Picture(Foot, -212);
+            Picture(Foot, Middle - High / 2 + 38);
             // (in from the right edge, all of it)
             for (int i = from; i < to.Count; i++) { var v = to[i]; v.FromX += Wide + 20; (v.At, v.Ms) = (_at, 170); to[i] = v; }
         }

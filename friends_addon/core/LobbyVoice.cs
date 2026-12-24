@@ -51,13 +51,15 @@ namespace OpenSmash.FriendsCore
         public LobbyVoice(Action<IPEndPoint,byte[]> send) => _send = send;
 
         /// <summary>jokes with the voices heard here (VoiceFx)</summary>
+        /// <summary>the friends this player does not want to hear, by name: until the app ends</summary>
+        public volatile IReadOnlyCollection<string> Silent = Array.Empty<string>();
         public volatile int Funny = VoiceFx.Some, Volume = 100;   // (Volume: percent, the game's own setting in Mario Kart)
 
         static bool Active(Peer p) => p.Heard != 0 && Environment.TickCount64 - p.Heard < Life;
         public void Speakers(List<(string Name, int Level, int Slot)> rows)
         {
             lock (_gate) foreach (var p in _peers.Values)
-                if (Active(p) && !Scene.Muted(p.Slot) && p.Audio.Speaking is > 0 and var level) rows.Add((p.Name, level, p.Slot));
+                if (Active(p) && !Scene.Muted(p.Slot) && !Silent.Contains(p.Name) && p.Audio.Speaking is > 0 and var level) rows.Add((p.Name, level, p.Slot));
         }
         public string Names { get { lock (_gate) return string.Join(", ", _peers.Values.Where(Active).Select(p => p.Name).OrderBy(s => s)); } }
 
@@ -166,7 +168,7 @@ namespace OpenSmash.FriendsCore
                     p.Fx.Look(scene, sure ? slot : -1, Funny, now);
                     if (p.Audio.Take() is not { } pcm) continue;
                     // An ambiguous position can center a voice, but never restore speech from a silent slot.
-                    if (scene.Muted(slot)) continue;
+                    if (scene.Muted(slot) || Silent.Contains(p.Name)) continue;
                     if (!sure) slot = -1;
                     p.Audio.Measure(pcm);
                     p.Fx.Apply(pcm);
@@ -192,6 +194,14 @@ namespace OpenSmash.FriendsCore
     public sealed partial class Engine
     {
         public LobbyVoice? Group { get; private set; }
+        volatile IReadOnlyCollection<string> _silent = Array.Empty<string>();
+        public IReadOnlyCollection<string> Silent => _silent;
+        /// <summary>that friend is not heard in voice chat, or is again. They are not told, and hear this player as before</summary>
+        public void Silence(string friend, bool silent)
+        {
+            _silent = silent ? _silent.Append(friend).Distinct().ToArray() : _silent.Where(n => n != friend).ToArray();
+            if (Group is { } g) g.Silent = _silent;
+        }
         string _voiceRoom = "", _voiceId = "", _voiceNames = "";
         long _pulse, _voiceAgain;
         // The Battle Arena this PC's game is in: its mark (nobody learns the arena itself from it) and this PC's half of each
@@ -262,6 +272,7 @@ namespace OpenSmash.FriendsCore
         {
             var voice = arena ? new LobbyVoice(_presence!.SendGroup) : new LobbyVoice(_voiceRoom, _presence!.SendGroup);
             voice.Muted = Data.LobbyMuted;
+            voice.Silent = _silent;
             _presence.Group = Group = voice;
             _inArena = arena;
             if (_voiceId.Length == 0) _voiceId = Guid.NewGuid().ToString("N");   // (MUTE names the voice it was drawn for)

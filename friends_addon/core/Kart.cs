@@ -16,7 +16,7 @@ public sealed class Kart(string folder, Func<long> clock)
 {
     const int Limit = 16 * 1024;
     static readonly UTF8Encoding Utf8 = new(false, true);
-    /// <summary>Volume: the friends' in the game's own Settings, 1 to 100 %. Me, With: marks of this player and of the others in a matchmade lobby, where the server gives no voice; Me is "" anywhere else</summary>
+    /// <summary>Volume: the friends' in the game's own Settings, 0 to 100 %. Me, With: marks of this player and of the others in a matchmade lobby, where the server gives no voice; Me is "" anywhere else</summary>
     public record Game(string Name, string Server, string Version, bool Room, string Exe, string Me = "", string With = "", int Volume = 100)
     {
         public bool Shares(string mark) => Me.Length == 16 && mark.Length == 16 && mark != Me && With.Split(',').Contains(mark);
@@ -97,7 +97,7 @@ public sealed class Kart(string folder, Func<long> clock)
         if (Field("room") == "1" || !Mark(me) || with.Length > 600 || !with.Split(',').All(Mark)) me = with = "";
         return new(Clean(Field("name")), Field("server"), Field("game"), Field("room") == "1",
             Executable(Field("exe")) ? Field("exe") : "", me, with,
-            int.TryParse(Field("volume"), System.Globalization.NumberStyles.None, null, out int v) && v is >= 1 and <= 100 ? v : 100);
+            int.TryParse(Field("volume"), System.Globalization.NumberStyles.None, null, out int v) && v is >= 0 and <= 100 ? v : 100);
     }
 
     public bool Poll()

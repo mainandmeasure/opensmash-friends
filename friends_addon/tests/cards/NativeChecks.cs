@@ -22,6 +22,7 @@ public static class NativeChecks
                 case "get_View": return View;
                 case "get_Root": return "";
                 case "get_Muted": return Mic;
+                case "Invite": Commands.Add(new FriendsCommand { Op = "say", Name = (string)args![0]!, Note = Engine.ComePlay }); return Task.FromResult(true);
                 case "get_Devices": return ("", "");
                 case "CopiedCard": return ("", "", 0UL);
                 case "Do":
@@ -153,15 +154,15 @@ public static class NativeChecks
                     var p2 = v.Friends[0];
                     Choose("fP2");
                     Title("P2");
-                    Same("Four things to do with a friend", "Invite", "Message", "Remove", "Block");
+                    Same("What to do with a friend", "Invite", "Call", "Message", "Remove", "Block");
                     int before = host.Commands.Count;
                     Choose("invite");
-                    Record(host.Commands.Count == before + 1 && host.Commands[^1].Op == "say" && host.Commands[^1].Name == "P2" && host.Commands[^1].Code == p2.Code && host.Commands[^1].Note == Engine.ComePlay
+                    Record(host.Commands.Count == before + 1 && host.Commands[^1].Op == "say" && host.Commands[^1].Name == "P2" && host.Commands[^1].Note == Engine.ComePlay
                         && Header()[4] == "P2 is invited.", "An invite is a message: the game does not start anew");
                     Press("typed", "message", "hi");
                     Record(host.Commands[^1].Op == "say" && host.Commands[^1].Note == "hi", "Write to a friend");
                     p2.State = "IN AN ARENA";
-                    Same("In an arena: go there", "Join", "Message", "Remove", "Block");
+                    Same("In an arena: go there", "Join", "Call", "Message", "Remove", "Block");
                     Record(Row(arena)[3] == "their arena", "It is the game's own arena list");
                     NoCommand(() => Choose(arena), "The game's own menu needs no command");
                     p2.State = "HOSTING";
@@ -208,7 +209,7 @@ public static class NativeChecks
                     Open();
                     Choose("settings");
                     Title("Settings");
-                    Same("One page of settings, and the logs", "Voice Chat", "Microphone", "Headset", "Sounds", "Show Me Online", "Report a Bug", "Session Logs");
+                    Same("One page of settings, and the logs", "Voice Chat", "Microphone", "Headset", "Hear Friends", "Sounds", "Show Me Online", "Report a Bug", "Session Logs");
                     string old = ActionFor("Voice Chat");
                     v.VoiceRoom = Guid.NewGuid().ToString("N");
                     NoCommand(() => Choose(old), "Reject changed room before redraw");

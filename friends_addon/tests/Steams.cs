@@ -220,7 +220,7 @@ static class Steams
         // ---- somebody else's Steam account on this PC
         try
         {
-            bool found = tab.View.SteamFind; tab.Send(new FriendsCommand { Op = "quit" }); if (!one.WaitForExit(6000)) one.Kill(); tab.Dispose();
+            bool found = tab.View.SteamFind; tab.Send(new FriendsCommand { Op = "quit" }); if (!one.WaitForExit(6000)) one.Quit(); tab.Dispose();
             Put(Path.Combine(steam, "userdata", "1001", "config", "localconfig.vdf"), Vdf((2001, "Alex S"))); Put(Path.Combine(steam, "me.txt"), "1001"); Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STEAM", steam + "|@" + Path.Combine(steam, "me.txt"));
             var next = new ProcessStartInfo("dotnet") { UseShellExecute = false }; foreach (var a in new[] { Path.Combine(app, "OpenSmash.Friends.dll"), "--root", root, "--addon", box }) next.ArgumentList.Add(a);
             one = Process.Start(next); tab = new FriendsClient(() => new FriendsCommand { Op = "hello", Root = root }, () => { });
@@ -235,7 +235,7 @@ static class Steams
         catch (Exception e) { Check(false, "stopped: " + e); }
         finally
         {
-            Put(P("stop"), ""); over = true; tab?.Dispose(); if (one is { HasExited: false }) one.Kill();
+            Put(P("stop"), ""); over = true; tab?.Dispose(); if (one is { HasExited: false }) one.Quit();
             foreach (var u in peers.Values) u.Dispose();
             for (int i = 0; i < 50 && GameStart.Running(); i++) await Task.Delay(100);
             await Task.Delay(500); try { Directory.Delete(box, true); } catch { }

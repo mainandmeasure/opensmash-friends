@@ -79,7 +79,7 @@ static class Starts
             foreach (var r in new[] { root, other }) Put(Path.Combine(r, "OpenSmash.exe"), "x");
             Put(P("config", "version.ini"), "1"); Put(P("config", "launcher.ini"), "[opensmash]\nupnp_warn = off\n"); Put(P("config", "online_name.txt"), "Marky");
 
-            void Fresh(string last) { tab?.Dispose(); foreach (var p in procs.Where(p => !p.HasExited)) p.Kill(); Put(Path.Combine(data, "friends.json"), "{\"Version\":2,\"Tray\":true,\"List\":[{\"Name\":\"Alex\",\"Code\":\"" + alex + "\",\"Room\":\"den\"}],\"LastHost\":false,\"LastCode\":\"" + alex + "\"" + last + "}"); }
+            void Fresh(string last) { tab?.Dispose(); foreach (var p in procs.Where(p => !p.HasExited)) p.Quit(); Put(Path.Combine(data, "friends.json"), "{\"Version\":2,\"Tray\":true,\"List\":[{\"Name\":\"Alex\",\"Code\":\"" + alex + "\",\"Room\":\"den\"}],\"LastHost\":false,\"LastCode\":\"" + alex + "\"" + last + "}"); }
             async Task Meet() { Companion(); tab = Tab(); await Until(() => tab.Connected && tab.View.Friends.Count == 1, 20); await Until(() => tab.View.NetState != FriendsState.Checking, 60); }
             string discord = P("config", "discord_join.txt"); int started;
             if (Part("slow"))
@@ -168,7 +168,7 @@ static class Starts
                 string pipes = "osf-test-" + Guid.NewGuid().ToString("N")[..8] + "-";
                 using var enough = new CancellationTokenSource(TimeSpan.FromSeconds(90));
                 using var fakeDiscord = new DiscordTests.FakeDiscord(pipes, enough.Token);
-                tab?.Dispose(); foreach (var p in procs.Where(p => !p.HasExited && p.ProcessName == "dotnet")) { p.Kill(); p.WaitForExit(); }
+                tab?.Dispose(); foreach (var p in procs.Where(p => !p.HasExited && p.ProcessName == "dotnet")) { p.Quit(); p.WaitForExit(); }
                 Put(P("build", "discord.txt"), "# x\nApplicationId=123456789012345678\n");
                 Put(Path.Combine(box, "update_source.json"), "{\"repo\": \"some/where\", \"keys\": []}");
                 Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_DISCORD", pipes);
@@ -257,7 +257,7 @@ static class Starts
                 Do("invite", "Alex"); await Until(() => Heard() > 0, 15); await End(); await Task.Delay(300); int sentThen = Heard(); await Task.Delay(4000);
                 Check(sentThen is > 0 and < 5 && Heard() == sentThen && tab.View.Message.Contains("no more is sent"), "the lobby closes while its invite is repeated: no more of it is sent (" + Heard() + "): " + tab.View.Message);
                 Do("host"); await Until(() => tab.View.Running == "private", 15); await Task.Delay(1500); mute = false;
-                tab.Dispose(); procs.Last(p => !p.HasExited).Kill(); await Task.Delay(700);
+                tab.Dispose(); procs.Last(p => !p.HasExited).Quit(); await Task.Delay(700);
                 string list = Path.Combine(data, "friends.json"); long end = Unix(45);
                 var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(list))!; json["KeyUntil"] = DateTimeOffset.FromUnixTimeSeconds(end).UtcDateTime.ToString("o"); json["LastHost"] = false; json["LastCode"] = alex; json["LastRoom"] = Secret('W'); json["LastUntil"] = DateTime.UtcNow.AddSeconds(900).ToString("o"); File.WriteAllText(list, json.ToJsonString());
                 Companion(); tab = Tab(); await Until(() => tab.Connected && tab.View.Running == "private", 20); lock (heard) heard.Clear();
@@ -267,7 +267,7 @@ static class Starts
                 Check(had && !Saved().Contains(Secret('W')), "another lobby takes the place of one kept for REJOIN: its secret is in neither the list nor the backup"); await End();
 
                 // ---- the invite's end holds for JOIN LOBBY and REJOIN too
-                tab.Dispose(); procs.Last().Kill(); procs.Last().WaitForExit();
+                tab.Dispose(); procs.Last().Quit(); procs.Last().WaitForExit();
                 Put(Path.Combine(data, "friends.json"), "{\"Version\":2,\"Tray\":true,\"List\":[{\"Name\":\"Alex\",\"Code\":\"" + alex + "\",\"Room\":\"den\"}],\"LastHost\":false,\"LastCode\":\"" + alex + "\",\"LastRoom\":\"" + Secret('R') + "\",\"LastUntil\":\"" + DateTime.UtcNow.AddSeconds(90).ToString("o") + "\",\"LastAt\":\"" + DateTime.UtcNow.ToString("o") + "\"}");
                 Companion(); tab = Tab();
                 bool ready = await Until(() => tab.Connected && tab.View.Friends.Count == 1 && tab.View.NetState != FriendsState.Checking, 60);
@@ -296,12 +296,12 @@ static class Starts
                 Check(await Until(() => tab.View.Message.Contains("started no public lobby")) && publicAsked == 1 && tab.View.Running == "" && !tab.View.CanAgain, "the launcher's start came to nothing: no public lobby is said to run");
                 var hand = ByHand(); await Until(() => tab.View.Playing, 15); await Task.Delay(1500); Do("visibility"); await Until(() => !tab.View.Public); Do("rehost");
                 Check(await Until(() => tab.View.Message.Contains("not the lobby started from here")) && !hand.HasExited && tab.View.Running == "", "a game opened by hand right after that is not taken for it, and not closed");
-                hand.Kill(); hand.WaitForExit(); await Until(() => !tab.View.Playing); Do("visibility"); await Until(() => tab.View.Public);
+                hand.Quit(); hand.WaitForExit(); await Until(() => !tab.View.Playing); Do("visibility"); await Until(() => tab.View.Public);
                 publicStart = n => { }; Do("host"); await Until(() => publicAsked == 2); hand = ByHand(); await Task.Delay(2500);
                 Check(tab.View.Running == "", "nor is one that is opened while the launcher has not answered yet");
                 tab.Dispose(); await Task.Delay(500); publicStart = n => Named(n, ByHand().Id); tab = Tab(); await Until(() => tab.Connected && tab.View.Friends.Count == 1);
                 Check(await Until(() => tab.View.Message.Contains("started no public lobby")) && tab.View.Running == "", "the launcher was closed before it answered: the same");
-                hand.Kill(); hand.WaitForExit(); await Until(() => !tab.View.Playing);
+                hand.Quit(); hand.WaitForExit(); await Until(() => !tab.View.Playing);
                 Do("host"); Check(await Until(() => tab.View.Running == "public", 15) && tab.View.CanAgain, "the launcher names its game: that is the public lobby: " + tab.View.Message + " asked " + publicAsked);
                 Do("rehost"); Check(await Until(() => tab.View.Message.Contains("public already")) && Games().Length == 1, "with it running, another public one is not hosted in its place"); await End(); publicStart = null;
             }
@@ -316,16 +316,16 @@ static class Starts
                 int ours = Games()[0].Id; var foreign = Foreign(); await Task.Delay(800);
                 Do("rehost"); await Until(() => tab.View.Message.Contains("Nothing was closed"), 20);
                 Check(Games().Length == 2 && !foreign.HasExited && tab.View.Running == "private", "CLOSE + REHOST with another OpenSmash's game open, which would keep the next lobby from starting: neither is closed: " + tab.View.Message);
-                foreach (var g in Games()) if (g.Id == ours) { g.Kill(); g.WaitForExit(); }
+                foreach (var g in Games()) if (g.Id == ours) { g.Quit(); g.WaitForExit(); }
                 await Until(() => tab.View.Running == ""); await Task.Delay(2500);
                 Do("rehost"); await Task.Delay(1500);
                 Check(!foreign.HasExited && tab.View.Message.Contains("not the lobby started from here"), "with only the other one open nothing is closed: " + tab.View.Message);
-                foreign.Kill(); foreign.WaitForExit(); await Until(() => !tab.View.Playing, 10);
+                foreign.Quit(); foreign.WaitForExit(); await Until(() => !tab.View.Playing, 10);
                 Do("host"); await Until(() => tab.View.Running == "private", 15); await Task.Delay(500); ours = Games()[0].Id;
                 hold = true; Do("rehost"); await Until(() => tab.View.Ask != null); Put(P("stop"), ""); await Until(() => !GameStart.Running()); File.Delete(P("stop")); foreign = Foreign(); await Task.Delay(500);
                 tab.Send(new FriendsCommand { Op = "answer", Id = tab.View.Ask!.Id.ToString(), Yes = true }); hold = false; await Task.Delay(2500);
                 Check(!foreign.HasExited && Games().Length == 1, "the lobby closed and another game opened while the question stood: that one is left alone");
-                foreign.Kill(); foreign.WaitForExit(); await Until(() => !tab.View.Playing, 10);
+                foreign.Quit(); foreign.WaitForExit(); await Until(() => !tab.View.Playing, 10);
                 Do("host"); await Until(() => tab.View.Running == "private", 15); await Task.Delay(500); ours = Games()[0].Id; string room = Env("SSBU_NET_ROOM");
                 Do("rehost"); await Until(() => Games().Length == 1 && Games()[0].Id != ours && Env("SSBU_NET_ROOM") is { Length: > 0 } r && r != room, 30);
                 Check(Games().Length == 1 && Games()[0].Id != ours && await Until(() => tab.View.Running == "private"), "with only this lobby open: it is closed, and a new one with a new secret is hosted");
@@ -336,18 +336,18 @@ static class Starts
                 Check(tab.View.Running == "private" && Games().Length == 1, "a restart from the game's settings is still this lobby");
 
                 // ---- another game of the same folder, and a companion that is started anew: an address file alone proves nothing
-                ours = Games()[0].Id; string hers = Env("SSBU_NET_ROOM"); bool noted = hers.StartsWith("p-") && Saved().Contains(hers) && File.ReadAllText(P("netplay_address.txt")).Contains(hers); tab.Dispose(); procs.Last(p => !p.HasExited && p.ProcessName == "dotnet").Kill(); var twin = ByHand(); await Task.Delay(800);
+                ours = Games()[0].Id; string hers = Env("SSBU_NET_ROOM"); bool noted = hers.StartsWith("p-") && Saved().Contains(hers) && File.ReadAllText(P("netplay_address.txt")).Contains(hers); tab.Dispose(); procs.Last(p => !p.HasExited && p.ProcessName == "dotnet").Quit(); var twin = ByHand(); await Task.Delay(800);
                 File.SetLastWriteTimeUtc(P("netplay_address.txt"), DateTime.UtcNow);
                 Companion(); tab = Tab(); await Until(() => tab.Connected && tab.View.Running == "private", 20); Do("rehost"); await Task.Delay(2500);
                 Check(Games().Length == 2 && !twin.HasExited && tab.View.Message.Contains("Nothing was closed"), "started anew with a second game of the same folder: neither is closed: " + tab.View.Message);
-                foreach (var g in Games()) if (g.Id == ours) { g.Kill(); g.WaitForExit(); }
+                foreach (var g in Games()) if (g.Id == ours) { g.Quit(); g.WaitForExit(); }
                 await Task.Delay(4000); File.SetLastWriteTimeUtc(P("netplay_address.txt"), DateTime.UtcNow); Do("rehost"); await Task.Delay(2000);
                 Check(!twin.HasExited && tab.View.Running == "" && tab.View.Message.Contains("not the lobby started from here"), "the lobby's game is gone, the other one is not taken for it: " + tab.View.Message);
                 Check(noted && await Until(() => !Saved().Contains(hers) && !Saved().Contains("busy") && !File.ReadAllText(P("netplay_address.txt")).Contains(hers), 10) && !twin.HasExited, "and its secret does not wait for the other one's end");
-                tab.Dispose(); procs.Last(p => !p.HasExited && p.ProcessName == "dotnet").Kill(); await Task.Delay(500); Companion(); tab = Tab(); await Until(() => tab.Connected && tab.View.Playing, 20); await Task.Delay(2500); Do("rehost"); await Task.Delay(2000);
+                tab.Dispose(); procs.Last(p => !p.HasExited && p.ProcessName == "dotnet").Quit(); await Task.Delay(500); Companion(); tab = Tab(); await Until(() => tab.Connected && tab.View.Playing, 20); await Task.Delay(2500); Do("rehost"); await Task.Delay(2000);
                 Check(!twin.HasExited && tab.View.Running == "", "nor by a companion started anew once more");
-                twin.Kill(); twin.WaitForExit(); await Until(() => !tab.View.Playing, 10); Do("host"); await Until(() => tab.View.Running == "private", 15); await Task.Delay(500); ours = Games()[0].Id;
-                tab.Dispose(); procs.Last(p => !p.HasExited && p.ProcessName == "dotnet").Kill(); await Task.Delay(500); Companion(); tab = Tab(); await Until(() => tab.Connected && tab.View.Running == "private", 20);
+                twin.Quit(); twin.WaitForExit(); await Until(() => !tab.View.Playing, 10); Do("host"); await Until(() => tab.View.Running == "private", 15); await Task.Delay(500); ours = Games()[0].Id;
+                tab.Dispose(); procs.Last(p => !p.HasExited && p.ProcessName == "dotnet").Quit(); await Task.Delay(500); Companion(); tab = Tab(); await Until(() => tab.Connected && tab.View.Running == "private", 20);
                 Put(P("restart"), ""); await Until(() => Games().Length == 1 && Games()[0].Id != ours); ours = Games()[0].Id; await Task.Delay(4500); Do("rehost");
                 Check(await Until(() => tab.View.Message.Contains("started during this game"), 10) && Games().Length == 1 && Games()[0].Id == ours && tab.View.Running == "private", "the lobby's own game is known again after that, also when it then restarted from its settings; its netplay is checked only after it, so nothing is closed: " + tab.View.Message);
                 await End(); Check(await Until(() => tab.View.NetState != FriendsState.Checking, 60), "it is checked then"); Do("host"); await Until(() => tab.View.Running == "private", 15); await Task.Delay(500);
@@ -434,7 +434,7 @@ static class Starts
 
                 tab.Dispose();
                 var companion = procs.Last();
-                companion.Kill();
+                companion.Quit();
                 companion.WaitForExit();
                 Companion(); tab = Tab();
                 Check(await Until(() => tab.Connected && tab.View.Running == "private"), "Friends recovers its running private host");
@@ -483,7 +483,7 @@ static class Starts
         {
             Put(P("stop"), ""); Put(Path.Combine(other, "stop"), "");
             tab?.Dispose();
-            foreach (var p in procs) try { if (!p.HasExited) p.Kill(); } catch { }
+            foreach (var p in procs) try { if (!p.HasExited) p.Quit(); } catch { }
             for (int i = 0; i < 50 && GameStart.Running(); i++) await Task.Delay(100);
             await Task.Delay(500);
             try { Directory.Delete(box, true); } catch { }

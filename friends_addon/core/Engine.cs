@@ -1089,6 +1089,8 @@ namespace OpenSmash.FriendsCore
                 case "bug": { var (kept, why) = await KeepBugAsync(new BugDraft { Text = c.Note }); Message = kept ? BugGoes() : why; break; }
                 case "reportcopy": await CopyReport(c.Note); break;
                 case "voice": _shell.OpenVoice(); break;
+                case "near": { var tune = VoiceTune.Read(Data.VoiceTune); Data.VoiceTune = (tune with { Near = tune.Near == 0 ? 1 : 0 }).ToString(); Save(); _shell.Retuned(); break; }
+                case "notnow": if (_invites.FirstOrDefault(i => i.Id == c.Id) is { } unwanted) Drop(unwanted); break;   // (the inviting friend is not told)
                 case "mic":   // (the quick menu's: also before anybody is there to hear it)
                     Data.LobbyMuted = !c.Yes;
                     if (c.Yes) Data.AutoVoice = Data.VoiceSet = true;

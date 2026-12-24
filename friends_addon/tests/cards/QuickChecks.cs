@@ -17,14 +17,22 @@ public static class QuickChecks
     {
         public bool Mic = true, Funny = true, Discord = true;
         public bool Arrives = true;
-        public int Volume = 100, Asked;
+        public int Volume = 100, Asked, MicAt, Picked;
+        public string[] Mics = { "Automatic: Shure MV6", "Shure MV6", "Parsec Virtual Audio", "NVIDIA Broadcast" };
+        public string Wrong = "";
+        public readonly List<string> Silent = new();
         public readonly List<string> Invited = new();
         public List<(string, string, bool)> Friends = new() { ("Kim", "In a Battle Arena", true), ("Sam", "Online", false), ("Alexandra the Great", "Playing Mario Kart World", false) };
         protected override object? Invoke(MethodInfo? m, object?[]? a)
         {
             switch (m!.Name)
             {
-                case "get_Quick": return Activator.CreateInstance(_state, Mic, Volume, Funny, Discord, Friends);
+                case "get_Quick":
+                    var s = Activator.CreateInstance(_state, Mic, Volume, Funny, Discord, Friends)!;
+                    foreach (var (what, value) in new (string, object)[] { ("Mics", Mics), ("MicAt", MicAt), ("MicWrong", Wrong), ("Level", 3), ("Silent", Silent.ToArray()) }) _state.GetProperty(what)!.SetValue(s, value);
+                    return s;
+                case "QuickMicrophone": MicAt = (int)a![0]!; Picked++; break;
+                case "QuickSilence": if ((bool)a![1]!) Silent.Add((string)a[0]!); else Silent.Remove((string)a[0]!); break;
                 case "QuickMic": Mic = (bool)a![0]!; Asked++; break;
                 case "QuickVolume": Volume = (int)a![0]!; Asked++; break;
                 case "QuickFunny": Funny = (bool)a![0]!; Asked++; break;
@@ -50,21 +58,27 @@ public static class QuickChecks
         var key = app.GetType("OpenSmash.Launcher.QuickKey", true)!;
         object rows = Activator.CreateInstance(type, All, null, new object[] { host }, null)!;
         bool Press(string keys) { bool stays = true; foreach (var k in keys.Split(' ')) stays = (bool)type.GetMethod("Press", All)!.Invoke(rows, new[] { Enum.Parse(key, k) })!; return stays; }
+        void Tick(bool now) => type.GetMethod("Tick", All)!.Invoke(rows, new object[] { now });
         int At() => (int)type.GetProperty("At", All)!.GetValue(rows)!;
         bool People() => (bool)type.GetProperty("InPeople", All)!.GetValue(rows)!;
         type.GetMethod("Open", All)!.Invoke(rows, null);
         check(At() == 0 && Press("Yes") && !host.Mic, "It opens on the microphone, and one press mutes it");
         check(Press("Left") && !host.Mic && host.Asked == 1 && Press("Right") && host.Mic, "Left is off, right is on, twice is no change");
         check(Press("Up") && At() == 0, "Nothing above the first row");
+        Press("Down Right"); check(host.Picked == 0, "The next microphone is shown, not opened yet");
+        Press("Right Right"); Tick(true); check(host.MicAt == 3 && host.Picked == 1, "Three steps open one microphone: the one they stopped at");
+        Press("Right"); Tick(true); check(host.MicAt == 0, "After the last one comes the one by itself");
+        Press("Left"); host.Mics = new[] { "Automatic: Shure MV6", "Shure MV6" }; Tick(true); check(host.MicAt == 0 && host.Picked == 2, "A microphone that is pulled out meanwhile is not opened");
+        host.Mics = Array.Empty<string>(); Press("Yes"); Tick(true); check(host.Picked == 2, "No microphone: nothing happens");
         Press("Down Yes"); check(host.Volume == 100, "A press on the volume does nothing");
         Press("Right Right Right"); check(host.Volume == 200, "Louder ends at the loudest");
         Press("Left Left Left Left Left Left"); check(host.Volume == 0, "Quieter ends at silent");
         host.Volume = 300; Press("Left"); check(host.Volume == 150, "A volume of the old settings counts as the nearest step"); host.Volume = 100;
         Press("Down Yes"); check(!host.Funny, "Funny voices off");
         Press("Down Left"); check(!host.Discord, "Discord hears nothing in matches");
-        Press("Down Down Down"); check(At() == 4, "Nothing below the last row");
+        Press("Down Down Down"); check(At() == 5, "Nothing below the last row");
         Press("Yes"); check(People(), "Play Together shows the friends");
-        Press("Yes"); check(host.Invited.Count == 0, "Who is here already is not invited");
+        Press("Yes"); check(host.Invited.Count == 0 && host.Silent.SequenceEqual(new[] { "Kim" }), "Who is here already is not invited but muted"); Press("Yes"); check(host.Silent.Count == 0, "and heard again");
         Press("Down Yes Yes Yes"); check(host.Invited.SequenceEqual(new[] { "Sam" }), "One invite, however often it is pressed");
         host.Arrives = false; Press("Down Yes Yes"); check(host.Invited.Count == 3, "An invite that did not arrive can be pressed again"); host.Arrives = true;
         host.Friends.Insert(0, ("Zoe", "Online", false)); Press("Yes"); check(host.Invited.Count == 4 && host.Invited[3].StartsWith("Alex"), "Somebody comes: the chosen friend stays the chosen one");
@@ -74,6 +88,19 @@ public static class QuickChecks
         Press("Left"); check(!People(), "Left goes back");
         host.Friends.Clear(); Press("Yes Down Yes"); check(!People(), "Nobody online: a press goes back");
         check(!Press("Back"), "Back closes it");
+        var device = app.GetType("OpenSmash.Launcher.SoundDevice", true)!;
+        var auto = device.GetMethods(All).Single(m => m.Name == "Auto" && m.GetParameters().Length == 2);
+        string Best(int own, params string[] names)
+        {
+            var all = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(device))!;
+            for (int i = 0; i < names.Length; i++) all.Add(Activator.CreateInstance(device, (uint)i, "id" + i, names[i]));
+            return auto.Invoke(null, new object[] { all, own }) is { } d ? (string)device.GetProperty("Name")!.GetValue(d)! : "";
+        }
+        check(Best(0, "Microphone (Parsec Virtual Audio)", "Stereo Mix (Card)", "Microphone (2- Shure MV6)") == "Microphone (2- Shure MV6)", "Parsec's silent microphone is passed over by itself");
+        check(Best(2, "Microphone (Shure MV6)", "Stereo Mix (Card)", "Microphone (NVIDIA Broadcast)") == "Microphone (NVIDIA Broadcast)", "A real one that Windows uses stays");
+        check(Best(0, "Microphone (Parsec Virtual Audio)") == "Microphone (Parsec Virtual Audio)" && Best(-1) == "", "Parsec when there is no other, and none is none");
+        var shorter = device.GetMethod("Short", All)!;
+        check((string)shorter.Invoke(null, new object[] { "Microphone (2- Shure MV6)" })! == "Shure MV6" && (string)shorter.Invoke(null, new object[] { "Headset" })! == "Headset", "A microphone has the name on its box");
         var soft = app.GetType("OpenSmash.Launcher.Chime", true)!.GetMethod("Softly", All)!;
         byte[] wave = new byte[44 + 8];
         BitConverter.GetBytes(0x46464952).CopyTo(wave, 0); BitConverter.GetBytes(0x45564157).CopyTo(wave, 8); BitConverter.GetBytes(0x20746d66).CopyTo(wave, 12);

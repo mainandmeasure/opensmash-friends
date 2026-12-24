@@ -26,7 +26,7 @@ static const struct { uint64_t at; uint32_t code[4]; } HUD_CODE[] = {
     {SHOW, {0xd10103ff, 0xa90157f6, 0xa9024ff4, 0xa9037bfd}},
 };
 
-enum { HUD_IMAGES = 36, HUD_SPRITES = 64, HUD_WIDE = 768, HUD_HIGH = 240, HUD_ROOM = 0x800 };
+enum { HUD_IMAGES = 46, HUD_SPRITES = 64, HUD_WIDE = 768, HUD_HIGH = 240, HUD_ROOM = 0x800 };
 typedef struct HudSprite {
     float from[2], to[2];      /* its middle: across from the screen's middle, up from it, of 1920 x 1080 */
     float size[2];

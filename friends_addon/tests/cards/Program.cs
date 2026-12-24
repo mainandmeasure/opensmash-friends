@@ -154,7 +154,7 @@ static class P
             string Link(int ping, int port) => (string)hud.GetMethod("Connection", All)!.Invoke(null, [ping, port])!;
             Check(Link(-1, 0) == "" && Link(45, 1) == "45 ms   Open Port" && Link(-1, 2) == "Port closed", "Connection labels");
             int pid = Environment.ProcessId;
-            using var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(@"Local\osf_hud_" + pid, 64 + 64 * 56 + 36 * (16 + 768 * 240 * 4));
+            using var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(@"Local\osf_hud_" + pid, 64 + 64 * 56 + 46 * (16 + 768 * 240 * 4));
             using var view = map.CreateViewAccessor();
             view.Write(0, 0x3248534F);
             var rows = new List<(string, int, int)> { ("45 ms", 0, -1), ("P2", 900, -1) };

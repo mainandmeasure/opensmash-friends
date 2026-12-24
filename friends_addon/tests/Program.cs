@@ -41,6 +41,7 @@ if (args.Contains("steam")) return await Steams.Run(app, fake);
 if (args.Contains("reports")) return ReportTests.Run();
 if (args.Contains("sounds")) return SoundTests.Run(args[0], app);   // (a real OpenSmash folder, the add-on's folder)
 if (args.Contains("tune")) return await Tunes.Run(app, args[0]);
+if (args[^1] != "close" && !Apart.Ready()) return 4;
 if (args.Contains("starts")) return await Starts.Run(app, fake, args[^1] == "starts" ? "" : args[^1]);   // (a part's name after it: only that)
 string box = Path.Combine(Path.GetTempPath(), "friends test " + Guid.NewGuid().ToString("N")[..6]), root = Path.Combine(box, "Open Smash"), data = Path.Combine(box, "data");
 string P(params string[] parts) => Path.Combine(new[] { root }.Concat(parts).ToArray());
@@ -85,7 +86,7 @@ if (args.Contains("rest"))
     await Task.Delay(12000);
     one.Refresh(); var spent = one.TotalProcessorTime; await Task.Delay(40000); one.Refresh();
     Console.WriteLine($"INFO companion at rest, 40 s: {(one.TotalProcessorTime - spent).TotalMilliseconds / 400:0.00}% of one core, {one.WorkingSet64 >> 20} MB working set, {one.PrivateMemorySize64 >> 20} MB private");
-    one.Kill(); one.WaitForExit();
+    one.Quit(); one.WaitForExit();
     Directory.Delete(box, true);
     return 0;
 }
@@ -442,7 +443,7 @@ try
 
     // the companion ends in a match: the match goes on
     var game = Process.GetProcessesByName("ssbu")[0];
-    first.Kill(); first.WaitForExit(); await Task.Delay(1000);
+    first.Quit(); first.WaitForExit(); await Task.Delay(1000);
     Check(!game.HasExited, "the companion killed during a match: the game goes on");
     procs.Add(Companion());
     Check(await Until(() => tab.Connected && tab.View.Friends.Count == 2, 20), "the tab connects again to a new companion");
@@ -567,7 +568,7 @@ finally
 {
     if (args.Contains("clipboard")) Clip(saved.Length > 0 ? "Clip-Set ([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd())))" : "[Windows.Forms.Clipboard]::Clear()", saved);
     if (Directory.Exists(root)) File.WriteAllText(P("stop"), "");
-    foreach (var p in procs) try { if (!p.HasExited) p.Kill(); } catch { }
+    foreach (var p in procs) try { if (!p.HasExited) p.Quit(); } catch { }
     for (int i = 0; i < 50 && GameStart.Running(); i++) await Task.Delay(100);
     await Task.Delay(500);
     try { Directory.Delete(box, true); } catch { }

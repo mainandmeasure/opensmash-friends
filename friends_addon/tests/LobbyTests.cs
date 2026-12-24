@@ -101,6 +101,14 @@ internal static class LobbyTests
         Check(Energy(3) == default, "other room receives no playable audio");
 
         for (int i = 0; i < 14; i++) Energy(0);
+        a.Silent = new[] { "B" };
+        string Who() { var rows = new List<(string Name, int Level, int Slot)>(); a.Speakers(rows); return string.Join(",", rows.Select(r => r.Name)); }
+        for (int i = 0; i < 7; i++) { Send(1); Send(2, 3000); }
+        Check(Energy(0) is var only && only.Right > 10 * only.Left && Who() == "C", "one muted friend is not heard and not shown, the others are");
+        a.Silent = Array.Empty<string>();
+        for (int i = 0; i < 14; i++) Energy(0);
+        Check(Play(0, 1, 6000).Left > 0, "heard again after that");
+        for (int i = 0; i < 14; i++) Energy(0);
         c.Scene = Scene(1);
         a.Scene = Scene(0, 1 << 1);
         for (int i = 0; i < 7; i++) { Send(1); Send(2); }

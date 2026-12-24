@@ -58,7 +58,30 @@ namespace OpenSmash.Launcher
         }
 
         /// <summary>the number of the chosen one; Windows' default for "" and for one that is not plugged in now</summary>
-        public static uint Find(string id, bool microphone) => id.Length > 0 && All(microphone).FirstOrDefault(d => d.Id == id) is { } d ? d.Number : uint.MaxValue;
+        public static uint Find(string id, bool microphone) => id.Length > 0 && All(microphone).FirstOrDefault(d => d.Id == id) is { } d ? d.Number
+            : microphone && Auto(All(true), Preferred()) is { } one ? one.Number : uint.MaxValue;
+
+        // Windows' own choice, by its number; -1: it does not say
+        static unsafe int Preferred() { int number = -1, how = 0; return waveInMessage(-1, 0x2015, (nint)(&number), (nint)(&how)) == 0 ? number : -1; }   // DRVM_MAPPER_PREFERRED_GET
+
+        /// <summary>The microphone for a player who chose none: Windows' own, but not one that only carries something while somebody plays
+        /// this PC from afar (Parsec, Steam Streaming), nor what the speakers play; then the first real one. null: there is none</summary>
+        public static SoundDevice? Auto(List<SoundDevice> all, int preferred)
+        {
+            static bool Is(SoundDevice d, params string[] what) => what.Any(w => d.Name.Contains(w, StringComparison.OrdinalIgnoreCase));
+            static bool Real(SoundDevice d) => !Is(d, "parsec", "steam streaming", "stereo mix", "what u hear");
+            var own = all.FirstOrDefault(d => d.Number == preferred);
+            return own != null && Real(own) ? own : all.FirstOrDefault(Real) ?? own ?? all.FirstOrDefault();
+        }
+        public static SoundDevice? Auto() => Auto(All(true), Preferred());
+        /// <summary>the name a player knows it by: "Shure MV6", not "Microphone (2- Shure MV6)"</summary>
+        public static string Short(string name)
+        {
+            int from = name.IndexOf('('), to = name.LastIndexOf(')');
+            string of = from > 0 && to > from + 1 ? name[(from + 1)..to].Trim() : name;
+            int dash = of.IndexOf("- ");
+            return dash is > 0 and < 4 && of[..dash].All(char.IsDigit) ? of[(dash + 2)..] : of;
+        }
 
         /// <summary>Windows' privacy settings keep programs like this one from the microphone: it is there, and hears nothing</summary>
         public static bool Blocked()

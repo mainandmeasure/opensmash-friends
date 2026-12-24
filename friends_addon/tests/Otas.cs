@@ -118,7 +118,7 @@ static class Otas
         void Open() => tab = new FriendsClient(() => new FriendsCommand { Op = "hello", Root = root }, () => { if (tab?.View.Ask is { } a) { asked = a.Text; tab.Send(new FriendsCommand { Op = "answer", Id = a.Id.ToString(), Yes = yes }); } });
         async Task Begin(bool auto, string disk = null, bool open = true)
         {
-            tab?.Dispose(); tab = null; if (one is { HasExited: false }) { one.Kill(); one.WaitForExit(); }
+            tab?.Dispose(); tab = null; if (one is { HasExited: false }) { one.Quit(); one.WaitForExit(); }
             if (Directory.Exists(data)) Directory.Delete(data, true);
             Put(Path.Combine(data, "friends.json"), list.Replace("AUTO", auto ? "true" : "false"));
             Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_DISK", disk);
@@ -200,7 +200,7 @@ static class Otas
         catch (Exception e) { Check(false, "stopped: " + e); }
         finally
         {
-            Put(stop, ""); tab?.Dispose(); if (one is { HasExited: false }) one.Kill();
+            Put(stop, ""); tab?.Dispose(); if (one is { HasExited: false }) one.Quit();
             for (int i = 0; i < 50 && GameStart.Running(); i++) await Task.Delay(100);
             await Task.Delay(500); try { Directory.Delete(box, true); } catch { }
         }

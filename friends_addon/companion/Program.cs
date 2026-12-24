@@ -224,10 +224,42 @@ namespace OpenSmash.Launcher
             {
                 var names = View.GroupOn ? View.GroupNames.Split(", ", StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>();
                 bool mic = _voice is { } v ? !v.Muted : !_engine.Data.LobbyMuted && _engine.Data.AutoVoice;
+                var mics = Microphones();
+                int chosen = _engine.Data.Microphone.Length == 0 ? -1 : mics.FindIndex(d => d.Id == _engine.Data.Microphone);
                 return new QuickState(mic, Voice.Tuned.Speakers, Voice.Tuned.Funny != VoiceFx.Off, DiscordNow() == DiscordMute.Off,
-                    View.Friends.Where(f => !f.Pending && (f.Up || names.Contains(f.Name))).Select(f => (f.Name, NativeMenu.Short(f), names.Contains(f.Name))).OrderByDescending(f => f.Item3).ToList());
+                    View.Friends.Where(f => !f.Pending && (f.Up || names.Contains(f.Name))).Select(f => (f.Name, NativeMenu.Short(f), names.Contains(f.Name))).OrderByDescending(f => f.Item3).ToList())
+                {
+                    Mics = mics.Count == 0 ? Array.Empty<string>() : mics.Select(d => SoundDevice.Short(d.Name)).Prepend("Automatic: " + _autoMic).ToArray(),
+                    MicAt = chosen + 1,
+                    MicWrong = _micBlocked ? "blocked in Windows' settings" : _voice is { MicrophoneLost: true } ? "it was unplugged" : "",
+                    Level = _voice is { HasMicrophone: true } live ? Loud(live.Level) : -1,
+                    Silent = _engine.Silent
+                };
             }
         }
+        // (asked again every two seconds: the menu shows them 40 times a second)
+        List<SoundDevice> Microphones()
+        {
+            if (Environment.TickCount64 < _micsAt) return _mics;
+            _micsAt = Environment.TickCount64 + 2000;
+            _mics = SoundDevice.All(true);
+            _autoMic = SoundDevice.Auto() is { } a ? SoundDevice.Short(a.Name) : "";
+            _micBlocked = SoundDevice.Blocked();
+            return _mics;
+        }
+        List<SoundDevice> _mics = new();
+        string _autoMic = "";
+        bool _micBlocked;
+        long _micsAt;
+        static int Loud(int level) => level < 150 ? 0 : level < 500 ? 1 : level < 1200 ? 2 : level < 2600 ? 3 : level < 6000 ? 4 : 5;
+        void IQuickHost.QuickMicrophone(int which, string name)
+        {
+            _micsAt = 0;
+            var mics = Microphones();
+            if (which == 0) Choose("", _engine.Data.Speakers);
+            else if (which <= mics.Count && SoundDevice.Short(mics[which - 1].Name) == name) Choose(mics[which - 1].Id, _engine.Data.Speakers);
+        }
+        void IQuickHost.QuickSilence(string friend, bool silent) => _engine.Silence(friend, silent);
         void IQuickHost.QuickMic(bool on)
         {
             Send(new FriendsCommand { Op = "mic", Yes = on });
@@ -237,7 +269,8 @@ namespace OpenSmash.Launcher
         void IQuickHost.QuickVolume(int percent) => Tuned(Voice.Tuned with { Speakers = percent });
         void IQuickHost.QuickFunny(bool on) => Tuned(Voice.Tuned with { Funny = on ? VoiceFx.All : VoiceFx.Off });
         void IQuickHost.QuickDiscord(bool hears) => Send(new FriendsCommand { Op = "discordmic", Note = hears ? DiscordMute.Off : DiscordMute.Auto });
-        async Task<bool> IQuickHost.QuickInvite(string friend)
+        Task<bool> IQuickHost.QuickInvite(string friend) => Invite(friend);
+        public async Task<bool> Invite(string friend)
         {
             ChatLine? Last() => _engine.Talk.Chat(friend).LastOrDefault(l => l.Mine);
             var before = Last();

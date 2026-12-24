@@ -292,7 +292,8 @@ namespace OpenSmash.Launcher
         // ---- the page
 
         string _screen = "";   // "" the home or, with _tab, a list; "messages", "add", "menu", "options"
-        string Where => (_card.Length > 0 ? _more ? "more" : "card" : "") + _screen + _tab + "/" + _guide;
+        bool _gate;            // nobody is signed in: only that can be done
+        string Where => _gate ? "signin" : (_card.Length > 0 ? _more ? "more" : "card" : "") + _screen + _tab + "/" + _guide;
         string _card = "";     // whose card is open
         bool _more;            // ... at its second page
         float _slide;          // the lists: how far down, in units
@@ -318,7 +319,10 @@ namespace OpenSmash.Launcher
             var row = _card.Length > 0 ? Rows(v).FirstOrDefault(r => Who(r) == _card) : null;
             var game = _screen == "games" ? _games.FirstOrDefault(o => "game:" + o.Id == _card) : null;
             if (_card.Length > 0 && row == null && game == null) { _card = ""; _more = false; }
-            if (guide) Guide(g, v);
+            var (wanted, waits, trouble) = _h.Account;
+            _gate = wanted;
+            if (wanted) { guide = true; _card = ""; row = null; game = null; SignIn(g, waits, trouble); }
+            else if (guide) Guide(g, v);
             else if (_screen == "options") Options(g, v);
             else if (_screen == "games") Games(g);
             else if (_screen.Length > 0 || _tab != 0) Sheet(g, v);
@@ -389,7 +393,7 @@ namespace OpenSmash.Launcher
             }
             bool pad = _pad;
             Hint(pad ? "A" : "\u21b5", "OK", "fr:ok");
-            Hint(pad ? "B" : "\u2190", card || _screen.Length > 0 || _tab != 0 || _guide > 0 ? "Back" : "Hide", "fr:leave");
+            Hint(pad ? "B" : "\u2190", !_gate && (card || _screen.Length > 0 || _tab != 0 || _guide > 0) ? "Back" : "Hide", "fr:leave");
             if (!card && (_focus.StartsWith("fr:game:") || _focus.StartsWith("fr:tile"))) Hint("X", "Options", "fr:options");
         }
         bool _pad;   // the last press came from a controller
@@ -418,12 +422,12 @@ namespace OpenSmash.Launcher
                 float into = Sway("empty", 1, .8f, 260, 16);
                 Scaled(g, X(500), Y(220), 600 * _u, 340 * _u, into, () =>
                 {
-                    Lifted(g, X(500), Y(220), 600 * _u, 340 * _u, 12 * _u, .2f);
+                    Lifted(g, X(500), Y(220), 600 * _u, 340 * _u, 26 * _u, .2f);
                     Glyph(g, "add", X(800), Y(320) + 4 * _breath * _u, 90 * _u, Look.Red);
                     Words(g, "Add your first friend", 38, Look.Ink, X(520), Y(420), 560 * _u, 50 * _u);
                     Words(g, "Then you play together here", 26, Look.Soft, X(520), Y(474), 560 * _u, 40 * _u);
                 });
-                _rounds["fr:go:add"] = 12 * _u;
+                _rounds["fr:go:add"] = 26 * _u;
                 Place("fr:go:add", X(500), Y(220), 600 * _u, 340 * _u);
             }
             else
@@ -617,7 +621,7 @@ namespace OpenSmash.Launcher
                     all.Add(new("fr:tab:5", "Friends Settings", "Who sees you, sounds, voice chat, notices", Glyph: "people", Ink: Look.Green));
                     all.Add(new("fr:tab:4", "Best Setup", "The best settings for this PC", Glyph: "star", Ink: Color.FromArgb(245, 160, 0)));
                     all.Add(new("fr:tab:2", "Blocked Players", "", v.Blocked.Count > 0 ? v.Blocked.Count.ToString() : "", Glyph: "block", Ink: Look.Red));
-                    all.Add(new("fr:guide:1", "How It Works", "Four short pages", Glyph: "help", Ink: Look.Blue));
+                    all.Add(new("fr:guide:1", "How It Works", "Three short pages", Glyph: "help", Ink: Look.Blue));
                     all.Add(new("fr:bugform", "Report a Problem", "Tell the maker of Friends what went wrong", Glyph: "talk", Ink: Color.FromArgb(240, 120, 0)));
                     all.Add(new("fr:go:options", "All Options", "Everything OpenSmash itself can do", Glyph: "gear", Ink: Color.FromArgb(92, 92, 98)));
                     return ("Settings", all, "");

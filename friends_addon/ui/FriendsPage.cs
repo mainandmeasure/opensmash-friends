@@ -39,6 +39,9 @@ namespace OpenSmash.Launcher
         /// <summary>OpenSmash's folder, and its game started as the launcher does it</summary>
         string Root { get; }
         void PlaySmash();
+        /// <summary>OpenSmash's account, which its own site signs in. Wanted: nobody is signed in here yet; Waits: the browser is open</summary>
+        (bool Wanted, bool Waits, string Trouble) Account => default;
+        void SignIn() { }
     }
 
     sealed partial class FriendsPage
@@ -83,7 +86,7 @@ namespace OpenSmash.Launcher
                 var (yes, silence) = FriendsQuestion.Show(_h.Window, ask);
                 _link.Send(new FriendsCommand { Op = "answer", Id = ask.Id.ToString(), Yes = yes, Silence = silence });
             }
-            if (shown) { if (_link.View.GuideSeen) { AskSteam(); AskReport(); } _h.Redraw(); }
+            if (shown) { if (_link.View.GuideSeen && !_gate) { AskSteam(); AskReport(); } _h.Redraw(); }
         }
 
         // Asked once, after that: nothing of the player's Steam list goes to anybody before.
@@ -253,6 +256,7 @@ namespace OpenSmash.Launcher
             else if (id.StartsWith("fr:guide:")) { _guide = id[9] - '0'; if (_guide == 0) { if (!_link.View.GuideSeen) Send("guide", yes: !_noSteam); } }
             else if (id.StartsWith("fr:voiceauto:")) Send("voiceauto", "", id.EndsWith(":on"));
             else if (id is "fr:row" or "fr:tile") { _chosen = _card = Who(row!); _more = false; }
+            else if (id == "fr:signin") { _h.SignIn(); }
             else if (id == "fr:more") _more = true;
             else if (id.StartsWith("fr:go:")) { Tab(0); _screen = id[6..]; if (_screen == "add") Send("enter"); else if (_screen == "games") LookForGames(); }
             else if (id.StartsWith("fr:page:")) _h.OpenPage(id[8..]);

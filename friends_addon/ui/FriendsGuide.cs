@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// HOW IT WORKS: four short pages, shown once by themselves and whenever the button is pressed. Everything is on already; the last
+// HOW IT WORKS: three short pages, shown once by themselves and whenever the button is pressed. Everything is on already; the last
 // page says what runs by itself, how it stands on this PC, and has a switch for each. And the SETTINGS tab with all the switches.
 #nullable enable
 using System;
@@ -14,8 +14,8 @@ namespace OpenSmash.Launcher
     sealed partial class FriendsPage
     {
         bool _noSteam;   // (switched off before the guide was finished)
-        int _guide;   // the page of the guide that is open: 1 to 4, 0 none
-        const int Pages = 4;
+        int _guide;   // the page of the guide that is open: 1 to 3, 0 none
+        const int Pages = 3;
 
         static string RouterStatus(FriendsView v) => !v.Ports ? "Automatic port forwarding is off" : v.Router switch
         {
@@ -32,6 +32,7 @@ namespace OpenSmash.Launcher
         {
             bool seen = _link.View.GuideSeen;
             _note = "";
+            if (_gate) { _h.Back(); return; }
             if (!seen && _guide > 1) _guide--;
             else if (seen && _guide > 0) _guide = 0;
             else if (_more) _more = false;
@@ -48,14 +49,39 @@ namespace OpenSmash.Launcher
             _h.Redraw();
         }
 
+        /// <summary>the first thing of all, and the only one without a way around it: playing online needs OpenSmash's account</summary>
+        void SignIn(Graphics g, bool waits, string trouble)
+        {
+            float pop = Sway("signin", 1, .86f, 320, 18), x = X(400), y = Y(130), w = 800 * _u, h = 620 * _u;
+            Scaled(g, x, y, w, h, pop, () =>
+            {
+                Lifted(g, x, y, w, h, 26 * _u, .6f);
+                Glyph(g, "people", X(800), Y(250) - 5 * _breath * _u, 120 * _u, Look.Red);
+                Words(g, waits ? "Finish in Your Browser" : "Sign In to OpenSmash", 50, Look.Ink, X(430), Y(336), 740 * _u, 70 * _u);
+                float ty = Y(424);
+                foreach (string part in (waits ? "Sign in on the page that just opened.\nThen come back here." : trouble.Length > 0 ? trouble : "You do this only once.\nIt is free.").Split('\n'))
+                { FriendWords.Middle(g, part, F(28, false), _h.A(trouble.Length > 0 && !waits ? Look.Red : Look.Soft), X(450), ref ty, 42 * _u, 700 * _u); }
+                if (waits) for (int i = 0; i < 3; i++)
+                {
+                    float lift = Still ? 0 : Math.Max(0, MathF.Sin(Environment.TickCount64 % 1200 / 1200f * MathF.Tau - i * .8f)), d = 16 * _u;
+                    Fill(g, Look.Mark, X(766 + i * 34) - d / 2, Y(560) - lift * 14 * _u, d, d, d / 2);
+                }
+            });
+            _spots.Clear();
+            const string id = "fr:signin";
+            float bw = 420 * _u, bh = 84 * _u, bx = X(800) - bw / 2, by = Y(622);
+            Scaled(g, bx, by, bw, bh, pop * Size(id, 0, .03f), () => { Fill(g, waits ? Color.FromArgb(238, 238, 240) : Look.Mark, bx, by, bw, bh, bh / 2); Words(g, waits ? "Open the Page Again" : trouble.Length > 0 ? "Try Again" : "Sign In", 32, waits ? Look.Ink : Color.White, bx, by, bw, bh); });
+            _rounds[id] = bh / 2;
+            Place(id, bx, by, bw, bh);
+        }
+
         void Guide(Graphics g, FriendsView v)
         {
             int step = Math.Clamp(_guide, 1, Pages);
             var (sign, ink, title, text, id, label) = step switch
             {
                 1 => ("add", Color.FromArgb(240, 120, 0), "Add Your Friends", "Copy your code and send it to a friend. When they add you, you are on each other's list.\n\nYour code holds your internet address: give it to friends only.", "fr:mine", "Copy My Code"),
-                2 => ("mic", Color.FromArgb(0, 137, 220), "Talk Together", "Voice chat starts by itself when a friend is in your arena, and stops when you leave. Only friends hear you.", "fr:voice", "Choose My Mic"),
-                3 => ("play", Look.Red, "Play Together", "One of you makes an arena. The others find it under Friends' Arenas.\n\nHold + (or Start) for two seconds, anywhere in the game: your mic, the volume and your friends.", "", ""),
+                2 => ("play", Look.Red, "Play Together", "One of you makes an arena. The others find it under Friends' Arenas.\n\nVoice chat starts there by itself. Only friends hear you.\n\nHold + (or Start) in the game for your mic, the volume and your friends.", "fr:voice", "Choose My Mic"),
                 _ => ("check", Look.Green, "All Set", "Everything else runs by itself: your connection, updates and copied invites. A short log of each game goes to the maker of Friends, to repair what goes wrong. Never messages, voice, names or addresses.\n\nChange any of it in Settings.", "fr:logs", v.Logs ? "Session Logs: On" : "Session Logs: Off"),
             };
             float pop = Sway("guide" + step, 1, .86f, 320, 18), x = X(300), y = Y(90), w = 1000 * _u, h = 700 * _u;
@@ -72,7 +98,7 @@ namespace OpenSmash.Launcher
             }
             for (int i = 1; i <= Pages; i++)
             {
-                float d = (i == step ? 18 + 2 * _breath : 14) * _u, dx = X(800 + (i - 2.5f) * 40);
+                float d = (i == step ? 18 + 2 * _breath : 14) * _u, dx = X(800 + (i - (Pages + 1) / 2f) * 40);
                 Fill(g, i == step ? Look.Mark : Look.Line, dx - d / 2, Y(756) - d / 2, d, d, d / 2);
                 _h.AddHit("fr:guide:" + i, dx - 18 * _u, Y(738), 36 * _u, 36 * _u);
             }

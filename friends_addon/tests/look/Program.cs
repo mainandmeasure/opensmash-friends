@@ -59,7 +59,13 @@ static class P
         foreach (int tab in new[] { 1, 3, 5 }) { Click("fr:tab:" + tab); Look("tab" + tab); }
         for (int i = 0; i < 12; i++) { Key(Keys.Down); Frames(3); } Look("tab5_down");
         Key(Keys.Escape); Frames(2); Key(Keys.Escape); Frames(2);
-        for (int i = 1; i <= 4; i++) { Click("fr:guide:" + i); Look("guide" + i); } Click("fr:guide:0");
+        for (int i = 1; i <= 3; i++) { Click("fr:guide:" + i); Look("guide" + i); } Click("fr:guide:0");
+        // nobody is signed in to OpenSmash: nothing else can be reached
+        var gate = window.GetType().GetField("Gate", All)!;
+        Click("fr:go:menu"); gate.SetValue(window, (true, false, "")); Look("signin"); Check(Focus() == "fr:signin", "not signed in: only Sign In is there " + Focus());
+        foreach (var k in new[] { Keys.Down, Keys.Right, Keys.X, Keys.Up }) { Key(k); Frames(2); } Check(Focus() == "fr:signin", "no key leads around it " + Focus());
+        gate.SetValue(window, (true, true, "")); Look("signin_waits"); gate.SetValue(window, (true, false, "Cannot reach the accounts server")); Look("signin_trouble");
+        gate.SetValue(window, (false, false, "")); Frames(5); Check(Focus() != "fr:signin", "signed in: the page as it was " + Focus()); Key(Keys.Escape); Frames(2);
         // the games: made-up ones
         string shots = Path.Combine(to, "made"); Directory.CreateDirectory(shots);
         var games = new List<GameEntry>();

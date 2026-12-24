@@ -86,6 +86,31 @@ namespace OpenSmash.Launcher
             if (!FriendsBusyNow()) StartPlay();
 #endif
         }
+#if FRIENDS_HAS_AccountMode && FRIENDS_HAS_AccountSignIn && FRIENDS_HAS__account && FRIENDS_HAS__accountBusy && FRIENDS_HAS__accountError && FRIENDS_HAS__accountCancel
+        // OpenSmash's own sign-in, in the player's browser: its site has the password, nothing of it comes by here. The launcher keeps
+        // the session itself. Whoever signed in once gets in without the server too: a session that is only not read yet, or a server
+        // that does not answer, asks for nothing. (A session of another PC, in a copied folder, is none: known when it was tried.)
+        bool _friendsWaited;
+        (bool Wanted, bool Waits, string Trouble) IFriendsHost.Account
+        {
+            get
+            {
+                bool gone = AccountMode && _account!.SignedIn != true && (!File.Exists(Path.Combine(_repo, "config", "session.dat"))
+                    || Environment.TickCount64 - _friendsSince > 20000 && _account.Me == null && !_accountError.StartsWith("Offline"));
+                if (!gone && _friendsWaited) { _friendsWaited = false; BeginInvoke(new Action(() => { if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal; Activate(); })); }
+                return (gone, _accountBusy, _accountError);
+            }
+        }
+        readonly long _friendsSince = Environment.TickCount64;
+        async void FriendsSignIn()
+        {
+            if (_accountBusy) { _accountCancel?.Cancel(); for (int i = 0; i < 40 && _accountBusy; i++) await System.Threading.Tasks.Task.Delay(50); }   // (the page was closed: a new one)
+            if (IsDisposed || _accountBusy) return;
+            _friendsWaited = true;
+            AccountSignIn();
+        }
+        void IFriendsHost.SignIn() => FriendsSignIn();
+#endif
         bool IFriendsHost.CanGoBack => true;
         Form IFriendsHost.Window => this;
         float IFriendsHost.Hov(string id, bool on) => Hov(id, on);

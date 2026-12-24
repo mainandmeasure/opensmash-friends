@@ -110,11 +110,12 @@ try
         if (errors.Count > 0) throw new InvalidOperationException("the edited " + Path.GetFileName(file.Key) + " does not parse: " + errors[0]);
         File.WriteAllText(file.Key, text);
     }
-    var optional = new[] { "YuzuGameRunning", "ArenaGameRunningNow", "StartPlayCore", "_privatePlay", "_launchMode", "_startingPlay", "_gameProcess", "_padPressing", "StartPlay", "OpenPlayPage" };
+    var optional = new[] { "YuzuGameRunning", "ArenaGameRunningNow", "StartPlayCore", "_privatePlay", "_launchMode", "_startingPlay", "_gameProcess", "_padPressing", "StartPlay", "OpenPlayPage",
+        "AccountMode", "AccountSignIn", "_account", "_accountBusy", "_accountError", "_accountCancel" };
     var names = members.SelectMany(m => m.Member switch
     {
         MethodDeclarationSyntax d => d.ParameterList.Parameters.All(p => p.Default != null) ? new[] { d.Identifier.Text } : Array.Empty<string>(),
-        FieldDeclarationSyntax f => f.Declaration.Variables.Select(v => v.Identifier.Text), _ => Array.Empty<string>(),
+        FieldDeclarationSyntax f => f.Declaration.Variables.Select(v => v.Identifier.Text), PropertyDeclarationSyntax o => new[] { o.Identifier.Text }, _ => Array.Empty<string>(),
     }).ToHashSet();
     Console.WriteLine(edits.Count + " places edited");
     Console.WriteLine("has: " + string.Join("+", optional.Where(names.Contains).Select(n => "FRIENDS_HAS_" + n)));

@@ -247,6 +247,8 @@ static void tint(uint64_t pane) {
     if (free_ >= 0) { tinted[free_].until = now + 300; tinted[free_].pane = p; }
 }
 
+#include "hud.c"
+
 static void draw(Ctx *c, void *user) {
     for (int i = 0; i < 12; i++) if (tinted[i].pane == c->x[0]) {
         static const uint32_t colours[2] = {0, 0xffffffffu};
@@ -255,6 +257,7 @@ static void draw(Ctx *c, void *user) {
         break;
     }
     draw_o(c);
+    (void)user;
 }
 
 /* ---- the console's own keyboard on the screen */
@@ -484,6 +487,7 @@ __declspec(dllexport) void mod_init(const HookApi *a) {
           && a->install(LABEL, label, NULL, &label_o) && a->install(OPTIONS, options, NULL, &options_o);
     draw_id = a->install(DRAW, draw, NULL, &draw_o);
     if (draw_id) a->remove(draw_id);
+    hud_start();
 #ifdef OSF_DEV
     strcpy(kept_at("dev", 1), "1");
     a->install(0x71036674c0ull, pad, NULL, &pad_o);

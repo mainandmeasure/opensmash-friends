@@ -229,7 +229,8 @@ namespace OpenSmash.Launcher
             if (game.Newer.Length > 0) acts.Insert(1, ("fr:gamenew:" + game.Id, "Get Version " + game.Newer.TrimStart('v')));
             if (Library.OwnCover(game.Id)) acts.Add(("fr:gameback:" + game.Id, "Original Cover"));
             if (game.Kind.StartsWith("Switch")) acts.Add(("fr:gameemu:" + game.Id, game.Emulator.Length > 0 ? "Emulator: " + Path.GetFileNameWithoutExtension(game.Emulator) : "Choose the Emulator"));
-            if (game.Id != "smash") acts.Add(("fr:gamehide:" + game.Id, "Remove From List"));
+            if (game.FilesLost) acts = new() { ("fr:gamefiles:" + game.Id, "Choose Folder"), ("fr:leave", "Not Now") };
+            if (game.Id != "smash" && !game.FilesLost) acts.Add(("fr:gamehide:" + game.Id, "Remove From List"));
             const float w = 600, line = 74;
             float h = 372 + acts.Count * line + 24, x = X(500), y = Y(Math.Max(16, 415 - h / 2)), pop = Sway("pop", 1, .72f, 420, 21);
             var keep = g.Save();
@@ -237,7 +238,7 @@ namespace OpenSmash.Launcher
             Lifted(g, x, y, w * _u, h * _u, 22 * _u, 1);
             Cover(g, game, X(690), y + (28 - 3 * _breath) * _u, 220 * _u, 12 * _u);
             Words(g, game.Name, 34, Look.Ink, x + 24 * _u, y + 262 * _u, (w - 48) * _u, 48 * _u);
-            Words(g, KindOf(game), 24, Look.Soft, x + 24 * _u, y + 310 * _u, (w - 48) * _u, 34 * _u);
+            Words(g, game.FilesLost ? "Its game files (romfs) were not found on this PC" : KindOf(game), 24, game.FilesLost ? Look.Red : Look.Soft, x + 24 * _u, y + 310 * _u, (w - 48) * _u, 34 * _u);
             for (int i = 0; i < acts.Count; i++)
             {
                 var (id, name) = acts[i];
@@ -282,6 +283,26 @@ namespace OpenSmash.Launcher
             else if (id.StartsWith("fr:gameback:")) { Library.SetCover(key, null); LookForGames(true); }
             else if (id.StartsWith("fr:gamehide:")) { Library.Hide(key); _card = ""; _games = _games.Where(o => o.Id != key).ToList(); _note = "Removed from the list. The game itself stays."; }
             else if (id.StartsWith("fr:gameemu:")) ChooseEmulator(game);
+            else if (id.StartsWith("fr:gamefiles:")) ChooseFiles(game);
+        }
+
+        // Mario Kart from another PC: its files are elsewhere here. One folder that fits is taken by itself, else the player shows it
+        bool ChooseFiles(GameEntry game, bool byHand = true)
+        {
+            if (KartFiles.Works(game.File, out var fits)) { game.FilesLost = false; return true; }
+            string folder = fits.Count == 1 ? fits[0] : "";
+            if (folder.Length == 0)
+            {
+                if (!byHand) return false;
+                using var ask = new FolderBrowserDialog { Description = fits.Count > 1 ? "Two folders fit. Choose the game files (romfs) that belong to this game" : "Where are the game files? Choose the folder named romfs", UseDescriptionForTitle = true, ShowNewFolderButton = false, InitialDirectory = fits.Count > 0 ? fits[0] : game.Folder };
+                if (ask.ShowDialog(_h.Window) != DialogResult.OK) return false;
+                folder = new[] { ask.SelectedPath, Path.Combine(ask.SelectedPath, "romfs") }.FirstOrDefault(KartFiles.IsGame) ?? "";
+                if (folder.Length == 0) { _note = "Those are not Mario Kart World's files"; return false; }
+            }
+            if (!KartFiles.Set(game.File, folder)) { _note = "The new place could not be saved"; return false; }
+            game.FilesLost = false;
+            (_note, _card) = ("Game files found", "");
+            return true;
         }
 
         bool ChooseEmulator(GameEntry game)
@@ -308,6 +329,7 @@ namespace OpenSmash.Launcher
             if (game.Id == "smash") { Library.WasPlayed(game.Id); _h.PlaySmash(); }
             else
             {
+                if (game.FilesLost && !ChooseFiles(game, false)) { _starting = ""; _card = "game:" + game.Id; _h.Redraw(); return; }   // (the card asks for the folder)
                 string said = Library.Start(game);
                 if (said == "emulator") { if (!ChooseEmulator(game)) { _starting = ""; return; } said = Library.Start(game); }
                 if (said.Length > 0) { _starting = ""; _note = said; return; }

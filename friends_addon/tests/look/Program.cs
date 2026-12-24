@@ -75,6 +75,7 @@ static class P
         Click("fr:go:games"); for (int i = 0; i < 20; i++) { Frames(3); Application.DoEvents(); } Look("games");
         Check(Focus().StartsWith("fr:game:last:"), "Games: the one played last is marked " + Focus());
         Key(Keys.X); Look("game_card"); Check(Focus().StartsWith("fr:game:play:"), "X: its card, Play first"); Key(Keys.Escape); Frames(2);
+        games[0].FilesLost = true; Key(Keys.X); Look("game_files"); Check(Focus().StartsWith("fr:gamefiles:"), "its files are lost: the card asks for the folder"); Key(Keys.Escape); Frames(2); games[0].FilesLost = false;
         for (int i = 0; i < 2; i++) { Key(Keys.Down); Frames(3); } for (int i = 0; i < 10; i++) { Frames(3); Application.DoEvents(); } Look("games_down"); Check(Focus().StartsWith("fr:game:play:"), "down: the library " + Focus());
         Key(Keys.Escape); Frames(2); Key(Keys.Up); Frames(2);
         link.View.Friends.Clear(); Look("empty"); Key(Keys.Up); Key(Keys.Up); Frames(2);

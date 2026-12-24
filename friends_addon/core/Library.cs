@@ -27,6 +27,7 @@ namespace OpenSmash.FriendsCore
         public string Repo { get; set; } = "";      // owner/name on GitHub, where its versions are
         public bool Own { get; set; }               // added by hand
         [System.Text.Json.Serialization.JsonIgnore] public string Newer { get; set; } = "";   // the version that is out, when this one is older
+        [System.Text.Json.Serialization.JsonIgnore] public bool FilesLost { get; set; }       // Mario Kart World: its own files are not where it looks
         public DateTime Played { get; set; }
     }
 
@@ -164,6 +165,7 @@ namespace OpenSmash.FriendsCore
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
 
+            foreach (var o in all) if (Path.GetFileName(o.File).Equals("mkw.exe", StringComparison.OrdinalIgnoreCase)) o.FilesLost = !KartFiles.Works(o.File, out _);
             var set = Emulators();
             var programs = new Dictionary<string, string>();
             lock (_lock) foreach (var (kind, program) in _kept.Emulators) programs[kind] = program;

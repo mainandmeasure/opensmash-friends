@@ -217,6 +217,25 @@ static size_t part(const unsigned char *d, size_t left, uint32_t *length) {
     return *length <= left - 5 ? 5 + (size_t)*length : 0;
 }
 
+/* The menu shows an arena under Friends' Arenas only when its host is in the friends list, and it knows the host by the account number
+ * in the arena's own data, which only the lobby knows. The companion has already said whose arena this is, so in the copy for the menu
+ * that number becomes the friend's. d: a session's contents after the gathering: game mode, list of attributes, open, system, data; the
+ * data is Pia's (20 bytes, with the length of the rest at 12 and 16), then 31, the host's number and name. 0: it is not that. */
+#define DATA_VERSION 31
+static size_t host_at(const unsigned char *d, size_t n) {
+    uint32_t attributes, data, one, more;
+    uint16_t made;
+    if (n < 8) return 0;
+    memcpy(&attributes, d + 4, 4);
+    if (attributes > 64 || n < 17 + 4 * (size_t)attributes) return 0;
+    size_t at = 13 + 4 * (size_t)attributes;
+    memcpy(&data, d + at, 4);
+    at += 4;
+    if (data < 30 || data > n - at) return 0;
+    memcpy(&one, d + at + 12, 4); memcpy(&more, d + at + 16, 4); memcpy(&made, d + at + 20, 2);
+    return one >= 10 && (uint64_t)one + more + 20 == data && made == DATA_VERSION ? at + 22 : 0;
+}
+
 /* The answer to 52, and the same as an answer to 51 with the friends' arenas only: how long that is, 0 when it is not understood */
 static size_t cut_answer(const unsigned char *d, size_t n, const Known *who, int whos, unsigned char *to, size_t room, int *kept) {
     uint32_t sessions, length;
@@ -232,12 +251,14 @@ static size_t cut_answer(const unsigned char *d, size_t n, const Known *who, int
         memcpy(&gathering, d + at + 5, 4);
         at += k;
         if (!(k = part(d + at, n - at, &length))) return 0;
+        size_t contents = at + 5, host = host_at(d + contents, length);
         at += k;
         for (int w = 0; w < whos; w++) {
             if (who[w].arena != gathering) continue;   /* (two friends in one arena: an entry for each) */
             uint32_t whole = (uint32_t)(8 + at - from);
             if (room - end < 5 + (size_t)whole) return 0;
             to[end] = 0; memcpy(to + end + 1, &whole, 4); memcpy(to + end + 5, &who[w].id, 8); memcpy(to + end + 13, d + from, at - from);
+            if (host) memcpy(to + end + 13 + (contents - from) + host, &who[w].id, 8);
             end += 5 + (size_t)whole;
             ++*kept;
         }

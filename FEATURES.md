@@ -1,6 +1,10 @@
 # Features
 
-What OpenSmash Friends 3.4.0 can do. Everyone needs their own OpenSmash; some features need the same Friends version on both PCs.
+What OpenSmash Friends 3.5.0 can do. Everyone needs their own OpenSmash; some features need the same Friends version on both PCs.
+
+## New in 3.5.0
+- Mario Kart World: the same friends list. See who is playing, invite to a private room, join a friend's room. Needs the mod from https://github.com/mainandmeasure/mkw-friends. New, tested on one PC only.
+- Notices for invites, friends coming online and opened rooms, with sounds made on your PC from your own copy of the game.
 
 ## New in 3.4.0
 - Your friends list, invites, messages, voice and settings are in the game's own menus.

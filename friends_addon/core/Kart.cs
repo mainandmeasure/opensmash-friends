@@ -16,7 +16,12 @@ public sealed class Kart(string folder, Func<long> clock)
 {
     const int Limit = 16 * 1024;
     static readonly UTF8Encoding Utf8 = new(false, true);
-    public record Game(string Name, string Server, string Version, bool Room, string Exe);
+    /// <summary>Me, With: marks of this player and of the others in a matchmade lobby, where the server gives no voice; Me is "" anywhere else</summary>
+    public record Game(string Name, string Server, string Version, bool Room, string Exe, string Me = "", string With = "")
+    {
+        public bool Shares(string mark) => Me.Length == 16 && mark.Length == 16 && mark != Me && With.Split(',').Contains(mark);
+    }
+    static bool Mark(string s) => s.Length == 16 && s.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F');
     public record Player(bool Plays = false, bool Room = false, string Name = "");
     public record Request(string N, string To);
     public Game Current { get; private set; }
@@ -88,8 +93,10 @@ public sealed class Kart(string folder, Func<long> clock)
         var d = Read("game.txt", 10);
         if (d == null) return null;
         string Field(string key) => d.GetValueOrDefault(key, "");
+        string me = Field("me"), with = Field("with");
+        if (Field("room") == "1" || !Mark(me) || with.Length > 600 || !with.Split(',').All(Mark)) me = with = "";
         return new(Clean(Field("name")), Field("server"), Field("game"), Field("room") == "1",
-            Executable(Field("exe")) ? Field("exe") : "");
+            Executable(Field("exe")) ? Field("exe") : "", me, with);
     }
 
     public bool Poll()
@@ -213,6 +220,8 @@ public sealed partial class Engine
     readonly Dictionary<string,long> _kartStates = new();
     readonly Dictionary<string,(Friend Friend,string Code,long End)> _kartCards = new();
 
+    string _raceMe = "", _raceWith = "";   // the matchmade lobby that Mario Kart was in at the last look
+
     static bool Identify(Friend f)
     {
         if (Kart.Hex(f.KartId)) return false;
@@ -227,6 +236,7 @@ public sealed partial class Engine
     {
         if (_disposed || !_kart.Poll()) return;
         var g = _kart.Current;
+        if ((g?.Me ?? "") != _raceMe || (g?.With ?? "") != _raceWith) { (_raceMe, _raceWith) = (g?.Me ?? "", g?.With ?? ""); VoicePulse(true); }
         var ask = _kart.Take();
         if (g == null && _sentKart.Count == 0) return;
         bool changed = false;

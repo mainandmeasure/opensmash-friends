@@ -56,6 +56,16 @@ static class KartTests
             Game("KART1\ntime=9990\nname=a|\tb\nroom=1\nextra=1\nbad\n");
             Check(k.Current is { Room: true, Name: "ab" }, "fresh at 10, ignore unknown fields");
             const string id = "0123456789ABCDEF";
+            const string mine = "AAAAAAAAAAAAAAAA", ana = "BBBBBBBBBBBBBBBB", bo = "CCCCCCCCCCCCCCCC";
+            Game($"KART1\ntime={now}\nroom=0\nme={mine}\nwith={ana},{bo}\n");
+            Check(k.Current is { } race && race.Me == mine && race.Shares(ana) && race.Shares(bo) && !race.Shares(mine) && !race.Shares("DDDDDDDDDDDDDDDD") && !race.Shares(""), "who shares the race");
+            Game($"KART1\ntime={now}\nroom=1\nme={mine}\nwith={ana}\n");
+            Check(k.Current is { Me: "", With: "" }, "a friend room has the server's own voice");
+            Game($"KART1\ntime={now}\nroom=0\nme={mine}\nwith={ana},x\n");
+            Check(k.Current is { Me: "", With: "" }, "damaged marks are none");
+            Game($"KART1\ntime={now}\nroom=0\nme=short\nwith={ana}\n");
+            Check(k.Current is { Me: "" }, "a damaged own mark is none");
+            Game("KART1\ntime=9990\nname=a|\tb\nroom=1\nextra=1\nbad\n");
             void Ask(long at) => File.WriteAllText(FileOf("ask"), $"KART1\ntime={at}\nn={id}\nto={id}\n");
             Ask(now - 31);
             Check(k.Take() == null && !File.Exists(FileOf("ask")), "stale request consumed");
@@ -142,6 +152,38 @@ static class KartTests
             Receive(id); Receive(id); Receive("AAAAAAAAAAAAAAAA");
             Check(File.ReadAllLines(FileOf("told")).Length == 2 && shell.Got.Count == 0, "one invite, no card in Kart, retries and flood held");
             Check(Kart.Hex(friend.KartId) && Friends.Open(root).List.SingleOrDefault()?.KartId == friend.KartId, "opaque id saved");
+            // ---- voice in a race: with a confirmed friend of the same lobby, without Smash and without a room
+            object Do(string what, params object[] with) => typeof(Engine).GetMethods(flags).Single(m => m.Name == what && !m.IsStatic && m.GetParameters().Length == with.Length && m.GetParameters().Zip(with).All(x => x.First.ParameterType.IsInstanceOfType(x.Second))).Invoke(engine,with);
+            string Field(string what) => (string)typeof(Engine).GetField(what,flags).GetValue(engine);
+            void Race(string with) { File.WriteAllText(FileOf("game"), $"KART1\ntime={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}\nroom=0\n" + (with.Length > 0 ? $"me={mine}\nwith={with}\n" : "")); engine.PollKart(); }
+            bool Talks(out string secret)
+            {
+                var secrets = new Dictionary<IPEndPoint,string>();
+                bool yes = (bool)Do("Together", to, secrets);
+                secret = secrets.GetValueOrDefault(to, "");
+                return yes;
+            }
+            engine.Data.AutoVoice = true;
+            Race(ana + "," + bo);
+            Do("LookAtArena");
+            Check(Field("_arena") == mine && Field("_arenaKey").Length == 32, "the race is what friends are told");
+            Check(!Talks(out _), "a friend who said nothing is not heard");
+            string theirs = new string('1', 32);
+            Do("Arena", new Presence.Word(to,"arena","1111111111111111",ana + "|" + theirs));
+            Check(Talks(out string secret) && secret.StartsWith(mine + "|") && secret.Contains(theirs) && secret.Contains(Field("_arenaKey")), "a friend of the same race, a secret of both halves");
+            Do("Arena", new Presence.Word(to,"arena","2222222222222222","DDDDDDDDDDDDDDDD|" + theirs));
+            Check(!Talks(out _), "a friend in another race is not heard");
+            Do("Arena", new Presence.Word(to,"arena","3333333333333333",ana + "|" + theirs));
+            Race(bo);
+            Check(!Talks(out _), "a friend who left the race is not heard");
+            Race("");
+            Do("LookAtArena");
+            Check(Field("_arena") == "" && Field("_arenaKey") == "" && !Talks(out _), "out of the race nothing goes on");
+            engine.Data.AutoVoice = false;
+            Race(ana);
+            Do("LookAtArena");
+            Check(Field("_arena") == "", "voice turned off stays off");
+            engine.Data.AutoVoice = true;
             engine.Data.Block(friend.Name,friend.Code);
             engine.PollKart();
             Check(!File.ReadAllText(FileOf("friends")).Contains("friend=") && !File.ReadAllText(FileOf("told")).Contains("invite="), "blocked entry and pending invite excluded");

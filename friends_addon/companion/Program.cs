@@ -477,7 +477,7 @@ namespace OpenSmash.Launcher
             Card("added " + friend, friend, "added you", "You are on each other's friends list now", "OK", "REMOVE", Theme.Accent, Sounds.Request, 12,
                 word => { if (word == "open") ShowFriends(); else if (word == "no" && _engine.Data.Find(friend)?.Code == code) Send(new FriendsCommand { Op = "remove", Name = friend }); }, Face(friend));
         }
-        public void VoiceOn(bool arena) { if (GameChat.Smash() != 0) Over.Line("", (arena ? "🎤 Voice chat with your friends in this arena" : "🎤 Voice chat with your friends in this lobby") + ". Ctrl+Alt+V mutes you"); }
+        public void VoiceOn(bool arena) { if (GameChat.Smash() != 0) Over.Line("", (arena ? "🎤 Voice chat with your friends in this arena" : "🎤 Voice chat with your friends in this lobby")); }
         BugForm? _bugForm;
         public void WriteBug(string crash)
         {
@@ -821,7 +821,7 @@ namespace OpenSmash.Launcher
                             word => { if (word is "yes" or "no") Call(friend, word == "yes" ? "answercall" : "hang", number); else OpenChat(friend); }, Face(friend));
                     }
                 }
-                else if (game && state == CallState.On) Over.Line("", "📞 Voice chat with " + friend + ". Ctrl+Alt+V mutes you");
+                else if (game && state == CallState.On) Over.Line("", "📞 Voice chat with " + friend);
                 else if (game && state == CallState.None) Over.Line("", _engine.Talk.Message.Length > 0 ? _engine.Talk.Message : "The call ended.");
             }
             if (state == CallState.None && _engine.Talk.Message.Length > 0) _engine.Message = _engine.Talk.Message;

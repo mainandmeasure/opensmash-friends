@@ -206,7 +206,13 @@ namespace OpenSmash.FriendsCore
         public bool ArenaVoice(int game) => Group != null && _game is { HasExited: false } current && current.Id == game &&
             (_inArena || _private && _ours?.Pid == game && Friends.Arena(_voiceRoom));
 
-        bool _inArena;   // the running voice is an arena's
+        bool _inArena;   // the running voice is an arena's, or a race's
+
+        /// <summary>Mario Kart is in a matchmade lobby (and no Smash runs): friends in the same one talk as in an arena</summary>
+        bool Racing => _raceMe.Length > 0 && _kart.Running && _game is not { HasExited: false };
+        bool Underway => _game is { HasExited: false } || Racing;
+        /// <summary>that friend's PC says it plays: Smash by its own word, Mario Kart by Kart's</summary>
+        bool PlaysToo(Presence line, Friend f, IPEndPoint to) => Racing ? _kart.State(f.Code).Plays : line.StateOf(to.Address) is "hosting" or "playing";
 
         void SetVoiceRoom(string room)
         {
@@ -220,7 +226,7 @@ namespace OpenSmash.FriendsCore
             if (Environment.TickCount64 >= _roomsNext) { _roomsNext = Environment.TickCount64 + 1000; WatchRooms(); }
             if (Group == null) TurnOnVoice();
             if (Group is not { } group) return;
-            if (_presence == null || !Data.Online || !(_inArena ? _arena.Length > 0 : _private && _ours != null) || _game is not { HasExited: false })
+            if (_presence == null || !Data.Online || !(_inArena ? _arena.Length > 0 : _private && _ours != null) || !Underway)
             { LeaveVoice(); Changed(); return; }
             bool pulse = Environment.TickCount64 >= _pulse;
             if (!pulse && !immediate) return;
@@ -233,7 +239,7 @@ namespace OpenSmash.FriendsCore
             foreach (var f in Data.List)
                 if (f.By.Length == 0 && f.Seen != null && !Data.IsBlocked(f.Name) && f.Code.Length > 0 &&
                     !Data.BlockedAddress(f.Code) && AddressOf(f.Code, _port) is { } to &&
-                    _presence.StateOf(to.Address) is "hosting" or "playing" && (secrets == null || Together(to, secrets))) peers.TryAdd(to, f.Name);
+                    PlaysToo(_presence, f, to) && (secrets == null || Together(to, secrets))) peers.TryAdd(to, f.Name);
             if (secrets != null && peers.Count == 0) { LeaveVoice(); Changed(); return; }   // (nobody of theirs is in the arena any more: the microphone closes)
             group.Refresh(peers, pulse, secrets);
             string names = group.Names;
@@ -243,8 +249,8 @@ namespace OpenSmash.FriendsCore
         // Once the player has turned voice on it comes on by itself, in every lobby and arena with friends.
         void TurnOnVoice()
         {
-            if (!Data.AutoVoice || _presence == null || !Data.Online || _starting || Talk.State != CallState.None || Talk.Closed || _game is not { HasExited: false }) return;
-            if (_private && _ours != null) { if (_voiceId.Length > 0 && Environment.TickCount64 >= _voiceAgain) StartVoice(false); return; }
+            if (!Data.AutoVoice || _presence == null || !Data.Online || _starting || Talk.State != CallState.None || Talk.Closed || !Underway) return;
+            if (!Racing && _private && _ours != null) { if (_voiceId.Length > 0 && Environment.TickCount64 >= _voiceAgain) StartVoice(false); return; }
             LookAtArena();
             if (_arena.Length == 0 || Environment.TickCount64 < _voiceAgain) return;
             var secrets = new Dictionary<IPEndPoint,string>();
@@ -273,7 +279,7 @@ namespace OpenSmash.FriendsCore
         void LookAtArena()
         {
             uint now = !Data.AutoVoice || _private || _game is not { HasExited: false } ? 0 : _room;
-            string mark = now == 0 ? "" : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("OpenSmash Friends arena 1|" + GameStart.Setting(_root, "online_server.txt") + "|" + now)))[..16];
+            string mark = Racing && Data.AutoVoice ? _raceMe : now == 0 ? "" : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("OpenSmash Friends arena 1|" + GameStart.Setting(_root, "online_server.txt") + "|" + now)))[..16];
             if (mark != _arena)
             {
                 if (_inArena) LeaveVoice();
@@ -287,7 +293,7 @@ namespace OpenSmash.FriendsCore
             if (_arena.Length == 0 || _presence is not { } line) return;
             foreach (var f in Data.List)
                 if (f.By.Length == 0 && f.Seen != null && f.Code.Length > 0 && !Data.IsBlocked(f.Name) && !Data.BlockedAddress(f.Code) && AddressOf(f.Code, _port) is { } to
-                    && line.StateOf(to.Address) is "hosting" or "playing" && !(_arenaTold.TryGetValue(to.ToString(), out var at) && DateTime.UtcNow - at < TimeSpan.FromSeconds(40)))
+                    && PlaysToo(line, f, to) && !(_arenaTold.TryGetValue(to.ToString(), out var at) && DateTime.UtcNow - at < TimeSpan.FromSeconds(40)))
                 {
                     _arenaTold[to.ToString()] = DateTime.UtcNow;
                     string mine = _arena;
@@ -316,7 +322,8 @@ namespace OpenSmash.FriendsCore
             if (_arenaQuiet.ContainsKey(to.Address.ToString())) return false;
             if (_arena.Length == 0 || !_arenas.TryGetValue(to.Address.ToString(), out var they) || DateTime.UtcNow - they.At > TimeSpan.FromSeconds(100) || Elsewhere(to)) return false;
             // (the mark holds the text of the server setting, which two PCs can write differently: the same arena on the same server is as good)
-            if (they.Mark != _arena && !(Here is { Arena: not 0 } here && Data.List.Any(f => f.By.Length == 0 && f.Code.Length > 0 && to.Equals(AddressOf(f.Code, _port)) && There(f.Code) == here))) return false;
+            if (Racing) { if (_kart.Current?.Shares(they.Mark) != true) return false; }
+            else if (they.Mark != _arena && !(Here is { Arena: not 0 } here && Data.List.Any(f => f.By.Length == 0 && f.Code.Length > 0 && to.Equals(AddressOf(f.Code, _port)) && There(f.Code) == here))) return false;
             string mark = string.CompareOrdinal(_arena, they.Mark) < 0 ? _arena : they.Mark;
             bool first = string.CompareOrdinal(_arenaKey, they.Key) < 0;
             secrets[to] = mark + "|" + (first ? _arenaKey + they.Key : they.Key + _arenaKey);

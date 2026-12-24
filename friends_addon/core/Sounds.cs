@@ -15,14 +15,14 @@ namespace OpenSmash.FriendsCore
     public static class Sounds
     {
         /// <summary>what there are sounds for</summary>
-        public const string Invite = "invite", Online = "online", Message = "message", Call = "call", Request = "request", Info = "info";
-        const string Made = "1";   // (sounds.py's MADE)
+        public const string Invite = "invite", Online = "online", Message = "message", Call = "call", Request = "request", Info = "info", Select = "select", Back = "back";
+        const string Made = "2";   // (sounds.py's MADE)
 
         /// <summary>the file to play, "" for the one inside Friends: the player's own for this (invite.wav, invite.mp3), the player's
         /// own for everything (notify.wav, notify.mp3), then the games'</summary>
         public static string Find(string folder, string what)
         {
-            foreach (var name in new[] { what, "notify" })
+            foreach (var name in what is Select or Back ? new[] { what } : new[] { what, "notify" })
                 foreach (var kind in new[] { ".wav", ".mp3" })
                     if (Path.Combine(folder, name + kind) is var own && File.Exists(own)) return own;
             foreach (var name in what == Message ? new[] { "navi", what } : new[] { what })

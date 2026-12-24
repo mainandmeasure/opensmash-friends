@@ -43,11 +43,11 @@ static class P
         typing.GetType().GetMethod("Clear")!.Invoke(typing, null); add.Invoke(typing, new object[] { "a👩‍🚒" }); typing.GetType().GetMethod("Back")!.Invoke(typing, new object[] { false });
         check((string)typing.GetType().GetProperty("Text")!.GetValue(typing)! == "a", "Backspace takes a whole emoji");
         window.Close();
-        var over = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.GameChat", true)!, (Func<List<string>>)(() => new List<string> { "Alex", "Bo" }), (Action<string, string>)((_, _) => { }))!;
-        var lines = over.GetType().GetField("_lines", All)!.GetValue(over)!; lines.GetType().GetMethod("Add")!.Invoke(lines, new object[] { ("Alex", "you are so bad 😂💀", DateTime.MaxValue) }); lines.GetType().GetMethod("Add")!.Invoke(lines, new object[] { ("", "📞 Bo is calling: Ctrl+Alt+V answers", DateTime.MaxValue) });
-        var t2 = over.GetType().GetField("_typing", All)!.GetValue(over)!; add.Invoke(t2, new object[] { "catch this :boo" });
-        over.GetType().GetMethod("Snap", All)!.Invoke(over, new object[] { Path.Combine(folder, "over.png"), "Alex" }); over.Dispose();
-        check(File.Exists(Path.Combine(folder, "over.png")), "the messages over the game are drawn");
+        ChatLookTests.Run(check);
+        var over = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.GameChat", true)!, (Func<List<string>>)(() => new List<string> { "Alex", "Bo" }), (Action<string, string>)((_, _) => { }), (Func<string, (string, string)>)(f => (f == "Alex" ? "kirby" : "link", Environment.GetEnvironmentVariable("LOOKS_ROOT") ?? "")), "", (Action<string>)(_ => { }))!;
+        foreach (string state in new[] { "lines", "typing", "arrange", "stay-empty", "dots" }) over.GetType().GetMethod("Snap", All)!.Invoke(over, new object[] { Path.Combine(folder, "over_" + state + ".png"), state });
+        over.Dispose();
+        check(File.Exists(Path.Combine(folder, "over_lines.png")), "the messages over the game are drawn");
         var link = new Told { View = new FriendsView { ClipAsked = true, SteamAsked = true, State = FriendsState.Integrated, NetState = FriendsState.NetOk, Free = true, Online = true, Tray = true, Ports = true, Sound = true, GameChat = true, Version = "3.0.0", AutoUpdate = true, UpdateTo = "3.1.0", UpdateNotes = "Voice is clearer.", MyCode = "0FW00-28KKW", MyName = "Player", MyPicture = "mario", Friends = new()
         {
             new() { Name = "Alex", Picture = "mario", Code = "0FW00-28KKW", State = "ONLINE", Up = true, Unread = 2, Favorite = true, Detail = "0FW00-28KKW  ·  played 22 Dec 15:06  ·  3 days together" },
@@ -88,7 +88,7 @@ static class P
         void Ask() => typeof(Button).GetMethod("OnClick", All)!.Invoke(Its<Button>("key"), new object[] { EventArgs.Empty });
         Ask(); Press(Keys.LWin); Press(Keys.V); string held = Tuned(), says2 = Its<Button>("key").Text; Ask(); Press(Keys.Escape);
         check(chosen.SequenceEqual(new[] { "/" }) && heard && held == "150,60,80,86,0,1" && says2.EndsWith("HOLD V") && Tuned() == "150,60,80,0,0,1", "volumes, sensitivity and a key to hold are taken at once; Escape takes the key away " + held + " " + Tuned());
-        typeof(Control).GetMethod("CreateControl", All, new[] { typeof(bool) })!.Invoke(sound, new object[] { true }); using (var bmp = new Bitmap(sound.Width, sound.Height)) { using (var g = Graphics.FromImage(bmp)) g.Clear(sound.BackColor); foreach (Control c in sound.Controls[0].Controls) c.DrawToBitmap(bmp, c.Bounds); bmp.Save(Path.Combine(folder, "voice.png"), ImageFormat.Png); }
+        typeof(Control).GetMethod("CreateControl", All, new[] { typeof(bool) })!.Invoke(sound, new object[] { true }); using (var bmp = new Bitmap(sound.Width, sound.Height)) { using (var g = Graphics.FromImage(bmp)) g.Clear(sound.BackColor); sound.DrawToBitmap(bmp, new Rectangle(Point.Empty, bmp.Size)); bmp.Save(Path.Combine(folder, "voice.png"), ImageFormat.Png); }
         sound.Dispose();
         var form = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.PictureForm", true)!, All, null, new object[] { "mario", "Player", folder, 1f }, null)!;
         string tall = Path.Combine(folder, "tall.png");
@@ -113,7 +113,81 @@ static class P
         AssemblyLoadContext.Default.Resolving += (c, n) => File.Exists(Path.Combine(app, n.Name + ".dll")) ? c.LoadFromAssemblyPath(Path.Combine(app, n.Name + ".dll")) : null;
         var type = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(app, "OpenSmash.Friends.dll")).GetType("OpenSmash.Launcher.InviteCard", true)!;
         var before = GetForegroundWindow();
-        if (args.Length > 2 && args[2] == "looks") return Looks.Draw(type.Assembly, args[1]);
+        if (args.Length > 2 && args[2] == "peer")
+        {
+            var match = typeof(Engine).GetMethod("Opponent", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var peerOne = new Friend { Name = "P1", Code = new string('0', 9) + "1" };
+            var peerTwo = new Friend { Name = "P2", Code = new string('0', 9) + "2" };
+            string Peer() => (string)match.Invoke(null, [new[] { peerOne, peerTwo }, System.Net.IPAddress.Any.ToString()])!;
+            Check(Peer() == "", "Shared address hides opponent");
+            peerTwo.By = "test";
+            Check(Peer() == peerOne.Name, "Only one direct match");
+            peerOne.Code = "";
+            Check(Peer() == "", "No direct match");
+            return bad;
+        }
+        if (args.Length > 2 && args[2] == "hud")
+        {
+            const BindingFlags All = BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+            var log = new LobbyLog();
+            string file = Path.Combine(args[1], Path.GetRandomFileName());
+            try
+            {
+                File.WriteAllText(file, "[net] ping overlay: test pings P2 45\n");
+                Check(log.Read(file, 1, true) && log.Ping == 45, "Read match ping");
+                var cached = typeof(LobbyLog).GetField("Match", All)!;
+                cached.SetValue(log, (1, "P2"));
+                Check(log.Read(file, 1) && cached.GetValue(log) != null, "Keep opponent between log reads");
+                File.AppendAllText(file, "[rb] results: done\n");
+                Check(log.Read(file, 1, true) && log.Ping < 0, "Clear ping after results");
+                Check(cached.GetValue(log) == null, "Refresh opponent with log");
+            }
+            finally { File.Delete(file); }
+            var meter = new VoiceQueue();
+            meter.Measure(new short[320]);
+            Check(meter.Speaking == 0, "Silent samples");
+            meter.Measure(Enumerable.Repeat((short)-900, 320).ToArray());
+            Check(meter.Speaking == 900, "Speech level");
+            Thread.Sleep(300);
+            Check(meter.Speaking == 0, "Speech expires");
+            var hud = type.Assembly.GetType("OpenSmash.Launcher.GameHud", true)!;
+            string Link(int ping, int port) => (string)hud.GetMethod("Connection", All)!.Invoke(null, [ping, port])!;
+            Check(Link(-1, 0) == "" && Link(45, 1) == "45 ms   Open Port" && Link(-1, 2) == "Port closed", "Connection labels");
+            int pid = Environment.ProcessId;
+            using var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(@"Local\osf_hud_" + pid, 64 + 64 * 56 + 16 * (16 + 768 * 240 * 4));
+            using var view = map.CreateViewAccessor();
+            view.Write(0, 0x3248534F);
+            var rows = new List<(string, int)> { ("45 ms", 0), ("P2", 900) };
+            using var display = (IDisposable)Activator.CreateInstance(hud, args[1], true, (Func<int>)(() => pid),
+                (Func<string>)(() => "off"), (Action<string>)(_ => { }), (Func<bool>)(() => false),
+                (Func<int, bool, List<(string, int)>>)((_, _) => rows))!;
+            int Frame(int phase)
+            {
+                view.Write(20, phase);
+                hud.GetMethod("Tick", All)!.Invoke(display, null);
+                return view.ReadInt32(8);
+            }
+            Check(Frame(1) == 0 && Frame(2) == 3 && view.ReadSingle(64 + 112 + 16) == 30, "Fight only, two labels and level");
+            rows.Clear();
+            Check(Frame(2) == 0, "Clear empty frame");
+            rows.Add(("P2", 120));
+            Check(Frame(2) == 2 && Frame(3) == 0, "Clear at match end");
+            rows.Clear();
+            rows.Add(("You", -1));
+            rows.Add(("P2", 900));
+            int Image(int index) => view.ReadInt32(64 + index * 56 + 44);
+            Check(Frame(0) == 4 && Image(1) == 15 && Image(3) == 14, "Arena mute and speaking mic beside names");
+            int speaker = Image(2);
+            rows.RemoveAt(0);
+            Check(Frame(0) == 2 && Image(0) == speaker && Image(1) == 14, "Stable speaker after unmute");
+            rows[0] = ("P2", 0);
+            Check(Frame(0) == 0, "Silence is not mute");
+            rows.Clear();
+            Check(Frame(0) == 0, "Leave arena");
+            return bad;
+        }
+        if (args.Length > 2 && args[2] == "native") { NativeChecks.Run(type.Assembly, args[1], Check); return bad; }
+        if (args.Length > 2 && args[2] == "looks") return Looks.Draw(type.Assembly, args[1], args.Length > 3 && args[3] == "bugs");
         if (args.Length > 2) return Pictures(type.Assembly, args[1], Check);
         int joined = 0;
         Form Card(string who) { var f = (Form)Activator.CreateInstance(type, who, SystemIcons.Application, (Action)(() => joined++))!; f.FormClosed += (s, e) => f.Dispose(); f.Show(); Application.DoEvents(); return f; }
@@ -124,6 +198,8 @@ static class P
             Application.DoEvents();
         }
         bool Apart(params Form[] all) => all.SelectMany((a, i) => all.Skip(i + 1).Select(b => (a, b))).All(x => !x.a.Bounds.IntersectsWith(x.b.Bounds));
+        // These checks compare settled positions and immediate disposal. The live card animates both.
+        Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STILL", "1");
         Form a = Card("Alex"), b = Card("Bo"), c = Card("Cy");
         Check(Apart(a, b, c) && a.Bottom > b.Bottom && b.Bottom > c.Bottom, "three invites: three cards, one above the other");
         if (args.Length > 1) { using var bmp = new Bitmap(a.Width, a.Height); a.DrawToBitmap(bmp, new Rectangle(Point.Empty, a.Size)); bmp.Save(args[1], ImageFormat.Png); }
@@ -146,7 +222,8 @@ static class P
         var area = Screen.PrimaryScreen!.WorkingArea;
         Check(many.Count < 50 && Apart(many.ToArray()) && many.All(x => area.Contains(x.Bounds)), "as many as fit (" + many.Count + " here): all of them whole on the screen, and one more is not wanted");
         many[1].Close(); Check(Fits(), "one closed: there is room again"); foreach (var x in many) x.Close();
-        Check(Places(1040, 1f) == 6 && Places(1040, 1.5f) == 4 && Places(1040, 1.75f) == 3 && Places(100, 1f) == 0, "on a 1080 screen: 6 at 100 %, 4 at 150 %, 3 at 175 %");
+        Check(Places(1040, 1f) == 5 && Places(1040, 1.5f) == 3 && Places(1040, 1.75f) == 3 && Places(100, 1f) == 0
+            && Places(187, 1f) == 0 && Places(188, 1f) == 1 && Places(376, 1f) == 2, "172 high and 16 clear: 5 at 100 %, 3 at 150 %, 3 at 175 %, including exact fits");
 
         // ---- the page: a press is for the one it was drawn for
         var link = new Told(); string root = Path.Combine(Path.GetTempPath(), "friends window " + Guid.NewGuid().ToString("N")[..6]); Directory.CreateDirectory(root);
@@ -212,7 +289,9 @@ static class P
         Check(On("fr:addrecent") && On("fr:decline"), "friend request exposes ACCEPT and DECLINE actions");
         Down("fr:decline"); Up(At("fr:decline"));
         Check(link.Sent.Count == 1 && link.Sent[0] is { Op: "refuse", Name: "New friend", Code: "N-1", Id: "request-1" }, "DECLINE refuses the displayed friend request");
-        win.Dispose(); Directory.Delete(root, true);
+        win.Dispose();
+        NativeChecks.Run(type.Assembly, root, Check);
+        Directory.Delete(root, true);
         Console.WriteLine(bad == 0 ? "ALL PASS" : bad + " FAILED");
         return bad == 0 ? 0 : 1;
     }

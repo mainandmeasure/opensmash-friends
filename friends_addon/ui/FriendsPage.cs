@@ -33,28 +33,26 @@ namespace OpenSmash.Launcher
         void Back();
     }
 
-    sealed class FriendsPage
+    sealed partial class FriendsPage
     {
-        // (friends have large rows with their pictures; the other lists are lists)
-        // and a higher window shows more of them
-        int RowsShown => (_tab != 0 ? 7 : 4) + (int)(_more / RowH);
-        float RowH => _tab != 0 ? 52 : 91;
-        float ListH => RowsShown * RowH;
+        int RowsShown => Math.Max(1, (int)(ListH / (_tab != 0 ? 52 : 72)));   // (what PAGE DOWN goes by)
+        float ListH => 408 + _more;   // and a higher window shows more
         float _more;   // how much higher than 16:9 the window is, in the page's units
         readonly IFriendsHost _h;
         readonly IFriendsLink _link;
-        int _tab, _sel, _scroll;   // tab: 0 friends, 1 recent, 2 blocked, 3 Steam, 4 the game's settings
+        int _tab, _sel;   // tab: 0 friends, 1 recent, 2 blocked, 3 Steam, 4 the game's settings, 5 the switches
+        float _scroll;             // in the page's units
         string _chosen = "", _note = "";   // _chosen: who the row on the screen is, whatever place it has now
         int _answered;
-        bool _clipShown, _steamShown;
+        bool _steamShown;
 
-        public FriendsPage(IFriendsHost host, IFriendsLink link) { _h = host; _link = link; _press = Click; }
+        public FriendsPage(IFriendsHost host, IFriendsLink link) { _h = host; _link = link; _press = Click; _motion.Tick += (s, e) => Moved(); host.Window.Disposed += (s, e) => _motion.Dispose(); }
 
         FriendRow? _drawn;   // the chosen row as it was last on the screen: what ENTER is for. null: it was not on it
-        int _scrolled;       // how far the list was scrolled then
+        float _scrolled;       // how far the list was scrolled then
 
         // (the view can be replaced by a newer one at any moment, from another thread: whoever needs two things of it takes it once)
-        List<FriendRow> Rows(FriendsView? v = null) { v ??= _link.View; return _tab switch { 0 => v.Friends, 1 => v.Recent, 3 => v.Steam, 4 => new(), _ => v.Blocked }; }
+        List<FriendRow> Rows(FriendsView? v = null) { v ??= _link.View; return _tab switch { 0 => v.Friends, 1 => v.Recent, 3 => v.Steam, 4 or 5 => new(), _ => v.Blocked }; }
         const char Mark = '\u001f';
         string Who(FriendRow r) => _tab == 3 ? r.SteamId.ToString() : r.Name;
         // A button's or row's id holds whom it was drawn for: when the list changes between the press and the release, the
@@ -62,14 +60,16 @@ namespace OpenSmash.Launcher
         string For(string id, FriendRow r) => id + Mark + Who(r) + Mark + r.Code;
         static bool OtherRuns(FriendsView v) => v.Playing && v.Running.Length > 0 && (v.Running == "public") != v.Public;
         void Send(string op, string name = "", bool yes = false, string code = "", string note = "") => _link.Send(new FriendsCommand { Op = op, Name = name, Yes = yes, Code = code, Note = note });
-        bool Sure(string text) => MessageBox.Show(_h.Window, text, "OpenSmash", MessageBoxButtons.YesNo) == DialogResult.Yes;
+        bool Sure(string text) => Modern.Ask(_h.Window, "Are you sure?", text, "YES", "NO") == 0;
 
         /// <summary>null: closed without an answer, so it is asked again later</summary>
-        bool? Ask3(string text) => MessageBox.Show(_h.Window, text, "OpenSmash", MessageBoxButtons.YesNoCancel) switch { DialogResult.Yes => true, DialogResult.No => false, _ => null };
+        bool? Ask3(string text) => Modern.Ask(_h.Window, "OpenSmash Friends", text, "YES", "NO") switch { 0 => true, 1 => false, _ => null };
 
         public void Enter()
         {
-            _sel = _scroll = 0;
+            _sel = 0; _scroll = 0;
+            _cards.Clear();
+            _guide = 0;
             _chosen = _note = "";
             Send("enter");
         }
@@ -85,7 +85,7 @@ namespace OpenSmash.Launcher
                 var (yes, silence) = FriendsQuestion.Show(_h.Window, ask);
                 _link.Send(new FriendsCommand { Op = "answer", Id = ask.Id.ToString(), Yes = yes, Silence = silence });
             }
-            if (shown) { if (_link.View.GuideSeen) { AskClip(); AskSteam(); AskReport(); } _h.Redraw(); }
+            if (shown) { if (_link.View.GuideSeen) { AskSteam(); AskReport(); } _h.Redraw(); }
         }
 
         // Asked once, after that: nothing of the player's Steam list goes to anybody before.
@@ -115,15 +115,6 @@ namespace OpenSmash.Launcher
             }));
         }
 
-        // Asked once, the first time the page is opened.
-        void AskClip()
-        {
-            if (_clipShown || !_link.Connected || _link.View.ClipAsked || _link.View.State.Length == 0) return;
-            _clipShown = true;
-            _h.Window.BeginInvoke(new Action(() => Send("clipasked", "", Sure("Enable Smart Invites?\n\nWhile Friends is running, copying an OpenSmash invite shows a Join notification. "
-                + "The clipboard is checked on this PC only; other text is not saved or sent.\n\nWithout it you can still press Ctrl+Alt+J after copying an invite."))));
-        }
-
         float _s, _dy;   // the page's scale and how far down it starts: smaller than the window's where that is too narrow
 
         public void Paint(Graphics g, int W, int H)
@@ -151,9 +142,10 @@ namespace OpenSmash.Launcher
             {   // my own picture, beside the title: a click changes it
                 float px = x + 132 * s, size = 70 * s, top = 84 * s;
                 bool on = _h.Hover == "fr:picture";
-                Avatar.Draw(g, v.MyPicture, v.MyName, v.Root, px, top, size, true, on ? Theme.Accent : Theme.Text, _h.FB(32 * s, true), _h.A);
+                Avatar.Draw(g, v.MyPicture, v.MyName, v.Root, px, top, size, true, on ? Theme.Accent : Mood.Of(v.MyPlace), _h.FB(32 * s, true), _h.A);
                 FriendWords.Label(g, v.MyName.Length > 0 ? v.MyName : "You", _h.FB(19 * s, true), _h.A(Theme.Text), px + size + 12 * s, 100 * s, 24 * s, 240 * s);
-                Theme.Label(g, "CHANGE PICTURE", _h.FM(11 * s), _h.A(on ? Theme.Accent : Theme.Dim), px + size + 12 * s, 126 * s, 14 * s);
+                if (on) Theme.Label(g, "CHANGE PICTURE", _h.FM(11 * s), _h.A(Theme.Accent), px + size + 12 * s, 126 * s, 14 * s);
+                else FriendWords.Label(g, v.MyGame.Length > 0 ? v.MyGame : v.MyPlace switch { 0 or 1 => "Online", 2 => "Away  ·  Zzz", _ => "Hidden: ONLINE is off" }, _h.FB(14 * s, v.MyGame.Length > 0), _h.A(Mood.Of(v.MyPlace)), px + size + 12 * s, 124 * s, 18 * s, 240 * s);
                 Hit("fr:picture", px, top, size + 170 * s, size);
             }
 
@@ -167,10 +159,10 @@ namespace OpenSmash.Launcher
                 using var red = new Pen(_h.A(Theme.Accent), Math.Max(1, 2 * s));
                 g.DrawPath(red, edge);
             }
-            string[] tabs = { $"FRIENDS ({v.Friends.Count})", "RECENT PLAYERS", "BLOCKED", "STEAM FRIENDS", "BEST SETUP" };
+            string[] tabs = { $"FRIENDS ({v.Friends.Count})", "RECENT PLAYERS", "BLOCKED", "STEAM FRIENDS", "BEST SETUP", "SETTINGS" };
             for (int i = 0; i < tabs.Length; i++)
             {
-                float tw = (listW - 40 * s) / tabs.Length;
+                float tw = (listW - 10 * s * (tabs.Length - 1)) / tabs.Length;
                 FriendButton(g, "fr:tab:" + i, tabs[i], tx, y, tw, 32 * s, _tab == i);
                 tx += tw + 10 * s;
             }
@@ -181,70 +173,33 @@ namespace OpenSmash.Launcher
             int at = rows.FindIndex(r => Who(r) == _chosen);
             _sel = at >= 0 ? at : Math.Clamp(_sel, 0, Math.Max(0, rows.Count - 1));
             _chosen = rows.Count > 0 ? Who(rows[_sel]) : "";   // (the one shown first is chosen as if it had been clicked)
-            bool Seen() => rows.Count > 0 && _sel >= _scroll && _sel < _scroll + RowsShown;
-            if (_drawn != null && _scroll == _scrolled && !Seen()) _scroll = _sel < _scroll ? _sel : _sel - RowsShown + 1;   // (the list was sorted anew: the page goes along)
-            _scrolled = _scroll = Math.Clamp(_scroll, 0, Math.Max(0, rows.Count - RowsShown));
+            var all = Lay(rows);
+            float whole = all.Count == 0 ? 0 : all[^1].Y + all[^1].H - Gap, most = Math.Max(0, whole - ListH);
+            bool Seen() => rows.Count > 0 && Shown(Of(all, rows[_sel]));
+            if (_drawn != null && _scroll == _scrolled && rows.Count > 0 && !Seen())
+            {
+                Reveal(all, rows[_sel]);
+                _cards.Clear();   // The viewport jumped. Draw rows at their new positions before accepting input.
+            }
+            _scrolled = _scroll = Math.Clamp(_scroll, 0, most);
             _drawn = Seen() ? rows[_sel] : null;   // (scrolled away: nothing can be done with a row that is not on the screen)
             y = 208 * s;
-            float rh = ListH / RowsShown * s;
             if (_tab == 4) Settings(g, v, x, y, listW);
+            else if (_tab == 5) AllSwitches(g, v, x, y, listW);
             else if (rows.Count == 0)
                 Theme.DrawWrapped(g, _tab == 0 ? "No friends yet. Press ADD FRIEND and paste their code, or press COPY MY CODE and send them yours."
                     : _tab == 1 ? "People who join a private lobby you host, and matchmaking opponents, appear here after you play."
                     : _tab == 3 ? "No Steam friends found on this PC. Sign in to Steam, then press REFRESH."
                     : "Nobody is blocked.", _h.FB(15 * s), _h.A(Theme.Muted), x, y + 12 * s, listW, 60 * s);
-            for (int i = _scroll; i < rows.Count && i < _scroll + RowsShown; i++, y += rh)
-            {
-                var r = rows[i];
-                string id = For("fr:row", r);
-                bool sel = i == _sel;
-                using (var p = Theme.Para(x, y, listW, rh - 6 * s, 8 * s))
-                {
-                    using (var b = new SolidBrush(_h.A(sel ? Theme.Bg3 : Theme.Bg2))) g.FillPath(b, p);
-                    using var pen = new Pen(_h.A(sel || _h.Hover == id ? Theme.Accent : Theme.Line), Math.Max(1, s));
-                    g.DrawPath(pen, p);
-                }
-                bool big = _tab == 0;
-                float tall = rh - 6 * s, face = tall - 8 * s, mid = y + tall / 2;
-                float nameX = x + (big ? 28 * s + face : 20 * s), under = nameX;
-                if (big) Avatar.Draw(g, r.Picture, r.Name, v.Root, x + 14 * s, y + 4 * s, face, r.Up, r.Away ? Theme.Warn : r.Up ? Theme.Ready : Theme.Line, _h.FB(face * 0.5f, true), _h.A);
-                if (big && r.Up)
-                {
-                    var smooth = g.SmoothingMode;
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    using (var dot = new SolidBrush(_h.A(r.Away ? Theme.Warn : Theme.Ready))) g.FillEllipse(dot, nameX, mid - 17 * s, 11 * s, 11 * s);
-                    g.SmoothingMode = smooth;
-                    nameX += 18 * s;
-                }
-                Hit(id, x, y, listW, tall);
+            else PaintList(g, v, all, x, y, listW);
 
-                // the right end, one under the other: how they are, their reports, their Steam account
-                var ends = new List<(string Text, Color Ink, string Id)>();
-                if (big && r.Code.Length > 0 || _tab == 3 && r.State.Length > 0) ends.Add((r.State, r.Away ? Theme.Warn : r.Up ? Theme.Ready : Theme.Dim, ""));
-                if (big && r.Report.Length > 0) ends.Add((r.Report, r.ReportBad ? Theme.Warn : r.ReportOpens ? Theme.Ready : Theme.Dim, r.ReportOpens ? For("fr:report", r) : ""));
-                if (big && r.SteamAsk.Length > 0) ends.Add(("CONFIRM STEAM ACCOUNT", Theme.Accent, For("fr:steamis:" + r.SteamAsk, r)));
-                else if (big && r.AddSteam) ends.Add(("ADD ON STEAM", Theme.Accent, For("fr:steamadd", r)));
-                float right = ends.Count == 0 ? 0 : ends.Max(e => Theme.TextWidth(g, e.Text, _h.FM(12 * s, true), 1 * s)) + 16 * s;
-                string unread = r.Unread > 0 ? $"  ({r.Unread} new)" : "";
-                var nameFont = _h.FB((big ? 22 : 16) * s, true);
-                float room = x + listW - 20 * s - right - nameX;
-                FriendWords.Label(g, FriendWords.Fit(g, (r.Favorite ? "★ " : "") + r.Name, nameFont, room - FriendWords.Width(g, unread, nameFont)) + unread, nameFont, _h.A(Theme.Text), nameX, mid - (big ? 26 : 19) * s, (big ? 28 : 20) * s, room);
-                FriendWords.Label(g, r.Detail, _h.FM((big ? 12 : 11) * s), _h.A(big ? Theme.Muted : Theme.Dim), under, mid + (big ? 8 : 3) * s, 16 * s, x + listW - 20 * s - right - under);
-                float line = 20 * s, ey = mid - ends.Count * line / 2;
-                foreach (var (text, ink, press) in ends)
-                {
-                    Theme.Label(g, text, _h.FM(12 * s, true), _h.A(press.Length > 0 && _h.Hover == press ? Theme.Text : ink), x, ey, line, 1 * s, StringAlignment.Far, listW - 20 * s);
-                    if (press.Length > 0) Hit(press, x + listW - 220 * s, ey, 208 * s, line);
-                    ey += line;
-                }
-            }
-
-            if (rows.Count > RowsShown && _tab != 4)   // (there are more: how many, and where one is)
+            if (most > 0)   // (there are more: how many, and where one is)
             {
-                float top = 208 * s, all = ListH * s - 6 * s, thumb = Math.Max(28 * s, all * RowsShown / rows.Count), at2 = top + (all - thumb) * _scroll / (rows.Count - RowsShown);
-                using (var track = new SolidBrush(_h.A(Theme.Line))) g.FillRectangle(track, x + listW + 8 * s, top, 6 * s, all);
+                float top = 208 * s, high = ListH * s, thumb = Math.Max(28 * s, high * ListH / whole), at2 = top + (high - thumb) * _scroll / most;
+                using (var track = new SolidBrush(_h.A(Theme.Line))) g.FillRectangle(track, x + listW + 8 * s, top, 6 * s, high);
                 using (var mark = new SolidBrush(_h.A(Theme.Muted))) g.FillRectangle(mark, x + listW + 8 * s, at2, 6 * s, thumb);
-                Theme.Label(g, $"{_scroll + 1}-{Math.Min(rows.Count, _scroll + RowsShown)} OF {rows.Count}", _h.FM(11 * s, true), _h.A(Theme.Muted), x, 208 * s + ListH * s + 44 * s, 14 * s, 0.6f * s, StringAlignment.Far, listW);
+                var seen = all.Where(Shown).Select(a => rows.IndexOf(a.Row!)).ToList();
+                if (seen.Count > 0) Theme.Label(g, $"{seen.Min() + 1}-{seen.Max() + 1} OF {rows.Count}", _h.FM(11 * s, true), _h.A(Theme.Muted), x, 208 * s + ListH * s + 44 * s, 14 * s, 0.6f * s, StringAlignment.Far, listW);
             }
 
             // what to do with the chosen row
@@ -265,18 +220,10 @@ namespace OpenSmash.Launcher
             if (_tab == 3 && v.SteamHow.Length > 0) Theme.DrawWrapped(g, v.SteamHow, _h.FB(14 * s), _h.A(Theme.Warn), x, 208 * s + ListH * s + 46 * s, listW, 44 * s);
             else if (v.LastMatch.Length > 0 && _tab != 4) Theme.Label(g, v.LastMatch, _h.FM(11 * s), _h.A(Theme.Dim), x, 208 * s + ListH * s + 44 * s, 14 * s);
 
-            if (_tab == 0 && v.Version.Length > 0)
-            {
-                FriendButton(g, "fr:reportcopy", "COPY REPORT", x, 208 * s + ListH * s + 66 * s, 122 * s, 28 * s, false);
-                FriendButton(g, "fr:logs", v.Logs ? "SESSION LOGS: ON" : "SESSION LOGS: OFF", x + 552 * s, 208 * s + ListH * s + 66 * s, 160 * s, 28 * s, false);
-                FriendButton(g, "fr:collect", v.Collect ? "FRIENDS' REPORTS: ON" : "FRIENDS' REPORTS: OFF", x + 132 * s, 208 * s + ListH * s + 66 * s, 190 * s, 28 * s, false);
-                if (_drawn is { Sends.Length: > 0 } them) FriendButton(g, For("fr:reports:" + them.Sends, them), them.Sends == "yes" ? "SEND THEM REPORTS: ON" : "SEND THEM REPORTS: OFF", x + 332 * s, 208 * s + ListH * s + 66 * s, 210 * s, 28 * s, false);
-            }
-
             // the right column: the private lobby and invites
             bool full = OtherRuns(v) && v.InviteId.Length > 0 && v.CanAgain;   // (every button at once: closer together, so the note stays on the page)
-            float py = 160 * s, ph = (full ? 25 : 29) * s, step = (full ? 28 : 33) * s;
-            void Head(string t) { FriendWords.Label(g, t, _h.FM(12 * s, true), _h.A(Theme.Accent), panelX, py, 16 * s, panelW); py += (full ? 18 : 20) * s; }
+            float py = 160 * s, ph = (full ? 32 : 36) * s, step = (full ? 37 : 42) * s;
+            void Head(string t) { FriendWords.Label(g, t, _h.FM(12 * s, true), _h.A(Theme.Accent), panelX, py, 16 * s, panelW); py += (full ? 19 : 22) * s; }
             void Button(string id, string label, bool primary = false) { FriendButton(g, id, label, panelX, py, panelW, ph, primary); py += step; }
             void Pair(string id1, string label1, string id2, string label2, bool first = false)
             {
@@ -299,38 +246,13 @@ namespace OpenSmash.Launcher
             Button("fr:host:" + mode, v.Public ? "HOST PUBLIC LOBBY" : "HOST PRIVATE LOBBY", true);
             if (OtherRuns(v)) Button("fr:rehost:" + mode, "CLOSE + REHOST AS " + (v.Public ? "PUBLIC" : "PRIVATE"));
             if (v.InviteId.Length > 0) Button("fr:accept:" + v.InviteId, "JOIN " + FriendWords.Fit(g, FriendWords.Plain(v.InviteFrom).ToUpperInvariant(), _h.FB(12 * s, true), 150 * s, 1.2f * s) + "'S LOBBY", true);
-            Pair("fr:paste", "JOIN COPIED INVITE", "fr:openlobby", v.OpenLobby ? "FRIENDS CAN JOIN: ON" : "FRIENDS CAN JOIN: OFF");
+            Pair("fr:paste", "JOIN COPIED INVITE", "fr:vis:" + mode, v.Public ? "MAKE PRIVATE" : "MAKE PUBLIC");
             if (v.CanAgain) Button(v.LastHost ? "fr:again:" + mode : "fr:again:rejoin", v.LastHost ? "HOST AGAIN" : "REJOIN LAST LOBBY");
-            if (v.Public) Button("fr:vis:" + mode, "MAKE PRIVATE");
-            else Pair("fr:vis:" + mode, "MAKE PUBLIC", "fr:mods", v.Mods ? "MOD FIGHTERS: ON" : "MOD FIGHTERS: OFF");
-            Head("INVITE");
-            {
-                float third = (panelW - 16 * s) / 3;
-                FriendButton(g, "fr:discord", "DISCORD", panelX, py, third, ph, false);
-                FriendButton(g, "fr:steam", "STEAM", panelX + third + 8 * s, py, third, ph, false);
-                FriendButton(g, "fr:test", "TEST PORTS", panelX + 2 * (third + 8 * s), py, third, ph, false);
-                py += step;
-            }
-            Head("LIST");
-            Pair("fr:add", "ADD FRIEND", "fr:mine", "COPY MY CODE");
-            {
-                float third = (panelW - 16 * s) / 3;
-                FriendButton(g, "fr:export", "COPY LIST", panelX, py, third, ph, false);
-                FriendButton(g, "fr:import", "PASTE LIST", panelX + third + 8 * s, py, third, ph, false);
-                FriendButton(g, "fr:refresh", "REFRESH", panelX + 2 * (third + 8 * s), py, third, ph, false);
-                py += step;
-                FriendButton(g, "fr:online", v.Online ? "ONLINE: ON" : "ONLINE: OFF", panelX, py, third, ph, false);
-                FriendButton(g, "fr:tray", v.Tray ? "TRAY: ON" : "TRAY: OFF", panelX + third + 8 * s, py, third, ph, false);
-                FriendButton(g, "fr:clip", v.Clip ? "CLIP: ON" : "CLIP: OFF", panelX + 2 * (third + 8 * s), py, third, ph, false);
-                py += step;
-                FriendButton(g, "fr:ports", v.Ports ? "PORTS: ON" : "PORTS: OFF", panelX, py, third, ph, false);
-                FriendButton(g, "fr:sound", v.Sound ? "SOUND: ON" : "SOUND: OFF", panelX + third + 8 * s, py, third, ph, false);
-                FriendButton(g, "fr:gamechat", v.GameChat ? "CHAT: ON" : "CHAT: OFF", panelX + 2 * (third + 8 * s), py, third, ph, false);
-                py += step;
-            }
-
-            if (v.Version.Length > 0) Pair("fr:update", v.Update switch { "checking" => "CHECKING...", "loading" => "LOADING " + v.UpdatePercent + "%", "installing" => "INSTALLING...", _ => v.UpdateTo.Length > 0 ? "UPDATE TO " + v.UpdateTo : "CHECK FOR UPDATES" },
-                "fr:autoupdate", v.AutoUpdate ? "AUTO UPDATE: ON" : "AUTO UPDATE: OFF", v.UpdateTo.Length > 0 && v.Update.Length == 0);
+            Head("INVITE THROUGH");
+            Pair("fr:discord", "DISCORD", "fr:steam", "STEAM");
+            Head("NEW FRIENDS");
+            Pair("fr:mine", "COPY MY CODE", "fr:add", "ADD FRIEND");
+            if (v.UpdateTo.Length > 0 || v.Update.Length > 0) Button("fr:update", v.Update switch { "checking" => "CHECKING...", "loading" => "LOADING " + v.UpdatePercent + "%", "installing" => "INSTALLING...", _ => "UPDATE TO " + v.UpdateTo }, v.Update.Length == 0);
 
             string says = _note.Length > 0 ? _note : v.Message;
             string Why(string what, string why) => what + (why.Length > 0 ? ": " + why : "") + ". ";
@@ -342,6 +264,7 @@ namespace OpenSmash.Launcher
                 : OtherRuns(v) ? "The lobby running now is " + v.Running.ToUpperInvariant() + ". Close the game to change it."
                 : doubt ? doubts.Trim()
                 : v.NetState == FriendsState.Checking ? v.NetState + "..."
+                : !v.Public && v.Ports && v.Router is "None" or "Taken" or "Shared" ? RouterStatus(v)
                 : v.Public ? "Public: anyone in the online lobby can see and join your room. Relayed by the server, so it can lag more."
                 : v.Mods ? "Private, with HewDraw Remix: every fighter is changed. Whoever joins gets the same mods by themselves."
                 : "Private: only people with your invite can join. " + (v.MyCode.Length > 0 ? "Code " + v.MyCode + " holds your IP address." : "");
@@ -365,6 +288,7 @@ namespace OpenSmash.Launcher
             "fr:paste" => "Copy an invite first, then press this.",
             "fr:refresh" => "Looks again who is there.",
             "fr:picture" => "Change the picture your friends see.",
+            "fr:bugform" => "Tell the maker what went wrong, with pictures if you like. The logs of the last game go along.",
             "fr:reportcopy" => "Copies a short report about problems, to read or send.",
             "fr:collect" => "Get reports from friends who have problems.",
             "fr:reports:yes" or "fr:reports:no" or "fr:reports:asked" => "Reports of this PC's problems, for that friend.",
@@ -427,6 +351,7 @@ namespace OpenSmash.Launcher
             if (row.SteamAsk.Length > 0) all.Add(("fr:steamis:" + row.SteamAsk, "CONFIRM STEAM ACCOUNT"));
             else if (row.AddSteam) all.Add(("fr:steamadd", "ADD ON STEAM"));
             if (row.ReportOpens) all.Add(("fr:report", "LOOK AT THEIR REPORT"));
+            if (row.Sends.Length > 0) all.Add(("fr:reports:" + row.Sends, row.Sends == "yes" ? "STOP SENDING THEM REPORTS" : "SEND THEM REPORTS"));
             all.Add(("", ""));
             all.Add(("fr:remove", "REMOVE FRIEND"));
             all.Add(("fr:block", "BLOCK"));
@@ -441,13 +366,14 @@ namespace OpenSmash.Launcher
             Click(For("fr:row", row));
             float s = _h.S;
             _menu?.Dispose();
-            var menu = _menu = new ContextMenuStrip { ShowImageMargin = false, Renderer = new Dark(), BackColor = Theme.Bg2, ForeColor = Theme.Text, Font = _h.FB(14 * s, true), Padding = new Padding((int)(3 * s)) };
+            var menu = _menu = new ContextMenuStrip { Font = _h.FB(14 * s, true) };
+            MenuLook.Dress(menu, s);
             menu.Items.Add(new ToolStripLabel(row.Name) { ForeColor = Theme.Accent, Padding = new Padding(0, (int)(4 * s), 0, (int)(4 * s)) });
             foreach (var (what, label) in Choices(row))
             {
                 if (what.Length == 0) { menu.Items.Add(new ToolStripSeparator()); continue; }
                 string press = For(what, row);   // (whom it was opened for: when the list changes meanwhile nothing is done)
-                menu.Items.Add(new ToolStripMenuItem(label.Replace("&", "&&"), null, (_, _) => _h.Window.BeginInvoke(new Action(() => _press(press)))) { ForeColor = Theme.Text, Padding = new Padding(0, (int)(4 * s), 0, (int)(4 * s)) });
+                menu.Items.Add(new ToolStripMenuItem(label.Replace("&", "&&"), null, (_, _) => _h.Window.BeginInvoke(new Action(() => _press(press)))) { ForeColor = Theme.Text, Padding = new Padding(0, (int)(4 * s), 0, (int)(4 * s)), Tag = what is "fr:remove" or "fr:block" ? "bad" : null });
             }
             menu.Show(screen);
             return true;
@@ -456,58 +382,7 @@ namespace OpenSmash.Launcher
         public Func<string, bool> Press { set => _press = value; }
         Func<string, bool> _press;
 
-        sealed class Dark : ToolStripProfessionalRenderer
-        {
-            sealed class Inks : ProfessionalColorTable
-            {
-                public override Color ToolStripDropDownBackground => Theme.Bg2;
-                public override Color MenuBorder => Theme.Accent;
-                public override Color MenuItemBorder => Theme.Accent2;
-                public override Color MenuItemSelected => Theme.Accent2;
-                public override Color SeparatorDark => Color.FromArgb(60, 60, 64);
-                public override Color SeparatorLight => Theme.Bg2;
-            }
-            public Dark() : base(new Inks()) => RoundedEdges = false;
-        }
-
         // ---- the first start: four short steps, once. HOW IT WORKS shows them again
-
-        int _guide;   // the step, 0: not asked for
-        void Guide(Graphics g, FriendsView v, float x, float w)
-        {
-            float s = _s, y = 178 * s;
-            int step = Math.Clamp(_guide, 1, 4);
-            var (title, text) = step switch
-            {
-                1 => ("VOICE CHAT", "Talk with your friends in every private lobby and arena. In a fight you hear them from where they are: quieter far away, and the closer they get to the edge the higher their voice.\n\nTurn it on once. From then on it starts by itself whenever friends are with you, and your microphone is closed again when you leave. Only friends on your list hear you."),
-                2 => ("ADD YOUR FRIENDS", "Press COPY MY CODE and send it to a friend, or press ADD FRIEND when you have copied theirs. One of you is enough: both of you are on each other's list then.\n\nThe code holds your IP address, so give it to friends only. After that nobody types an address or a room any more: INVITE opens a lobby and tells them, JOIN LOBBY gets you into theirs."),
-                3 => ("IN THE GAME", "You never have to leave Smash:\n\nBoth sticks pressed (or F10) opens your friends in the game: join, invite, message, voice, settings.\nENTER writes a message while you play.\nCtrl+Alt+V mutes you, and answers a call."),
-                _ => ("SESSION LOGS", "After each game a short log goes from this PC to the maker of Friends, so that what goes wrong gets repaired. It has versions, settings, ports, how the match ran, and error lines.\n\nNever in it: messages, voice, names, IP addresses, codes or accounts. It goes by itself, straight to their PC when they are on your friends list, and to nobody else. You can turn it off here, or at any time later."),
-            };
-            using (var p = Theme.Para(x, y, w, 430 * s, 14 * s))
-            {
-                using (var b = new SolidBrush(_h.A(Theme.Bg2))) g.FillPath(b, p);
-                using var pen = new Pen(_h.A(Theme.Accent), Math.Max(1, 2 * s));
-                g.DrawPath(pen, p);
-            }
-            float tx = x + 48 * s, tw = w - 96 * s;
-            Theme.Label(g, $"STEP {step} OF 4", _h.FM(13 * s, true), _h.A(Theme.Accent), tx, y + 28 * s, 18 * s, 1 * s);
-            Theme.Label(g, title, _h.FD(40 * s), _h.A(Theme.Text), tx, y + 52 * s, 48 * s, 0.6f * s);
-            Theme.DrawWrapped(g, text, _h.FB(19 * s), _h.A(Theme.Text), tx, y + 118 * s, tw, 200 * s);
-            float by = y + 330 * s, bh = 46 * s, bw = 230 * s, bx = tx;
-            void One(string id, string label, bool primary) { FriendButton(g, id, label, bx, by, bw, bh, primary); bx += bw + 14 * s; }
-            if (step == 1) { One("fr:voiceauto:" + (v.AutoVoice ? "off" : "on"), v.AutoVoice ? "VOICE CHAT: ON" : "TURN VOICE CHAT ON", !v.AutoVoice); One("fr:voice", "MICROPHONE + SPEAKERS", false); }
-            else if (step == 2) { One("fr:mine", "COPY MY CODE", true); One("fr:add", "ADD FRIEND", false); One("fr:clip", v.Clip ? "OFFER COPIED INVITES: ON" : "OFFER COPIED INVITES: OFF", false); if (v.Steam.Count > 0) One("fr:steamfind", v.SteamFind ? "STEAM FRIENDS TOO: ON" : "STEAM FRIENDS TOO: OFF", false); }
-            else if (step == 4) One("fr:logs", v.Logs ? "SESSION LOGS: ON" : "SESSION LOGS: OFF", false);
-            if (step == 2) Theme.DrawWrapped(g, "OFFER COPIED INVITES looks at the clipboard on this PC for invites only."
-                + (v.Steam.Count > 0 ? " STEAM FRIENDS TOO adds Steam friends who have this add-on; friends on your Steam list are told which accounts are on it." : ""), _h.FB(13 * s), _h.A(Theme.Muted), tx, by + 56 * s, tw, 36 * s);
-            string said = _note.Length > 0 ? _note : v.Message;
-            if (said.Length > 0) Theme.DrawWrapped(g, said, _h.FB(15 * s), _h.A(Theme.Warn), x, y + 494 * s, w, 40 * s);
-            by = y + 442 * s; bw = 150 * s; bh = 40 * s; bx = x;
-            if (step > 1) One("fr:guide:" + (step - 1), "BACK A STEP", false);
-            bx = x + w - bw;
-            One(step < 4 ? "fr:guide:" + (step + 1) : "fr:guide:0", step < 4 ? "NEXT" : "DONE", true);
-        }
 
         void FriendButton(Graphics g, string id, string label, float x, float y, float w, float h, bool primary)
         {
@@ -521,13 +396,12 @@ namespace OpenSmash.Launcher
 
         public void Key(KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Escape) _h.Back();
+            if (e.KeyCode == Keys.Escape) Leave();
             else if (e.KeyCode is Keys.Up or Keys.Down or Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End)
             {
                 int far = e.KeyCode switch { Keys.Up => -1, Keys.Down => 1, Keys.PageUp => -RowsShown, Keys.PageDown => RowsShown, Keys.Home => -10000, _ => 10000 };
                 Choose(Math.Clamp(_sel + far, 0, Math.Max(0, Rows().Count - 1)));
-                if (_sel < _scroll) _scroll = _sel;
-                if (_sel >= _scroll + RowsShown) _scroll = _sel - RowsShown + 1;
+                if (Rows() is { Count: > 0 } now) Reveal(Lay(now), now[Math.Min(_sel, now.Count - 1)]);
                 _h.Redraw();
                 _h.Window.Update();   // (at once: ENTER right after this is for the row now marked)
             }
@@ -535,11 +409,11 @@ namespace OpenSmash.Launcher
             else if (e.KeyCode == Keys.Enter && (_tab == 0 || _tab == 3) && _drawn != null && Who(_drawn) == _chosen) Click(For(_tab == 0 ? "fr:join" : _drawn.State.Length == 0 ? "fr:sadd" : "fr:sinvite", _drawn));
         }
 
-        public void Wheel(int delta) { _scroll -= Math.Sign(delta); _h.Redraw(); }
+        public void Wheel(int delta) { _scroll -= Math.Sign(delta) * 60; _h.Redraw(); }
 
         void Choose(int row) { var r = Rows(); _sel = row; _chosen = row >= 0 && row < r.Count ? Who(r[row]) : ""; }
 
-        void Tab(int tab) { _tab = tab; _scroll = _sel = 0; _chosen = ""; _drawn = null; }
+        void Tab(int tab) { _tab = tab; _scroll = _sel = 0; _cards.Clear(); _chosen = ""; _drawn = null; }
 
         // claim: the Steam account comes from a friend code. Nobody has said that it is theirs, and it goes with the code's address only
         void Edit(string title, FriendRow row, bool add, bool claim = false)
@@ -550,7 +424,7 @@ namespace OpenSmash.Launcher
             var others = _link.View.Friends.Where(f => f.Name != old).ToList();
             if (others.Any(f => string.Equals(f.Name, dialog.FriendName, StringComparison.OrdinalIgnoreCase)))
             {
-                UiLocale.Message("You already have a friend with that name.", "OpenSmash");
+                Modern.Tell(_h.Window, "You already have a friend with that name.");
                 return;
             }
             if (dialog.Code.Length > 0 && others.FirstOrDefault(f => f.Code == dialog.Code) is { } same && !Sure($"{same.Name} already has that address. Save anyway?")) return;
@@ -592,7 +466,7 @@ namespace OpenSmash.Launcher
             else if (id.Split(':') is [_, "tune", var key, var had]) Send("tune", key, note: had);
             else if (id.StartsWith("fr:tunebest:")) Send("tunebest", id[12..].Split(':')[0], note: id[(id.IndexOf(':', 12) + 1)..]);   // (the press is for what the page showed)
             else if (id == "fr:tunescan") Send("tunescan");
-            else if (id.StartsWith("fr:guide:")) { _guide = id[9] - '0'; if (_guide == 0) { if (!_link.View.GuideSeen) Send("guide"); } }
+            else if (id.StartsWith("fr:guide:")) { _guide = id[9] - '0'; if (_guide == 0) { if (!_link.View.GuideSeen) Send("guide", yes: !_noSteam); } }
             else if (id.StartsWith("fr:voiceauto:")) Send("voiceauto", "", id.EndsWith(":on"));
             else if (id == "fr:row") { _sel = rows.IndexOf(row!); _chosen = Who(row!); }
             else if (id.Split(':') is [_, "answer" or "hang", var call]) { if (row != null) _link.Send(new FriendsCommand { Op = id.Split(':')[1] == "answer" ? "answercall" : "hang", Name = name, Id = call }); }
@@ -607,7 +481,8 @@ namespace OpenSmash.Launcher
             else if (id.Split(':') is [_, "host" or "rehost" or "vis" or "again", var shown]) Send(id.Split(':')[1] is "vis" ? "visibility" : id.Split(':')[1], note: shown);
             else switch (id)
             {
-                case "fr:back": _h.Back(); break;
+                case "fr:back": Leave(); break;
+                case "fr:guidesteam": if (_link.View.SteamAsked) goto case "fr:steamfind"; _noSteam = !_noSteam; break;
                 case "fr:add":
                     var (theirs, card, steam) = ("", "", 0UL);   // (a friend's code that was copied is filled in)
                     try { if (Clipboard.ContainsText()) (theirs, card, steam) = Friends.ReadCard(Clipboard.GetText()); } catch (System.Runtime.InteropServices.ExternalException) { }
@@ -668,8 +543,8 @@ namespace OpenSmash.Launcher
                     break;
                 case "fr:steam": Tab(3); _note = "Pick a friend. INVITE is for the lobby, ADD FRIEND for becoming friends here."; break;
                 case "fr:export":
-                    var include = MessageBox.Show(_h.Window, "Include IP addresses and private notes? No copies names only.", "OpenSmash", MessageBoxButtons.YesNoCancel);
-                    if (include != DialogResult.Cancel) Send("export", "", include == DialogResult.Yes);
+                    int include = Modern.Ask(_h.Window, "Copy my list", "Include IP addresses and private notes?", "INCLUDE THEM", "NAMES ONLY");
+                    if (include >= 0) Send("export", "", include == 0);
                     break;
                 case "fr:refresh": Send("enter", "", true); break;
                 case "fr:fav": Send("favorite", name); break;
@@ -677,7 +552,7 @@ namespace OpenSmash.Launcher
                 case "fr:report": case "fr:chat": case "fr:call": if (row != null) Send(id[3..], name); break;
                 case "fr:decline": if (row != null) _link.Send(new FriendsCommand { Op = "refuse", Name = name, Code = row.Code, Id = row.Ask }); break;
                 case "fr:join": case "fr:invite": case "fr:forget": case "fr:unblock": if (row != null) Send(id[3..], name, code: code.Length > 0 ? code : FriendsCommand.NoCode); break;
-                case "fr:funny": case "fr:openlobby": case "fr:logs": case "fr:voice": case "fr:reportcopy": case "fr:mine": case "fr:online": case "fr:tray": case "fr:clip": case "fr:paste": case "fr:test": case "fr:discord": case "fr:import": case "fr:ports": case "fr:sound": case "fr:gamechat":
+                case "fr:soundtest": case "fr:onlinenotes": case "fr:tellgame": case "fr:funny": case "fr:openlobby": case "fr:logs": case "fr:voice": case "fr:reportcopy": case "fr:bugform": case "fr:mine": case "fr:online": case "fr:tray": case "fr:clip": case "fr:paste": case "fr:test": case "fr:discord": case "fr:import": case "fr:ports": case "fr:sound": case "fr:gamechat":
                     Send(id[3..]); break;
             }
             _h.Redraw();
@@ -689,14 +564,9 @@ namespace OpenSmash.Launcher
     {
         public static (bool Yes, bool Silence) Show(IWin32Window? owner, FriendsAsk ask)
         {
-            var yes = new TaskDialogButton(ask.Yes);
-            var no = new TaskDialogButton(ask.No);
-            var silence = ask.CanSilence ? new TaskDialogVerificationCheckBox("Don't warn me again") : null;
             var parts = ask.Text.Split("\n\n", 2);
-            var page = new TaskDialogPage { Caption = "OpenSmash", Heading = parts[0], Text = parts.Length > 1 ? parts[1] : "", Icon = TaskDialogIcon.Warning, Buttons = { yes, no }, DefaultButton = no, AllowCancel = true };
-            if (silence != null) page.Verification = silence;
-            bool go = (owner != null ? TaskDialog.ShowDialog(owner, page) : TaskDialog.ShowDialog(page, TaskDialogStartupLocation.CenterScreen)) == yes;
-            return (go, go && silence?.Checked == true);
+            var (said, silent) = Modern.Question(owner, parts.Length > 1 ? parts[0] : "OpenSmash Friends", parts[^1], ask.CanSilence ? ask.Silence : "", ask.Yes, ask.No);
+            return (said == 0, said == 0 && silent);
         }
     }
 }

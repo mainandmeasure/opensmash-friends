@@ -74,15 +74,15 @@ namespace OpenSmash.Launcher
         }
     }
 
-    sealed class VoiceForm : Form
+    sealed class VoiceForm : Sheet
     {
-        sealed class Bar : Panel { public Bar() { DoubleBuffered = true; } }
+        sealed class Bar : Panel { public Bar() { DoubleBuffered = true; BackColor = Color.Transparent; } }
 
         readonly Func<Voice?> _voice;   // the one that is open now: the call's, or this window's own
         readonly System.Windows.Forms.Timer _timer = new() { Interval = 50 };
         readonly Bar _bar = new() { Name = "level" };
-        readonly Label _says = new() { Name = "says", AutoSize = true };
-        readonly ComboBox _mic = new() { Name = "microphone" }, _out = new() { Name = "speakers" };
+        readonly Label _says;
+        readonly PickBox _mic, _out;
         float _level, _peak;
         bool _heard, _filling, _asksKey;
         readonly Button _key;
@@ -90,46 +90,34 @@ namespace OpenSmash.Launcher
         DateTime _since = DateTime.UtcNow;
 
         /// <summary>choose: a new pair, "" for Windows' default. test: a sound in the chosen speakers</summary>
-        public VoiceForm(Icon icon, string mic, string speakers, float scale, Func<Voice?> voice, Action<string, string> choose, Action<bool> hear, Action test, Action<string> open)
+        public VoiceForm(Icon icon, string mic, string speakers, float scale, Func<Voice?> voice, Action<string, string> choose, Action<bool> hear, Action test, Action<string> open) : base("Microphone + speakers", 480, scale)
         {
             _voice = voice;
-            Text = "OpenSmash - microphone and speakers";
             Icon = icon;
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = MinimizeBox = false;
+            ShowInTaskbar = true;
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Theme.Bg2; ForeColor = Theme.Text;
-            AutoScaleMode = AutoScaleMode.None; AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            int width = (int)(480 * scale), pad = (int)(20 * scale), gap = (int)(8 * scale);
-            var rows = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Padding = new Padding(pad) };
-            void Title(string text) => rows.Controls.Add(new Label { Text = text, ForeColor = Theme.Muted, Font = Theme.Body(14 * scale, true), AutoSize = true, Margin = new Padding(0, gap, 0, gap / 2) });
-            Button Press(string name, string text, Action does)
-            {
-                var b = new Button { Name = name, Text = text, Width = width, Height = (int)(36 * scale), FlatStyle = FlatStyle.Flat, BackColor = Theme.Bg3, ForeColor = Theme.Text, Font = Theme.Body(14 * scale, true), Margin = new Padding(0, gap, 0, 0), UseVisualStyleBackColor = false };
-                b.FlatAppearance.BorderColor = Theme.Line;
-                b.FlatAppearance.BorderSize = 1;
-                b.GotFocus += (_, _) => { b.FlatAppearance.BorderColor = Theme.Text; b.FlatAppearance.BorderSize = 2; };
-                b.LostFocus += (_, _) => { b.FlatAppearance.BorderColor = Theme.Line; b.FlatAppearance.BorderSize = 1; };
-                b.Click += (_, _) => does();
-                rows.Controls.Add(b);
-                return b;
-            }
+            int width = Wide, gap = (int)(8 * S);
+            _mic = new PickBox(width, S) { Name = "microphone" }; _out = new PickBox(width, S) { Name = "speakers" };
             void List(ComboBox box, bool microphones, string chosen)
             {
-                box.DropDownStyle = ComboBoxStyle.DropDownList; box.FlatStyle = FlatStyle.Flat; box.Font = Theme.Body(15 * scale); box.BackColor = Theme.Bg3; box.ForeColor = Theme.Text; box.Width = width; box.Margin = new Padding(0);
                 Fill(box, microphones, chosen);
                 box.DropDown += (_, _) => Fill(box, microphones, Id(box));   // (one that was plugged in just now is there too)
                 box.SelectedIndexChanged += (_, _) => { if (_filling) return; _heard = false; _peak = 0; _since = DateTime.UtcNow; choose(Id(_mic), Id(_out)); };
-                rows.Controls.Add(box);
+                Add(box);
             }
-
             void Slide(string name, string label, int most, int now, Func<int, string> shown, Func<VoiceTune, int, VoiceTune> set)
             {
-                var text = new Label { Text = label + ": " + shown(now), ForeColor = Theme.Muted, Font = Theme.Body(13 * scale), AutoSize = true, Margin = new Padding(0, gap, 0, 0) };
-                var bar = new TrackBar { Name = name, Minimum = 0, Maximum = most, SmallChange = 5, LargeChange = 10, TickStyle = TickStyle.None, AutoSize = false, Width = width, Height = (int)(26 * scale), Margin = new Padding(0), BackColor = Theme.Bg2, AccessibleName = label, Value = Math.Clamp(now, 0, most) };
+                var text = Words(label + ": " + shown(now), 13, Theme.Muted);
+                text.Margin = new Padding(0, gap, 0, 0);
+                var bar = new SlideBar { Name = name, Minimum = 0, Maximum = most, SmallChange = 5, LargeChange = 10, Size = new Size(width, (int)(26 * S)), Margin = new Padding(0, gap / 4, 0, 0), Value = Math.Clamp(now, 0, most), AccessibleName = label };
                 bar.ValueChanged += (_, _) => { text.Text = label + ": " + shown(bar.Value); Voice.Tuned = set(Voice.Tuned, bar.Value); _save.Stop(); _save.Start(); };
-                rows.Controls.Add(text);
-                rows.Controls.Add(bar);
+                Add(bar);
+            }
+            SwitchBox Turn(string name, string text, bool on, Action<bool> does)
+            {
+                var b = Add(new SwitchBox(width, S) { Name = name, Text = text, Checked = on });
+                b.CheckedChanged += (_, _) => does(b.Checked);
+                return b;
             }
             _save.Tick += (_, _) => { _save.Stop(); choose(Id(_mic), Id(_out)); };
             FormClosing += (_, _) => { if (_save.Enabled) { _save.Stop(); choose(Id(_mic), Id(_out)); } };
@@ -137,42 +125,38 @@ namespace OpenSmash.Launcher
 
             Title("MICROPHONE: WHAT YOUR FRIENDS HEAR");
             List(_mic, true, mic);
-            _bar.Size = new Size(width, (int)(18 * scale)); _bar.BackColor = Theme.Bg; _bar.Margin = new Padding(0, gap, 0, 0);
-            _bar.Paint += (_, e) => { using var b = new SolidBrush(_voice() is { Speaking: true } ? Theme.Ready : Theme.Dim); e.Graphics.FillRectangle(b, 0, 0, _bar.Width * _level, _bar.Height); };
-            rows.Controls.Add(_bar);
-            _says.Font = Theme.Body(13 * scale); _says.ForeColor = Theme.Muted; _says.MaximumSize = new Size(width, 0); _says.MinimumSize = new Size(0, (int)(38 * scale)); _says.Margin = new Padding(0, gap / 2, 0, 0);
-            rows.Controls.Add(_says);
+            _bar.Size = new Size(width, (int)(16 * S)); _bar.Margin = new Padding(0, (int)(12 * S), 0, 0);
+            _bar.Paint += (_, e) =>
+            {   // (a row of small lights, as on a mixer)
+                Modern.Smooth(e.Graphics);
+                const int Lights = 40;
+                float step = _bar.Width / (float)Lights, high = _bar.Height;
+                bool speaking = _voice() is { Speaking: true };
+                for (int i = 0; i < Lights; i++)
+                {
+                    float at = i / (float)Lights;
+                    bool on = _level > at + .001f;
+                    Color c = !on ? Modern.Field : !speaking ? Theme.Dim : at > .85f ? Theme.Accent : at > .7f ? Theme.Warn : Theme.Ready;
+                    Modern.Fill(e.Graphics, new RectangleF(i * step, 0, step - 3 * S, high), 2 * S, c);
+                }
+            };
+            Add(_bar);
+            _says = Words("", 13, Theme.Muted); _says.Name = "says"; _says.MinimumSize = new Size(0, (int)(38 * S)); _says.Margin = new Padding(0, gap, 0, 0);
             Title("SPEAKERS OR HEADSET: WHERE YOU HEAR THEM");
             List(_out, false, speakers);
             Slide("out-volume", "Friends' volume", 300, tuned.Speakers, v => v + " %", (t, v) => t with { Speakers = v });
-            Press("test", "PLAY A TEST SOUND", test);
+            Pill("test", "PLAY A TEST SOUND", false, test);
             Title("MORE");
             Slide("mic-volume", "Microphone volume", 300, tuned.Microphone, v => v + " %", (t, v) => t with { Microphone = v });
             Slide("sense", "Sends your voice", 100, tuned.Sense, v => v >= 100 ? "everything, background noise too" : v > 65 ? "quiet speech too" : v >= 35 ? "when you talk (best for most)" : "only when you talk loudly", (t, v) => t with { Sense = v });
-            _key = Press("key", "", () => { _asksKey = !_asksKey; KeyText(); });
+            _key = Pill("key", "", false, () => { _asksKey = !_asksKey; KeyText(); });
             KeyText();
-            var loop = new CheckBox { Name = "hear", Text = "Hear myself, the way friends hear me (use a headset)", ForeColor = Theme.Text, Font = Theme.Body(13 * scale), AutoSize = true, Margin = new Padding(0, gap, 0, 0) };
-            loop.CheckedChanged += (_, _) => hear(loop.Checked);
-            rows.Controls.Add(loop);
-            Press("privacy", "WINDOWS' MICROPHONE PERMISSION", () => open("ms-settings:privacy-microphone"));
-            var near = new CheckBox { Name = "near", Text = "Proximity voice: distance + directional stereo in matches", Checked = tuned.Near != 0, ForeColor = Theme.Text, Font = Theme.Body(13 * scale), AutoSize = true, MaximumSize = new Size(width, 0), Margin = new Padding(0, gap, 0, 0) };
-            near.CheckedChanged += (_, _) => { Voice.Tuned = Voice.Tuned with { Near = near.Checked ? 1 : 0 }; _save.Stop(); _save.Start(); };
-            rows.Controls.Add(near);
-            var funny = new CheckBox { Name = "funny", Text = "Funny voices: high near the blast zones, and surprises", Checked = tuned.Funny != 0, ForeColor = Theme.Text, Font = Theme.Body(13 * scale), AutoSize = true, MaximumSize = new Size(width, 0), Margin = new Padding(0, gap / 2, 0, 0) };
-            funny.CheckedChanged += (_, _) => { Voice.Tuned = Voice.Tuned with { Funny = funny.Checked ? VoiceFx.Some : VoiceFx.Off }; _save.Stop(); _save.Start(); };
-            rows.Controls.Add(funny);
-            rows.Controls.Add(new Label { Text = "While knocked out you can listen. Your mic returns on respawn unless you muted it.", ForeColor = Theme.Muted, Font = Theme.Body(12 * scale), AutoSize = true, MaximumSize = new Size(width, 0), Margin = new Padding(0, gap / 2, 0, 0) });
-            Press("done", "DONE", Close).BackColor = Theme.Accent2;
-            // (higher than the screen, as at a large scaling: it scrolls)
-            int most = Screen.PrimaryScreen!.WorkingArea.Height - (int)(60 * scale);
-            if (rows.PreferredSize is var whole && whole.Height > most)
-            {
-                rows.AutoSize = false;
-                rows.Size = new Size(whole.Width + SystemInformation.VerticalScrollBarWidth, most);
-                rows.AutoScroll = true;
-            }
-            Controls.Add(rows);
-            KeyPreview = true;
+            Turn("near", "Proximity voice: distance and direction in matches", tuned.Near != 0, on => { Voice.Tuned = Voice.Tuned with { Near = on ? 1 : 0 }; _save.Stop(); _save.Start(); });
+            Turn("funny", "Funny voices: high near the blast zones, and surprises", tuned.Funny != 0, on => { Voice.Tuned = Voice.Tuned with { Funny = on ? VoiceFx.Some : VoiceFx.Off }; _save.Stop(); _save.Start(); });
+            Turn("hear", "Hear myself, the way friends hear me (use a headset)", false, hear);
+            Words("While knocked out you can listen. Your mic returns on respawn unless you muted it.", 12, Theme.Muted);
+            Pill("privacy", "WINDOWS' MICROPHONE PERMISSION", false, () => open("ms-settings:privacy-microphone"));
+            Pill("done", "DONE", true, Close, 14);
             _timer.Tick += (_, _) => Look();
             _timer.Start();
             Look();

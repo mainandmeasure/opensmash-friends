@@ -94,7 +94,7 @@ try {
     # the desktop shortcut, on a made-up desktop (in a folder without brackets)
     $p3 = Join-Path ([IO.Path]::GetTempPath()) "friends desk $PID"; $desk = "$p3\desktop"; $c = "$p3\Third\friends_addon"; [void][IO.Directory]::CreateDirectory($desk); $env:OPENSMASH_FRIENDS_DESKTOP = $desk; $shell = New-Object -ComObject WScript.Shell
     try {
-        Put "$p3\Third\OpenSmash.exe" 'x'; Put "$p3\Third\tools\install_opensmash.ps1" ''; Put "$c\steam.ps1" 'exit 0'; Put "$p3\first\friends.ps1" 'x'; [IO.File]::Copy("$src\update.ps1", "$c\update.ps1")
+        Put "$p3\Third\OpenSmash.exe" 'x'; Put "$p3\Third\tools\install_opensmash.ps1" ''; Put "$c\steam.ps1" 'exit 0'; Put "$p3\first\friends.ps1" 'x'; [IO.File]::Copy("$src\update.ps1", "$c\update.ps1"); foreach ($f in 'window.ps1', 'firewall.ps1') { [IO.File]::Copy("$src\$f", "$c\$f") }
         [IO.File]::WriteAllText("$c\restore.ps1", (([IO.File]::ReadAllText("$src\restore.ps1") -split "`r?`n" | Where-Object { $_ -notmatch 'AppUserModelId' }) -join "`r`n"))
         $l = $shell.CreateShortcut("$desk\OpenSmash Friends.lnk"); $l.TargetPath = "$env:SystemRoot\System32\conhost.exe"; $l.Arguments = "-File `"$p3\first\friends.ps1`" mine"; $l.Save(); [IO.File]::Delete("$p3\first\friends.ps1"); $was1 = (Get-FileHash "$desk\OpenSmash Friends.lnk").Hash
         Setup $c -Shortcut; $c1 = $code; Setup $c -Shortcut; $l = $shell.CreateShortcut("$desk\OpenSmash Friends 2.lnk")
@@ -110,10 +110,7 @@ try {
     # set up in its place: the lock is held until its Install.cmd ends
     Put "$b\friends.ps1" "exit 0"; Put "$b\Install.cmd" "@powershell -NoProfile -Command `"`$m = New-Object Threading.Mutex(`$false, ('Local\OpenSmashFriendsUpdate' + ('$b' -replace '\W', '_'))); if (`$m.WaitOne(0)) { exit 5 } else { exit 4 }`"`r`n"; Put "$b\core\Both.cs" 'x'
     Setup $b; Check ($code -eq 4) "set up in its place: nobody else gets in before the end ($code)"
-    # the end of Install.cmd, with stand-ins for the scripts and without its shortcut
-    $end = "$box\end"; Put "$end\Install.cmd" (($real -split "`r?`n" | Where-Object { $_ -notmatch 'CreateShortcut' }) -join "`r`n"); Put "$end\update.ps1" 'exit 0'; Put "$end\steam.ps1" 'exit 0'
-    $ends = foreach ($n in 0, 3) { Put "$end\friends.ps1" "param([switch]`$Check, [switch]`$NoStart); if (`$Check -or `$NoStart) { exit 0 }; exit $n"; $script:said = (cmd /c "`"$end\Install.cmd`" placed <nul") -join ' '; $script:code = $LASTEXITCODE; "$code $($said -match 'Done\.') $($said -match 'could not be opened')" }
-    Check (($ends -join ', ') -eq '0 True False, 1 False True') "Install.cmd says Done only when Friends opened: $($ends -join ', ')"
+    # (the end of a setup, in its own window: test_panel.ps1)
     Remove-Item -LiteralPath "$zip\core" -Recurse; $before = Get-All $a; Run -To $root; Check ($code -eq 1 -and $said -match 'not whole' -and (Get-All $a) -ceq $before) 'half a package changes nothing'
 }
 finally { Remove-Item -LiteralPath $box -Recurse -Force -ErrorAction SilentlyContinue }

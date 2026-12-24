@@ -172,6 +172,44 @@ static class Starts
                 await End(); Do("unblock", "Alex"); await Task.Delay(200); Do("save", "Alex", code: alex, room: "den"); await Until(() => tab.View.Friends.Count == 1);
             }
 
+            if (Part("card"))
+            {   // the card, somebody who asks there, and a Join: the whole companion against a stand-in for the Discord app
+                string pipes = "osf-test-" + Guid.NewGuid().ToString("N")[..8] + "-";
+                using var enough = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+                using var fakeDiscord = new DiscordTests.FakeDiscord(pipes, enough.Token);
+                tab?.Dispose(); foreach (var p in procs.Where(p => !p.HasExited && p.ProcessName == "dotnet")) { p.Kill(); p.WaitForExit(); }
+                Put(P("build", "discord.txt"), "# x\nApplicationId=123456789012345678\n");
+                Put(Path.Combine(box, "update_source.json"), "{\"repo\": \"some/where\", \"keys\": []}");
+                Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_DISCORD", pipes);
+                Companion(); tab = Tab(); await Until(() => tab.Connected);
+                fakeDiscord.Accept(); fakeDiscord.ReadJson(0);
+                fakeDiscord.Json(new { evt = "READY", data = new { user = new { id = "345678901234567890", username = "me" } } });
+                fakeDiscord.Command("SUBSCRIBE"); fakeDiscord.Command("SUBSCRIBE");
+                Check(DiscordTests.Activity(fakeDiscord.Command("SET_ACTIVITY")).ValueKind == System.Text.Json.JsonValueKind.Null, "no game: Discord is shown nothing");
+                Do("host"); await Until(() => tab.View.Running == "private", 20);
+                var shown = fakeDiscord.Command("SET_ACTIVITY"); fakeDiscord.Json(new { cmd = "SET_ACTIVITY", evt = (string)null, nonce = shown.GetProperty("nonce").GetString() }); var card = DiscordTests.Activity(shown); string room = Env("SSBU_NET_ROOM");
+                Check(card.GetProperty("details").GetString() == "Private lobby with friends" && shown.GetProperty("args").GetProperty("pid").GetInt32() == Games()[0].Id && card.GetProperty("secrets").GetProperty("join").GetString()!.EndsWith("|" + room) && card.ToString().Split(room).Length == 2 && Env("SSBU_DISCORD") == "0",
+                    "a private lobby: one card, for the game's process, with the way in where only Discord reads it; the game shows none itself");
+                fakeDiscord.Json(new { evt = "ACTIVITY_JOIN_REQUEST", data = new { user = new { id = "11", username = "Robin" } } });
+                Check(await Until(() => tab.View.DiscordAsk.StartsWith("11.") && tab.View.DiscordAskName == "Robin"), "who asks there waits for the host's answer");
+                string robin = tab.View.DiscordAsk; Do("discordyes", id: "11"); Do("discordyes", id: "11.99"); await Task.Delay(300); bool still = tab.View.DiscordAsk == robin; Do("discordyes", id: robin);
+                Check(still && fakeDiscord.Command("SEND_ACTIVITY_JOIN_INVITE").GetProperty("args").GetProperty("user_id").GetString() == "11" && await Until(() => tab.View.DiscordAsk == ""), "the yes is for that one only");
+                fakeDiscord.Json(new { evt = "ACTIVITY_JOIN_REQUEST", data = new { user = new { id = "13", username = "Sam" } } });
+                await Until(() => tab.View.DiscordAsk.StartsWith("13.")); Do("discordno", id: tab.View.DiscordAsk);
+                bool refused = fakeDiscord.Command("CLOSE_ACTIVITY_REQUEST").GetProperty("args").GetProperty("user_id").GetString() == "13";
+                fakeDiscord.Json(new { evt = "ACTIVITY_JOIN_REQUEST", data = new { user = new { id = "13", username = "Sam" } } });
+                Check(refused && fakeDiscord.Command("CLOSE_ACTIVITY_REQUEST").GetProperty("args").GetProperty("user_id").GetString() == "13" && tab.View.DiscordAsk == "", "a no is a no, also when asked again at once");
+                await End();
+                Check(DiscordTests.Activity(fakeDiscord.Command("SET_ACTIVITY")).ValueKind == System.Text.Json.JsonValueKind.Null, "the game is closed: the card goes");
+                fakeDiscord.Json(new { evt = "ACTIVITY_JOIN", data = new { secret = DiscordWords.Secret(alex, Secret('D')) } });
+                Check(await Until(() => tab.View.InviteId.Length > 0) && Games().Length == 0, "a Join is offered as an invite, and starts nothing by itself: " + tab.View.InviteFrom);
+                fakeDiscord.Json(new { evt = "ACTIVITY_JOIN", data = new { secret = "os2|a|1.2.3.4:5||K7Q2P" } });
+                Check(await Until(() => File.Exists(P("config", "discord_join.txt"))) && File.ReadAllText(P("config", "discord_join.txt")).StartsWith("a 1.2.3.4:5 - K7Q2P "), "a Join of the official lobby waits for the game's next start");
+                File.Delete(P("config", "discord_join.txt"));
+                Do("discordcard"); Check(await Until(() => !tab.View.Discord) && fakeDiscord.Closed(), "switched off: the link is closed");
+                Do("discordcard"); await Task.Delay(300); Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_DISCORD", null);
+            }
+
             if (Part("fail"))
             {
                 // ---- the rest with a game that starts at once
@@ -345,6 +383,33 @@ static class Starts
                 await End(); File.Delete(P("window")); publicStart = null;
             }
 
+            if (part == "classic")
+            {
+                string route = Path.Combine(app, "route");
+                var list = new StringBuilder("stamp\n");
+                foreach (string partName in new[] { GameStart.RouteFile, "menu.lua", "osf_menu.dll", "osf_lobby.dll" })
+                {
+                    string path = Path.Combine(route, partName);
+                    Put(path, "test");
+                    list.Append(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))) + " route\\" + partName + "\n");
+                }
+                Put(Path.Combine(app, "built.txt"), list + "whole\n");
+                Check(GameStart.SupportsArena(route), "stand-in route can offer both hosting modes");
+                Fresh(""); await Meet();
+                Do("classic");
+                bool hosted = await Until(() => tab.View.Running == "private" && Env("SSBU_NET_HOST") == "1", 15);
+                string room = Env("SSBU_NET_ROOM");
+                Check(hosted && Friends.IsSecret(room) && !Friends.Arena(room) && Env("OSF_LOBBY") == ""
+                    && Env("SSBU_NET_RELAY") == "", "Classic uses the original private host even with the arena add-in present");
+                await End();
+                Check(await Until(() => tab.View.CanAgain && tab.View.LastClassic), "remember Classic after the game ends");
+                Do("again", note: "private", id: tab.View.LastRevision.ToString());
+                Check(await Until(() => tab.View.Running == "private" && Env("SSBU_NET_HOST") == "1"
+                    && Env("SSBU_NET_ROOM") != room && Friends.IsSecret(Env("SSBU_NET_ROOM")) && !Friends.Arena(Env("SSBU_NET_ROOM")), 15),
+                    "Host Again uses a fresh Classic lobby with the arena add-in present");
+                await End();
+            }
+
             if (Part("voice"))
             {
                 Fresh(""); await Meet();
@@ -373,6 +438,8 @@ static class Starts
                 roomId = tab.View.VoiceRoom;
                 Do("groupjoin", id: roomId);
                 Check(await Until(() => tab.View.GroupOn), "a fresh JOIN works after LEAVE");
+                Do("groupmute", id: roomId);
+                Check(await Until(() => tab.View.GroupMuted), "mute before recovery");
 
                 tab.Dispose();
                 var companion = procs.Last();
@@ -383,6 +450,7 @@ static class Starts
                 string recovered = tab.View.VoiceRoom;
                 Check(recovered.Length > 0 && recovered != roomId && await Until(() => tab.View.GroupOn),
                     "a recovered host has a fresh room, and the voice the player turned on comes back by itself");
+                Check(tab.View.GroupMuted, "restored voice stays muted across a companion restart");
                 if (recovered.Length > 0)
                 {
                     Do("groupleave", id: recovered);
@@ -390,7 +458,9 @@ static class Starts
                     Do("groupjoin", id: roomId);
                     Check(await Until(() => tab.View.Message.Contains("lobby changed")) && !tab.View.GroupOn, "old JOIN cannot reopen voice");
                     Do("groupjoin", id: tab.View.VoiceRoom);
-                    Check(await Until(() => tab.View.GroupOn), "new JOIN opens voice on the recovered host: " + tab.View.Message);
+                    Check(await Until(() => tab.View.GroupOn && tab.View.GroupMuted), "new JOIN preserves mute on the recovered host");
+                    Do("groupunmute", id: tab.View.VoiceRoom);
+                    Check(await Until(() => !tab.View.GroupMuted), "explicit unmute after rejoin");
                 }
                 await End();
                 Check(!tab.View.GroupOn && tab.View.VoiceRoom.Length == 0, "game exit clears lobby voice");

@@ -55,6 +55,27 @@ namespace OpenSmash.FriendsCore
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
         }
 
+        /// <summary>the player's own mods that the next game would load: their titles. null: the launcher's files do not say</summary>
+        public static List<string>? Loaded(string root)
+        {
+            string dump = Path.Combine(root, "dump"), listed = Path.Combine(dump, "skyline", "mods.txt"), done = Path.Combine(dump, "mods", "applied.json");
+            var names = new List<string>();
+            try
+            {
+                if (File.Exists(listed)) names.AddRange(File.ReadLines(listed).Select(l => l.Trim().Split('/')[0]).Where(l => l.Length > 0 && l[0] != '#' && l[0] != '.'));
+                if (Json(done) is { ValueKind: JsonValueKind.Object } a && a.TryGetProperty("mods", out var m) && m.ValueKind == JsonValueKind.Array)
+                    names.AddRange(m.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!));
+                var list = Json(Path.Combine(root, "mods", "mods.json"));
+                bool Entry(string folder, out JsonElement e) { e = default; return list is { ValueKind: JsonValueKind.Object } l && l.TryGetProperty("mods", out var all) && all.ValueKind == JsonValueKind.Object && all.TryGetProperty(folder, out e) && e.ValueKind == JsonValueKind.Object; }
+                // (switched in the game's own settings menu or by a preset: the game applies them at its next start)
+                if (File.Exists(Path.Combine(dump, "mods", "apply_pending")) && list is { ValueKind: JsonValueKind.Object } o && o.TryGetProperty("mods", out var on) && on.ValueKind == JsonValueKind.Object)
+                    names.AddRange(on.EnumerateObject().Where(x => x.Value.ValueKind == JsonValueKind.Object && x.Value.TryGetProperty("enabled", out var e) && e.ValueKind == JsonValueKind.True).Select(x => x.Name));
+                return names.Distinct(StringComparer.OrdinalIgnoreCase).Select(n => Entry(n, out var e) && e.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() is { Length: > 0 } title ? title : n)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+
         /// <summary>what is downloaded, in GB ("" when it does not say)</summary>
         public static string Size(string root)
         {
@@ -122,7 +143,11 @@ namespace OpenSmash.FriendsCore
     public sealed partial class Friends
     {
         /// <summary>a private lobby that is played with HewDraw Remix</summary>
-        public static bool Modded(string room) => IsSecret(room) && room[0] == 'h';
+        public static bool Modded(string room) => IsSecret(room) && room[0] is 'h' or 'm';
+        public static bool Arena(string room) => IsSecret(room) && room[0] is 'a' or 'm';
+
+        /// <summary>"always do that" was ticked where Friends asks before it turns the mods off for a lobby without them</summary>
+        public bool ModsOffAlone { get; set; }
 
         /// <summary>by OpenSmash folder: a start that came to nothing had changed the fighters there, and this is what they were</summary>
         public Dictionary<string, bool> ModsBack { get; set; } = new();
@@ -166,6 +191,44 @@ namespace OpenSmash.FriendsCore
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
                 return (Mods.Name + " could not be made ready: " + e.Message, false);
+            }
+            finally { _modsBusy = false; }
+        }
+
+        /// <summary>A lobby without mods, and this PC's game would start with some: picking a modded fighter there crashes the game. Their player
+        /// presses the button that turns them off, or nothing starts. "" when that is settled, else why not</summary>
+        async Task<string> AskModsOff(bool host, IFriendsFront front)
+        {
+            var own = Mods.Loaded(_root);
+            bool hdr = Mods.On(_root) == true;
+            if (own == null) return "It is not certain which mods the game would start with. Open MODS in the launcher once, then try again.";
+            if (!hdr && own.Count == 0 || Data.ModsOffAlone) return "";
+            var names = hdr ? own.Prepend(Mods.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToList() : own;
+            string which = string.Join(", ", names.Take(3)) + (names.Count > 3 ? $" and {names.Count - 3} more" : "");
+            var (yes, always) = await front.Ask(new FriendsAsk
+            {
+                Text = (host ? "You host without mods" : "This lobby has mods off") + $"\n\nYour mods are on ({which}). Picking a modded fighter here crashes the game, so they have to be off for this lobby. They stay installed: PLAY in OpenSmash turns them on again.",
+                Yes = host ? "TURN MODS OFF" : "TURN MODS OFF & JOIN", No = "NOT NOW", CanSilence = true, Silence = "Always do this by itself",
+            });
+            if (!yes) return host ? "Nothing was started: your mods are still on." : "You did not join: that lobby has mods off, and yours are on.";
+            if (always) { Data.ModsOffAlone = true; Save(); }
+            return "";
+        }
+
+        /// <summary>no mod of the player's own in the next game; the launcher's list of them stays, and its PLAY loads them again. "" when it is so</summary>
+        async Task<string> OwnModsOff()
+        {
+            if (Mods.Loaded(_root) is { Count: 0 }) return "";
+            if (_modsBusy) return "The mods are still being prepared: try again when that is done.";
+            _modsBusy = true;
+            try
+            {
+                await ModTool("Turning your mods off for this lobby", "vanilla");
+                return Mods.Loaded(_root) is { Count: 0 } ? "" : "Your mods could not be turned off, so nothing was started. Turn them off in OpenSmash's MODS page, then try again.";
+            }
+            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+                return "Your mods could not be turned off, so nothing was started: " + e.Message;
             }
             finally { _modsBusy = false; }
         }

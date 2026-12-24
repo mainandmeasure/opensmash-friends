@@ -10,6 +10,22 @@ using OpenSmash.FriendsCore;
 
 Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STEAM", "off");
 if (!args.Contains("ota")) Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_UPDATE", "off");   // (nor is the real Steam list read)
+if (args.Contains("cups"))
+{
+    int failures = 0, count = 0;
+    CupTests.Run((ok, label) => { ++count; if (!ok) { ++failures; Console.WriteLine("FAIL " + label); } });
+    Console.WriteLine($"Cups: {count} checks, {failures} failed");
+    return failures == 0 ? 0 : 1;
+}
+if (args.Contains("discord"))
+{
+    int failed = 0, all = 0;
+    void Said(bool ok, string what) { all++; if (!ok) failed++; Console.WriteLine((ok ? "PASS " : "FAIL ") + what); }
+    DiscordMuteTests.Run(Said); DiscordTests.Words(Said); DiscordTests.Run(Said);
+    Console.WriteLine($"Discord: {all} checks, {failed} failed");
+    return failed == 0 ? 0 : 1;
+}
+if (args.Contains("bugs")) { int f = 0, n = 0; void Said(bool ok, string what) { n++; if (!ok) f++; if (!ok || what.StartsWith("bug: ")) Console.WriteLine((ok ? "PASS " : "FAIL ") + what); } BugTests.Run(Said); if (!GameStart.Running()) BugTests.Transfer(Said); else Console.WriteLine("a game is running: the way was not tested"); Console.WriteLine($"Bugs: {n} checks, {f} failed"); return f == 0 ? 0 : 1; }
 if (args.Contains("group")) return LobbyTests.Run();
 if (args.Contains("news")) { bool plays = !args.Contains("whole") && GameStart.Running(); if (plays && !args.Contains("sound")) Console.WriteLine("a game is running: only the sound and the proofs are tested"); return NewsTests.Run(plays || args.Contains("sound")); }
 if (args.Contains("talk")) return await TalkTests.Run();
@@ -150,6 +166,34 @@ try
     Environment.SetEnvironmentVariable("SSBU_MODS", "mine");
     Check(More(false).Length == 0 && Start(false, way).Contains("SSBU_MODS=mine"), "a player's own native mods folder is left alone");
     Environment.SetEnvironmentVariable("SSBU_MODS", null); Environment.SetEnvironmentVariable("OSF_ROUTE", null);
+
+    var rooms = new Friends();
+    string regular = rooms.LobbyKey(false), arenaRoom = rooms.LobbyKey(false, arena: true);
+    string withMods = rooms.LobbyKey(false, mods: true, arena: true);
+    Check(!Friends.Arena(regular) && Friends.Arena(arenaRoom) && !Friends.Modded(arenaRoom)
+        && Friends.Arena(withMods) && Friends.Modded(withMods) && !Friends.Blank(withMods).Contains(withMods)
+        && Friends.ReadInvite(Friends.Invite(friendCode, arenaRoom, soon)).Room == arenaRoom,
+        "arena and classic invites are distinct, private and carry the fighter choice");
+    Check(!GameStart.SupportsArena(way), "the classic route alone cannot start an arena");
+    foreach (string component in new[] { "menu.lua", "osf_menu.dll", "osf_lobby.dll" })
+    {
+        Put(Path.Combine(way, component), "x");
+        File.AppendAllText(Path.Combine(box, "built.txt"), Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("x"u8)) + " way\\" + component + "\n");
+    }
+    var ah = GameStart.Prepare(root, true, "", arenaRoom, way);
+    var aj = GameStart.Prepare(root, false, friendCode, arenaRoom, way);
+    Check(ah.Environment["OSF_LOBBY"] == "host" && !ah.Environment.ContainsKey("SSBU_NET_HOST")
+        && ah.Environment["SSBU_NET_RELAY"] == IPAddress.Loopback + ":" + PrivatePlay.Port
+        && aj.Environment["OSF_LOBBY"] == "join" && aj.Environment["OSF_ROUTE"] == "near"
+        && PrivatePlay.ReadRoomCode(friendCode, out var relayAddress, out var relayPort)
+        && aj.Environment["SSBU_NET_RELAY"] == relayAddress + ":" + relayPort
+        && ah.Arguments == aj.Arguments && ah.Arguments == GameStart.Prepare(root, true, "", regular, way).Arguments,
+        "arena relay endpoints and roles leave the game start command intact");
+    Put(Path.Combine(way, "osf_lobby.dll"), "changed");
+    bool refusedArena = false;
+    try { GameStart.Prepare(root, false, friendCode, arenaRoom, way); } catch (InvalidOperationException) { refusedArena = true; }
+    Check(refusedArena && !GameStart.SupportsArena(way) && Start(true, way).Contains("SSBU_NET_HOST=1"),
+        "a changed lobby DLL cannot receive an arena invite, classic hosting remains available");
 
     // ---- the router is only looked at
     var maps = new FakeMaps();
@@ -384,7 +428,7 @@ try
     string log = Log(), batLog = "";
     var joined = Env(log);
     Check(log.Contains("ARGS dump\\modules --status 30\n") && log.Contains("CWD " + root + "\n") && log.Contains("PRIORITY Normal"), "same command, folder and priority as Join SSBU Netplay.bat");
-    Check(Env(log).SequenceEqual(new[] { "SSBU_NET_NAME=Marky", "SSBU_NET_RELAY=" + friendCode, "SSBU_NET_ROOM=" + room1 }), "joining: only the wanted variables reach the game (" + string.Join(" ", Env(log).Select(e => e.Split('=')[0])) + ")");
+    Check(Env(log).SequenceEqual(new[] { "SSBU_DISCORD=0", "SSBU_NET_NAME=Marky", "SSBU_NET_RELAY=" + friendCode, "SSBU_NET_ROOM=" + room1 }), "joining: only the wanted variables reach the game (" + string.Join(" ", Env(log).Select(e => e.Split('=')[0])) + ")");
     hold = true; tab.Send(new FriendsCommand { Op = "host" });
     Check(await Until(() => tab.View.Ask != null, 10) && Process.GetProcessesByName("ssbu").Length == 1, "HOST during a game asks first: " + tab.View.Message);
     Do("answer", id: tab.View.Ask?.Id.ToString() ?? "", yes: false); await Task.Delay(1500); hold = false;
@@ -418,7 +462,7 @@ try
     await Until(() => Log().Contains("[rb]"));
     var env = Env(Log());
     string key = env.FirstOrDefault(e => e.StartsWith("SSBU_NET_ROOM="))?[14..] ?? "";
-    Check(env.Length == 6 && env.Contains("SSBU_NET_HOST=1") && env.Contains("SSBU_NET_PORT=39420") && env.Contains("SSBU_NET_LAN=0") && System.Text.RegularExpressions.Regex.IsMatch(key, "^p-[0-9A-HJKMNP-TV-Z]{20}$"), "hosting: port 39420, a random 100-bit room, no LAN announcement");
+    Check(env.Length == 7 && env.Contains("SSBU_DISCORD=0") && env.Contains("SSBU_NET_HOST=1") && env.Contains("SSBU_NET_PORT=39420") && env.Contains("SSBU_NET_LAN=0") && System.Text.RegularExpressions.Regex.IsMatch(key, "^p-[0-9A-HJKMNP-TV-Z]{20}$"), "hosting: port 39420, a random 100-bit room, no LAN announcement");
     Check(Log().Contains("ARGS dump\\modules --status 30\n"), "hosting: the .bat's command, no online server");
     using (var guest = new UdpClient(new IPEndPoint(IPAddress.Parse("127.0.0.8"), port)))
     {   // (Bo has no address yet)
@@ -485,7 +529,7 @@ try
         }
         var byHost = await Bat("Host SSBU Netplay.bat", "Marky", key2, ""); string hostLog = batLog;
         var byJoin = await Bat("Join SSBU Netplay.bat", friendCode, "Marky", room1);
-        Check(hosted.Except(byHost).SequenceEqual(new[] { "SSBU_NET_LAN=0", "SSBU_NET_LOG=1" }) && !byHost.Except(hosted).Any(), "Host .bat and Friends: the same but SSBU_NET_LAN=0 and SSBU_NET_LOG=1 (" + string.Join(" ", hosted.Except(byHost).Concat(byHost.Except(hosted))) + ")");
+        Check(hosted.Except(byHost).SequenceEqual(new[] { "SSBU_DISCORD=0", "SSBU_NET_LAN=0", "SSBU_NET_LOG=1" }) && !byHost.Except(hosted).Any(), "Host .bat and Friends: the same but SSBU_DISCORD=0, SSBU_NET_LAN=0 and SSBU_NET_LOG=1 (" + string.Join(" ", hosted.Except(byHost).Concat(byHost.Except(hosted))) + ")");
         Check(byJoin.SequenceEqual(joined), "Join .bat and Friends: the same environment (" + string.Join(" ", joined.Except(byJoin).Concat(byJoin.Except(joined))) + ")");
         string Head(string l) => string.Join('\n', l.Split('\n').Take(3));
         Check(Head(hostLog) == Head(batLog) && Head(batLog) == Head(log), "both .bat files and Friends: the same command, folder and priority");

@@ -142,9 +142,14 @@ namespace OpenSmash.FriendsCore
         public int Local { get; private set; } = -1;
         public int Players { get; private set; }
         public bool Stocks { get; private set; }
-        void ResetFight() { Local = -1; Players = 0; Stocks = false; }
+        int _ping;
+        long _until;
+        public int Ping => Environment.TickCount64 < _until ? _ping : -1;
+        bool _netMode;
+        void ResetFight() { _until = 0; Local = -1; Players = 0; Stocks = _netMode = false; }
         long _to, _next;
         bool _read;   // the last look at the log worked
+        internal (int Port, string Name)? Match;
         /// <summary>how often somebody came or left</summary>
         public int Changes { get; private set; }
         /// <summary>as far as the log says, there are two in it (who joined a lobby knows only how many were there then)</summary>
@@ -155,6 +160,7 @@ namespace OpenSmash.FriendsCore
             if (game != _game) { ResetFight(); (_game, _in, _to, _next, Changes) = (game, 0, 0, 0, 0); }
             if (!now && Environment.TickCount64 < _next) return _read;
             _next = Environment.TickCount64 + 1000;
+            Match = null;
             _read = true;
             try
             {
@@ -170,16 +176,28 @@ namespace OpenSmash.FriendsCore
                     if (line.StartsWith("[rb] net mode: ", StringComparison.Ordinal) &&
                         Regex.Match(line, @"^\[rb\] net mode: ([2-8]) players, this game player ([1-8]);") is { Success: true } slot)
                     {
-                        Stocks = false;
+                        // The game can announce stocks just before the final slot, even across two reads.
+                        if (_netMode) Stocks = false;
+                        _netMode = true;
                         Players = slot.Groups[1].Value[0] - '0';
                         Local = slot.Groups[2].Value[0] - '1';
                         if (Local >= Players) Local = -1;
                     }
-                    if (arena && line.StartsWith("[rb] results: ", StringComparison.Ordinal)) ResetFight();   // (the next one may be watched only)
-                    if (arena && Regex.Match(line, @"^\[rb\] online: .+: this game is player ([12]);") is { Success: true } me) (Players, Local, Stocks) = (2, me.Groups[1].Value[0] - '1', false);
+                    if (line.StartsWith("[rb] results: ", StringComparison.Ordinal) ||
+                        line.StartsWith("[rb] net mode (player ", StringComparison.Ordinal)) ResetFight();   // the next fight may be watched only
+                    if (arena && Regex.Match(line, @"^\[rb\] online: .+: this game is player ([12]);") is { Success: true } me)
+                    {
+                        ResetFight();
+                        Players = 2;
+                        Local = me.Groups[1].Value[0] - '1';
+                    }
                     if (line.StartsWith("[rb] mastery: a match's first fight:", StringComparison.Ordinal))
                         Stocks = Regex.IsMatch(line, @", [1-9][0-9]? stocks each,");
                     if (!line.StartsWith("[net] ", StringComparison.Ordinal)) continue;
+                    if (line.StartsWith("[net] ping overlay:", StringComparison.Ordinal) &&
+                        Regex.Match(line, @"pings P\d (\d+)\b") is { Success: true } ping &&
+                        int.TryParse(ping.Groups[1].Value, out int ms) && ms < 10000)
+                    { _ping = ms; _until = Environment.TickCount64 + 5000; }
                     if (Regex.IsMatch(line, @"^\[net\] relay: .+ joined room \S+ as ")) { _in++; Changes++; }
                     else if (Regex.IsMatch(line, @"^\[net\] relay: .+ left room \S+\s*$")) { _in--; Changes++; }
                     else if (Regex.Match(line, @"^\[net\] joined room .+ \((\d+) players\)") is { Success: true } m) { ResetFight(); _in = int.Parse(m.Groups[1].Value); Changes++; }
@@ -210,7 +228,7 @@ namespace OpenSmash.FriendsCore
                 return near.Capture(public_.Id, _lobbyLog.Local, _lobbyLog.Players, _lobbyLog.Stocks, spatial);
             }
             if (!_private || _ours is not { } game ||
-                !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game.Pid)) return Near.Scene.None;
+                !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game.Pid, arena: Friends.Arena(_voiceRoom))) return Near.Scene.None;
             var scene = near.Capture(game.Pid, _lobbyLog.Local, _lobbyLog.Players, _lobbyLog.Stocks, spatial);
             if (Group != null) return scene;
             if (PlaysWith(Talk.With) == 0) return Near.Scene.None;
@@ -238,6 +256,32 @@ namespace OpenSmash.FriendsCore
             bool mine = Hosts(out _), outside = PrivatePlay.Reachable(_beside);   // (who is inside a lobby came through its host's port: better than any router's word. Not so in one home)
             if (mine && outside) _cameIn = DateTime.UtcNow;
             return (game.Pid, PortMark.Of(PortSays(), !mine && outside ? "open" : _presence?.PortOf(ip) ?? "-"));
+        }
+
+        public (int Ping, int Port, string Name) MatchInfo(int game)
+        {
+            if (_game is not { HasExited: false } current || current.Id != game ||
+                !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game, arena: _inArena || Friends.Arena(_voiceRoom)))
+                return (-1, 0, "");
+            if (_lobbyLog.Match == null)
+            {
+                var port = OpenPort();
+                _lobbyLog.Match = port.Game == game ? (port.Mark, Opponent(Data.List, _beside)) : (0, "");
+            }
+            var match = _lobbyLog.Match.Value;
+            return (_lobbyLog.Ping, match.Port, match.Name);
+        }
+
+        static string Opponent(IEnumerable<Friend> friends, string address)
+        {
+            Friend? peer = null;
+            foreach (var f in friends)
+            {
+                if (f.By.Length != 0 || !PrivatePlay.ReadRoomCode(f.Code, out var ip, out _) || ip.ToString() != address) continue;
+                if (peer != null) return "";
+                peer = f;
+            }
+            return peer?.Name ?? "";
         }
 
         /// <summary>the game in which that friend plays with this PC, 0: none that is known of</summary>

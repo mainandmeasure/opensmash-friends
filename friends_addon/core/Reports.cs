@@ -180,7 +180,7 @@ namespace OpenSmash.FriendsCore
         // The game's own end says how it went: Windows' error codes are crashes, everything else was asked for.
         void HowItEnded(System.Diagnostics.Process game)
         {
-            try { uint code = unchecked((uint)game.ExitCode); if (code >= 0xC0000000 && code != 0xC000013A) Fault("The game crashed (0x" + code.ToString("X8") + ")"); }
+            try { uint code = unchecked((uint)game.ExitCode); if (code >= 0xC0000000 && code != 0xC000013A) { string what = "The game crashed (0x" + code.ToString("X8") + ")"; Fault(what); _shell.Crashed(what + ", " + DateTime.Now.ToString("yyyy-MM-dd HH:mm")); } }
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
         }
 
@@ -243,11 +243,13 @@ namespace OpenSmash.FriendsCore
                     && DateTime.UtcNow - t < since) yield return what + ", " + at + " UTC";
         }
 
-        async Task CopyReport()
+        async Task CopyReport(string description)
         {
+            string note = description.Length is > 0 and <= 170 ? Reports.Clean(description, Names()).Trim() : "";
             string text = await MakeReport();
+            if (note.Length > 0) text = "What happened: " + note + "\n" + text;
             int n = Reports.Problems(text);
-            Message = Copy("OpenSmash Friends report, " + DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm") + " UTC\n" + text) ? "Your report is copied (" + (n == 0 ? "no problems" : n == 1 ? "1 problem" : n + " problems") + "): paste it with Ctrl+V. No names, addresses or codes are in it."
+            Message = Copy("OpenSmash Friends report, " + DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm") + " UTC\n" + text) ? "Your report is copied (" + (n == 0 ? "no problems" : n == 1 ? "1 problem" : n + " problems") + "): review before sharing. Nothing was sent."
                 : "The clipboard is busy: try again.";
         }
 
@@ -278,6 +280,7 @@ namespace OpenSmash.FriendsCore
             var f = at[0];
             if (w.Kind == "own") { Asked(f, w); return; }
             if (w.Kind == "ses") { GotSession(f, w); return; }
+            if (w.Kind == "bug") { GotBug(f, w); return; }
             if (w.Kind == "ask")
             {
                 if (!Regex.IsMatch(w.Text, "^(-|[0-9A-F]{8})\\z")) return;

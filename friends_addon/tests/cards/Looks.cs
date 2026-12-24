@@ -24,11 +24,20 @@ static class Looks
             string state = states[i % states.Length];
             var r = new FriendRow { Name = i < names.Length ? names[i] : "Friend " + i, Code = state == "" ? "" : "0FW00-28K" + i, State = state, Up = state is "ONLINE" or "IN A GAME" || state.StartsWith("HOSTING") || state.StartsWith("AWAY"), Away = state.StartsWith("AWAY"),
                 Picture = i % 3 == 0 ? "mario" : "", Detail = state == "" ? "no address yet" : "0FW00-28KKW  ·  played 22 Dec 15:06  ·  3 days together  ·  \"the one with the loud pad\"", Favorite = i == 0, Unread = i < 2 ? 12 : 0 };
+            // (the list's parts, as the companion sorts them. LOOKS_ART: a folder with <number>.jpg, for a look with real pictures)
+            string[] arts = Environment.GetEnvironmentVariable("LOOKS_ART") is { Length: > 0 } dir ? Directory.GetFiles(dir, "*.jpg") : Array.Empty<string>();
+            if (state.StartsWith("HOSTING")) (r.Place, r.Game, r.Doing) = (0, "Super Smash Bros. Ultimate", "Hosting a lobby  ·  31 ms");
+            else if (state == "IN A GAME") (r.Place, r.Game, r.Doing) = (0, "Super Smash Bros. Ultimate", "In a match");
+            else if (state.StartsWith("AWAY")) (r.Place, r.Doing) = (2, "Away  ·  Zzz");
+            else if (i % 9 == 0) (r.Place, r.Game, r.Since, r.Art) = (0, "Some Other Game With Quite A Long Name", DateTime.UtcNow.AddMinutes(-83), arts.ElementAtOrDefault(i / 9 % 3) ?? "");
+            else if (state == "ONLINE") (r.Place, r.Doing) = (1, i > 6 ? "Online on Steam" : "Online");
+            else r.LastOnline = state == "" ? "No address yet" : "Last online 8 h ago";
             if (i == 0) (r.Report, r.ReportOpens, r.ReportBad, r.Sends) = ("2 PROBLEMS", true, true, "yes");
             if (i == 1) { r.SteamAsk = "q1"; r.SteamName = "Max"; r.Report = "ALL GOOD"; r.ReportOpens = true; }
             if (i == 2) { r.Report = "ASKED FOR REPORTS"; r.AddSteam = true; }
             v.Friends.Add(r);
         }
+        v.Friends = v.Friends.OrderBy(f => f.Place).ToList(); v.MyGame = "Super Smash Bros. Ultimate"; v.MyPlace = 0;
         return v;
     }
 
@@ -57,9 +66,15 @@ static class Looks
         (v.InviteId, v.InviteFrom) = ("i", "Alex"); Call(menu, "Snap", Path.Combine(folder, "panel-invited.png"), "friends", "", null);
     }
 
-    public static int Draw(Assembly app, string folder)
+    public static int Draw(Assembly app, string folder, bool bugsOnly = false)
     {
         Type T(string name) => app.GetType("OpenSmash.Launcher." + name, true)!;
+        foreach (float s in new[] { 1f, 1.5f, 2f, 3.5f })
+        {
+            using var bug = (Form)Activator.CreateInstance(T("BugForm"), null, s, s == 1 ? "" : "crash")!;
+            Window(bug, Path.Combine(folder, $"bug-s{(int)(s * 100)}.png"));
+        }
+        if (bugsOnly) return 0;
         var link = new Told { View = View(12) };
         var page = (Form)Activator.CreateInstance(T("FriendsWindow"), link, folder, SystemIcons.Application, (Action)(() => { }))!;
         var its = page.GetType().GetProperty("Page")!.GetValue(page)!;
@@ -86,7 +101,8 @@ static class Looks
         link.View = View(60); Page("page-60-first"); for (int i = 0; i < 40; i++) Call(its, "Wheel", -120); Page("page-60-end");
         v = View(3); v.GuideSeen = false; v.AutoVoice = false; v.Steam = new() { new() { Name = "Alex", SteamId = 1 } }; link.View = v; foreach (int step in new[] { 1, 2, 3, 4 }) { Click("fr:guide:" + step); Page("guide-" + step); } Click("fr:guide:0");
         v = View(3); v.AutoVoice = false; link.View = v; Page("voice-off");
-        Panel(app, folder);
+        v = View(3); v.Steam = new() { new() { Name = "Alex", SteamId = 1 } }; v.Router = "Open"; link.View = v; Click("fr:tab:5"); Page("switches"); Page("switches-w960", 960, 720); Click("fr:tab:0");
+
         {   // right click on a name
             _ = page.Handle;
             v = View(3); link.View = v; Page("menu-page"); var f = v.Friends[0]; string id = "fr:row\u001f" + f.Name + "\u001f" + f.Code;
@@ -135,6 +151,7 @@ static class Looks
         foreach (float s in new[] { 1f, 2f })
         {
             var card = (Form)Activator.CreateInstance(T("InviteCard"), "Maximiliano-Bartholomew III 🔥🐢", SystemIcons.Application, (Action)(() => { }))!;
+            foreach (var (p, what) in new[] { ("Picture", "mario"), ("Root", Environment.GetEnvironmentVariable("LOOKS_ROOT") ?? folder), ("Extra", s > 1 ? "With HewDraw Remix's fighters: JOIN turns them on" : "") }) card.GetType().GetProperty(p)!.SetValue(card, what);
             float was = (float)Get(card, "_s")!; Set(card, "_s", s);
             card.Size = new Size((int)(card.Width / was * s), (int)(card.Height / was * s));
             foreach (string f in new[] { "_yes", "_no" }) { var r = (RectangleF)Get(card, f)!; Set(card, f, new RectangleF(r.X / was * s, r.Y / was * s, r.Width / was * s, r.Height / was * s)); }
@@ -144,12 +161,36 @@ static class Looks
             card.Dispose();
         }
 
+        // the other cards of the same family
+        foreach (var (name, who, says, extra, yes, no, tint) in new[] { ("request", "Alex", "wants to be your friend", "You are then on each other's friends list", "ACCEPT", "NO", ""), ("online", "Bo", "is online", "Playing Mario Kart World", "MESSAGE", "CLOSE", "Green"),
+            ("message", "Cy", "one more? I will take my time and write a long line so that it has to go on 😂", "", "REPLY", "CLOSE", "Blue"), ("call", "Dora", "is calling you", "Voice chat. A headset is best", "ANSWER", "NO", "Green") })
+        {
+            using var card = (Form)Activator.CreateInstance(T("InviteCard"), who, SystemIcons.Application, (Action)(() => { }))!;
+            void Put(string p, object v) => card.GetType().GetProperty(p)!.SetValue(card, v);
+            Put("Picture", "mario"); Put("Root", Environment.GetEnvironmentVariable("LOOKS_ROOT") ?? folder); Put("Says", says); Put("Extra", extra); Put("Yes", yes); Put("No", no);
+            if (tint != "") Put("Tint", T("Companion").GetField(tint, All)!.GetValue(null)!);
+            using var bmp = new Bitmap(card.Width, card.Height);
+            using (var g = Graphics.FromImage(bmp)) { g.Clear(card.BackColor); Call(card, "OnPaint", new PaintEventArgs(g, card.ClientRectangle)); }
+            bmp.Save(Path.Combine(folder, "card-" + name + ".png"), ImageFormat.Png);
+        }
+        // a question of our own, with a switch
+        {
+            using var ask = (Form)Activator.CreateInstance(T("Sheet"), "This lobby has mods off", 420, 1f)!;
+            Call(ask, "Words", "Your mods are on. Picking a modded fighter there crashes the game for both of you.", 15f, Color.White);
+            var tick = (Control)Activator.CreateInstance(T("SwitchBox"), 420, 1f)!; tick.Text = "Do not ask again";
+            T("Sheet").GetMethods(All).First(m => m.Name == "Add" && m.IsGenericMethod).MakeGenericMethod(typeof(Control)).Invoke(ask, new object[] { tick });
+            Call(ask, "Row", new object[] { new (string, bool, Action)[] { ("TURN MODS OFF & JOIN", true, () => { }), ("NOT NOW", false, () => { }) } });
+            ask.Show(); Application.DoEvents();
+            using var bmp = new Bitmap(ask.Width, ask.Height); ask.DrawToBitmap(bmp, new Rectangle(Point.Empty, ask.Size)); bmp.Save(Path.Combine(folder, "ask.png"), ImageFormat.Png);
+        }
+
         // the chat window
         foreach (float s in new[] { 1f, 1.5f, 2f })
         {
-            var talk = new Talk(new Shell(), _ => null, _ => "Alex");
             const string who = "Maximiliano-Bartholomew III 🔥";
+            var talk = new Talk(new Shell(), _ => null, _ => who);
             var chat = (Form)Activator.CreateInstance(T("ChatWindow"), who, talk, SystemIcons.Application, (Func<string, string>)(_ => "HOSTING  ·  31 MS"), (Action<string, string>)((_, _) => { }), (Action<string, string, string>)((_, _, _) => { }), (Func<bool?>)(() => null), null)!;
+            chat.GetType().GetProperty("Face")!.SetValue(chat, (Func<string, (string, string, int)>)(_ => ("link", Environment.GetEnvironmentVariable("LOOKS_ROOT") ?? folder, 0)));
             Set(chat, "_s", s); chat.Size = new Size((int)(440 * s), (int)(600 * s));
             void Chat(string name)
             {
@@ -163,6 +204,8 @@ static class Looks
             void State(CallState state) { foreach (var (p, o) in new (string, object)[] { ("With", who), ("State", state) }) typeof(Talk).GetProperty(p)!.GetSetMethod(true)!.Invoke(talk, new[] { o }); }
             talk.Say(who, "you got lucky 🍀 first to 3, loser hosts and picks the stage as well").Wait();
             Chat("messages");
+            talk.Got(new Presence.Word(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 1), "msg", "0123456789ABCDEE", "ok ok")); talk.Got(new Presence.Word(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 1), "msg", "0123456789ABCDED", "one more?")); talk.Got(new Presence.Word(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 1), "msg", "0123456789ABCDEC", "🔥🔥"));
+            talk.Got(new Presence.Word(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 1), "typing", "0123456789ABCDEB", "0000000000000000")); Set(chat, "_picker", true); Chat("picker"); Set(chat, "_picker", false);
             State(CallState.Calling); Chat("calling");
             State(CallState.Ringing); Chat("ringing");
             State(CallState.On); Chat("call"); Set(chat, "_muted", true); Set(chat, "_hover", "mute"); Chat("muted");

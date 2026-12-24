@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Voice with the friends in the same private lobby or Battle Arena. It is off until the player turns it on, and on in each of
-// them from then on. No addresses are relayed and no voice is forwarded.
+// Voice with the friends in the same private lobby or Battle Arena. On by default unless the player opts out. No addresses are relayed and no voice is forwarded.
 #nullable enable
 using System;
 using System.Buffers.Binary;
@@ -37,6 +36,8 @@ namespace OpenSmash.FriendsCore
         bool _done;
         public volatile Near.Scene Scene = Near.Scene.None;
         public volatile bool Muted;
+        // Only the receiver's mix can use this perspective. Never advertise another fighter as our own.
+        public volatile int ListenSlot = -1;
         const int Header = 32, Meta = 25, Life = 4500;
         public LobbyVoice(string room, Action<IPEndPoint,byte[]> send)
         {
@@ -53,6 +54,11 @@ namespace OpenSmash.FriendsCore
         public volatile int Funny = VoiceFx.Some;
 
         static bool Active(Peer p) => p.Heard != 0 && Environment.TickCount64 - p.Heard < Life;
+        public void Speakers(List<(string Name, int Level)> rows)
+        {
+            lock (_gate) foreach (var p in _peers.Values)
+                if (Active(p) && !Scene.Muted(p.Slot) && p.Audio.Speaking is > 0 and var level) rows.Add((p.Name, level));
+        }
         public string Names { get { lock (_gate) return string.Join(", ", _peers.Values.Where(Active).Select(p => p.Name).OrderBy(s => s)); } }
 
         /// <summary>who was here and says nothing any more, and who never came: their PC is gone, or no way leads there</summary>
@@ -149,6 +155,9 @@ namespace OpenSmash.FriendsCore
             {
                 if (_done) return;
                 long now = Environment.TickCount64;
+                int listen = ListenSlot;
+                var ears = scene.Local < 0 && scene.Spatial && scene.Has(listen) && !scene.Muted(listen)
+                    ? scene with { Local = listen } : scene;
                 foreach (var p in _peers.Values)
                 {
                     if (!Active(p)) continue;
@@ -159,8 +168,9 @@ namespace OpenSmash.FriendsCore
                     // An ambiguous position can center a voice, but never restore speech from a silent slot.
                     if (scene.Muted(slot)) continue;
                     if (!sure) slot = -1;
+                    p.Audio.Measure(pcm);
                     p.Fx.Apply(pcm);
-                    var (gain, pan) = scene.Mix(slot);
+                    var (gain, pan) = ears.Mix(slot);
                     p.Balance.Add(pcm, mix, gain, pan);
                 }
             }
@@ -193,6 +203,9 @@ namespace OpenSmash.FriendsCore
         readonly Near _doorway = new();
         /// <summary>(tests: which arena a game is in)</summary>
         public Func<int, uint>? ArenaOf { get; set; }
+        public bool ArenaVoice(int game) => Group != null && _game is { HasExited: false } current && current.Id == game &&
+            (_inArena || _private && _ours?.Pid == game && Friends.Arena(_voiceRoom));
+
         bool _inArena;   // the running voice is an arena's
 
         void SetVoiceRoom(string room)
@@ -239,6 +252,7 @@ namespace OpenSmash.FriendsCore
         bool StartVoice(bool arena)
         {
             var voice = arena ? new LobbyVoice(_presence!.SendGroup) : new LobbyVoice(_voiceRoom, _presence!.SendGroup);
+            voice.Muted = Data.LobbyMuted;
             _presence.Group = Group = voice;
             _inArena = arena;
             if (_voiceId.Length == 0) _voiceId = Guid.NewGuid().ToString("N");   // (MUTE names the voice it was drawn for)
@@ -306,7 +320,7 @@ namespace OpenSmash.FriendsCore
 
         void SwitchVoice(bool on)
         {
-            Data.AutoVoice = on; Save();
+            Data.AutoVoice = on; Data.VoiceSet = true; Save();
             _voiceAgain = 0;
             if (!on) { LeaveVoice(); Message = "Voice chat is off: your microphone stays closed."; return; }
             Message = "Voice chat is on: it starts by itself with friends in your lobby or arena.";
@@ -323,10 +337,15 @@ namespace OpenSmash.FriendsCore
             _shell.CloseSound();
         }
 
+        bool VoiceChanged(FriendsCommand c) =>
+            c.Note.StartsWith("hangout/", StringComparison.Ordinal) &&
+            (c.Id != (Group != null || _private && _ours != null ? _voiceId : "") ||
+             c.Note != FriendsView.HangoutState(Data.AutoVoice, Group?.Muted));
+
         void VoiceCommand(FriendsCommand c)
         {
             if (_voiceId == "" || c.Id != _voiceId) { Message = "The lobby changed. Check it again."; return; }
-            if (c.Op == "groupleave") { SwitchVoice(false); return; }
+            if (c.Op == "groupleave") { if (Group != null) SwitchVoice(false); return; }
             if (c.Op is "groupmute" or "groupunmute")
             {
                 bool muted = c.Op == "groupmute";
@@ -335,6 +354,8 @@ namespace OpenSmash.FriendsCore
                     if (muted) group.Muted = true;
                     _shell.SetLobbyMicrophoneMuted(muted);
                     if (!muted) group.Muted = false;
+                    Data.LobbyMuted = muted;
+                    Save();
                 }
                 return;
             }
@@ -342,8 +363,8 @@ namespace OpenSmash.FriendsCore
             if (!Data.Online || _presence == null || !_private || _ours == null || _game is not { HasExited: false })
             { Message = "Join a private Friends lobby with ONLINE on first."; return; }
             if (Talk.State != CallState.None || Talk.Closed) { Message = "End the current call first."; return; }
-            Data.AutoVoice = true; Save();
             if (!StartVoice(false)) return;
+            Data.AutoVoice = Data.VoiceSet = true; Save();
             Message = "Voice chat is on, and starts by itself from now on. Only confirmed friends in your lobby hear you.";
             VoicePulse(true);
         }

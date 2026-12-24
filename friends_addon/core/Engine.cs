@@ -33,6 +33,10 @@ namespace OpenSmash.FriendsCore
         void OpenVoice();
         void SetLobbyMicrophoneMuted(bool muted) { }
         void VoiceOn(bool arena) { }   // voice chat came on by itself
+        void BugCame(string from, string folder) { }   // on the maker's PC: a bug report is whole
+        void Crashed(string what) { }   // the game ended by itself: a report can go to the maker
+        void WriteBug(string crash) { }   // the window for a bug report
+        void JoinWaits() { }   // a Join for the official lobby waits for the next PLAY
         void Retuned() { }   // how voices sound was changed
         void CloseChat(string friend);   // removed or blocked: nothing more is written to them from an open window
         void Changed();
@@ -46,6 +50,12 @@ namespace OpenSmash.FriendsCore
         void GameStarted(int process);
         void Offer(string version, string hash, string notes, bool auto);   // a new version of Friends is there: this very package
         bool InUse();   // a window of Friends is open, or its launcher tab
+        bool Spare() => false;   // it is open, but may close for an update now: it was opened a moment ago, or nobody is at the PC
+        void Updating(string version) { }   // a new version goes in by itself now
+        void Updated(string version) { }
+        void TrySounds() { }
+        bool ListSeen() => false;   // somebody looks at the list of friends
+        Task<string?> SteamSays() => Task.FromResult<string?>(null);   // what Steam's friends window shows (companion\SteamNow.cs)
         bool Away();   // nobody at this PC (keyboard, mouse, controller) for a while, or it is locked
     }
 
@@ -72,6 +82,7 @@ namespace OpenSmash.FriendsCore
         readonly List<Invite> _invites = new();
         readonly HashSet<string> _shown = new();
         readonly Dictionary<string, (DateTime At, string What)> _told = new();   // by sender and invite id: what a repeat is answered
+        long _gameRevision;
         Process? _game;      // the game that runs, whoever started it
         Process? _log;       // the cmd.exe of the game started here: it holds that game's log open, and ends right after it
         GameId? _ours;       // the one started from here, or by its own settings menu after that
@@ -133,6 +144,7 @@ namespace OpenSmash.FriendsCore
             }
         }
 
+        public void SetChatLook(string look) { Data.ChatLook = look; Save(); }
         bool Save()
         {
             Data.Tidy(h => Questions.Contains(h.How));
@@ -164,13 +176,16 @@ namespace OpenSmash.FriendsCore
         bool Waits(Friend f) => f.Code.Length > 0 && f.By.Length == 0 && f.Seen == null && f.Theirs.Length == 0 && !IsOnline(f.Code) && !IsHosting(f.Code);
         bool IsAway(string code) => _presence != null && AddressOf(code, _port) is { } to && _presence.AwayOf(to.Address) && _presence.StateOf(to.Address) == "idle";
 
+        /// <summary>the game that a friend plays, not Smash</summary>
+        string GameOf(string code) => _presence != null && AddressOf(code, _port) is { } to && _presence.StateOf(to.Address) == "idle" ? _presence.GameOf(to.Address) : "";
+
         string StateOf(string code)
         {
             if (code.Length == 0) return "";
             string says = _presence != null && AddressOf(code, _port) is { } to ? _presence.StateOf(to.Address) : "";
             if (IsHosting(code)) return "HOSTING" + (_links.TryGetValue(code, out var l) ? $"  ·  {l.Ping} MS" + (l.Lost > 0 ? $"  ·  {l.Lost}% LOST" : "") : "");
-            return says == "hosting" ? "HOSTING" : says == "playing" ? "IN A GAME" : says == "idle" ? IsAway(code) ? "AWAY  ·  Zzz" : "ONLINE"
-                : _hosting.TryGetValue(code, out var up) && up == null ? "CHECKING" : Stale(code) ? "UNKNOWN" : "OFFLINE OR UNREACHABLE";
+            return says == "hosting" ? "HOSTING" : says == "playing" ? "IN A GAME" : says == "idle" ? IsAway(code) ? "AWAY  ·  Zzz" : GameOf(code) is { Length: > 0 } game ? "PLAYING " + game.ToUpperInvariant() : "ONLINE"
+                : _hosting.TryGetValue(code, out var up) && up == null ? "CHECKING" : "OFFLINE";
         }
 
         public FriendsView View()
@@ -186,24 +201,27 @@ namespace OpenSmash.FriendsCore
             var asks = Data.List.FirstOrDefault(f => f.Sends == "asked" && f.By.Length == 0);   // (reports)
             var v = new FriendsView
             {
-                Friends = Data.Sorted().OrderByDescending(f => IsHosting(f.Code) || IsOnline(f.Code) ? IsAway(f.Code) ? 1 : 2 : 0).Select(f => new FriendRow
+                Friends = Data.Sorted().Select(f => (f, now: Doing(f))).OrderBy(x => x.now.Place).Select(x => (x.f, x.now, since: Since(x.f.Name, x.now.Game))).Select(x => { var (f, now, since) = x; return new FriendRow
                 {
+                    Pending = Waits(f), Place = now.Place, Doing = now.Doing, Game = now.Game, Art = now.Art, Since = since,
+                    LastOnline = now.Place < 3 ? "" : f.Seen is DateTime was ? "Last online " + Ago(was) : f.Code.Length > 0 && Waits(f) ? "Waits for their ACCEPT" : f.Code.Length == 0 ? "No address yet" : "",
                     Name = f.Name, Code = f.Code, Note = f.Note, Room = f.Room, Favorite = f.Favorite, SteamId = f.SteamId, AddSteam = f.SteamId != 0 && _steam != null && !OnSteam(f.SteamId), Unread = Talk.Unread(f.Name), Picture = f.Picture, SteamAsk = SteamAsked(f)?.Id ?? "", SteamName = SteamAsked(f) is { } sq ? SteamName(sq.Steam) : "", Report = ReportOf(f), ReportOpens = f.Report.Length > 0, ReportBad = f.ReportBad > 0, Sends = f.Sends,
                     State = StateOf(f.Code), Up = f.Code.Length > 0 && (IsHosting(f.Code) || IsOnline(f.Code)), Away = IsAway(f.Code),
                     Detail = string.Join("  ·  ", new[] { f.Code.Length > 0 ? f.Code : "no address yet", f.By.Length > 0 ? "address from " + f.By + "'s PC" : "", Waits(f) ? "waits for their ACCEPT" : "", f.Seen is DateTime seen && !IsOnline(f.Code) && !IsHosting(f.Code) ? "last online " + Ago(seen) : "", f.LastPlayed is DateTime t ? "played " + When(t) : "",
                         f.Days > 0 ? f.Days == 1 ? "1 day together" : f.Days + " days together" : "", f.Note }.Where(x => x.Length > 0)),
-                }).ToList(),
-                Recent = Data.History.Select(h => new FriendRow { Name = h.Name, Code = h.Code, Detail = $"{h.How}  ·  {When(h.Seen)}" + (Data.Find(h.Name) != null ? "  ·  friend" : ""),
+                }; }).ToList(),
+                MyGame = playing ? "Super Smash Bros. Ultimate" : _presence?.Game ?? "", MyPlace = playing || _presence?.Game is { Length: > 0 } ? 0 : _presence?.Away == true ? 2 : _presence != null ? 1 : 3,
+                Recent = Data.History.Where(h => !Data.IsBlocked(h.Name) && !Data.BlockedAddress(h.Code)).Select(h => new FriendRow { Name = h.Name, Code = h.Code, Detail = $"{h.How}  ·  {When(h.Seen)}" + (Data.Find(h.Name) != null ? "  ·  friend" : ""),
                     Ask = _askers.Values.FirstOrDefault(a => a.Code == h.Code && string.Equals(a.Name, h.Name, StringComparison.OrdinalIgnoreCase) && Array.IndexOf(Questions, h.How) == QuestionOf(a.Kind))?.Id ?? "" }).ToList(),
                 Blocked = Data.Blocked.Select(b => new FriendRow { Name = b, Detail = "hidden from recent players" }).ToList(),
                 Steam = (_steam ?? new()).Select(s => new FriendRow { Name = s.Name, SteamId = s.Id, Detail = Data.List.FirstOrDefault(x => x.SteamId == s.Id) is not { } mine ? "not added yet" : mine.Code.Length > 0 ? "in your friends" : "waits for their code: they paste yours, or send you theirs", State = Data.List.FirstOrDefault(x => x.SteamId == s.Id) is not { } its ? "" : its.Code.Length > 0 ? "FRIEND" : "WAITING", Up = Data.List.Any(x => x.SteamId == s.Id && x.Code.Length > 0) }).ToList(),
                 SteamHow = SteamHow(),
                 Collect = Data.Collect, ReportAsk = asks?.Name ?? "", ReportCode = asks?.Code ?? "",
                 Tune = _tune, Pc = _pc?.ToString() ?? "",
-                Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, OnlineNotes = Data.OnlineNotes, GameChat = Data.GameChat, Router = _ports.State.ToString(),
-                VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
+                Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, OnlineNotes = Data.OnlineNotes, TellGame = Data.TellGame, GameChat = Data.GameChat, Router = _ports.State.ToString(),
+                VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Discord = Data.Discord, DiscordMic = Data.DiscordMic, DiscordAsk = _discordAsks.FirstOrDefault().Key ?? "", DiscordAskName = _discordAsks.FirstOrDefault().Name ?? "", Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
                 CallWith = Talk.With, CallId = Talk.Number, Call = Talk.State == CallState.None ? "" : Talk.State.ToString(), Clip = Data.SmartInvites, ClipAsked = Data.SmartInvitesAsked,
-                Playing = playing, Running = playing || _starting ? _running : "", Starting = _starting, CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost,
+                GameRevision = _gameRevision, Playing = playing, Running = playing || _starting ? _running : "", Starting = _starting, CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost, LastClassic = Data.LastClassic, LastRevision = Data.LastAt.Ticks,
                 InviteId = invite?.Id ?? "", InviteFrom = invite?.Name ?? "", LastMatch = _lastMatch, MyCode = MyCode(), MyName = MyName(), MyPicture = MyPicture(),
                 RollbackOff = RollbackOff(), Message = Message.Length > 0 ? Message : Standing, Started = _startCount,
                 State = NoTab.Length > 0 ? FriendsState.Standalone : Net.Result == "ok" ? FriendsState.Integrated : FriendsState.Tab, StateWhy = NoTab,
@@ -298,6 +316,7 @@ namespace OpenSmash.FriendsCore
         {
             _game?.Dispose();
             _game = game;
+            ++_gameRevision;
             _agreed = false;
             _wasPlaying = _playing = true;
             Changed();   // (once: a match gets no more of these)
@@ -413,7 +432,7 @@ namespace OpenSmash.FriendsCore
                 Changed();
             }
             if (Data.LastEnded) { Data.ForgetLast(); Save(); Save(); }   // (twice: nor does .bak keep a lobby whose invite has ended)
-            _shell.Listen(Data.SmartInvites);
+            _shell.Listen(Data.SmartInvites && Data.SmartInvitesAsked);
             var friends = Data.List.Where(f => f.Code.Length > 0 && !Data.BlockedAddress(f.Code)).ToList();
             _unsure = friends.GroupBy(f => AddressOf(f.Code, _port)?.Address.ToString() ?? "").Where(g => g.All(f => f.By.Length > 0)).Select(g => g.Key).ToArray();
             _ips = friends.Select(f => AddressOf(f.Code, _port)?.Address.ToString() ?? "").ToArray();
@@ -428,7 +447,7 @@ namespace OpenSmash.FriendsCore
                     {
                         _presence = new Presence(_port, ip => _ips.Contains(ip.ToString())) { Unsure = ip => _unsure.Contains(ip.ToString()) };
                         _presence.Invited += r => _home.Post(_ => GotInvite(r), null);
-                        _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "plays" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (w.Kind is "ask" or "rep" or "own" or "ses") Reported(w); else if (w.Kind == "knock") Knocked(w); else if (w.Kind == "arena") { if (!Unconfirmed(w.From.Address)) Arena(w); } else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
+                        _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "plays" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (w.Kind is "ask" or "rep" or "own" or "ses" or "bug") Reported(w); else if (w.Kind == "knock") Knocked(w); else if (w.Kind == "arena") { if (!Unconfirmed(w.From.Address)) Arena(w); } else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
                         Talk.Line = _presence;
                     }
                     catch (SocketException) { Message = "Online status is unavailable: UDP port " + _port + " is in use. Copied invites still work."; }
@@ -436,6 +455,7 @@ namespace OpenSmash.FriendsCore
                 {
                     _presence.State = !playing ? "idle" : _running.Length > 0 ? "hosting" : "playing";
                     _presence.Away = !playing && _shell.Away();
+                    _presence.Game = playing || !Data.TellGame ? "" : SteamGame.Now();
                     _presence.Port = PortSays();
                     bool gone = false;
                     foreach (var f in friends)
@@ -450,11 +470,13 @@ namespace OpenSmash.FriendsCore
                                 _presence.Ping(to);
                                 if (f.By.Length > 0) continue;   // (an address that this player has not confirmed is told nothing but that it is here)
                                 Greet(f, to);   // (beside a game too: a few bytes a minute, until they have each other)
-                                if (!playing) { Reveal(f, to); ShowPicture(f, to); AskReport(f, to); AskLogs(f, to); }
+                                if (!playing) { Reveal(f, to); ShowPicture(f, to); AskReport(f, to); AskLogs(f, to); if (_presence is { } bugs) { bugs.TakesBugs = IsMaker; SendBugs(bugs, f); } }
                             }
                     if (!playing) Introduce();
                 }
             }
+            LookAtSteam();
+            TendDiscord();
             VoicePulse(true);
             Talk.Tick();
             _ticks++;
@@ -608,11 +630,12 @@ namespace OpenSmash.FriendsCore
         /// <summary>true once the game runs. until: the invite's end, needed for a private lobby's secret. still: false when
         /// what was asked for no longer holds (a friend removed or changed). over: the lobby running now, which this one takes
         /// the place of. It is closed last, when nothing is left to ask and nothing is known to stand in the way.</summary>
-        async Task<bool> StartRoom(bool host, string code, string name, string room, IFriendsFront front, DateTime? until = null, Func<bool>? still = null, Replaced? over = null)
+        async Task<bool> StartRoom(bool host, string code, string name, string room, IFriendsFront front, DateTime? until = null, Func<bool>? still = null, Replaced? over = null, bool classic = false, Func<Task<bool>>? confirm = null)
         {
             if (_starting) return false;
             bool Say(string why) { Message = why; Changed(); return false; }
             bool secret = !host && Friends.IsSecret(room), official = host && Data.Public;
+            bool arena = host ? !official && !classic && GameStart.SupportsArena(Route) : Friends.Arena(room);
             string? No() => over == null && Playing() ? "Close the game first." : host ? null : Data.BlockedAddress(code) ? "That address belongs to someone you blocked."
                 : secret && !(until > DateTime.UtcNow) ? "That invite expired: ask for a new one."
                 : still?.Invoke() == false ? "That friend was changed or removed meanwhile: nothing was started." : DiscordWaits();
@@ -620,6 +643,7 @@ namespace OpenSmash.FriendsCore
             // as a public lobby's game runs, so not with that one still to be closed)
             string? NotNow() => _updating == "installing" ? "Friends is being updated: try again in a minute." : _modsBusy ? Mods.Name + " is still being prepared: try again when it is done." : (LauncherBusy() && !(over != null && (over.Whoever || _running == "public"))) || File.Exists(Path.Combine(_root, "config", "update-game-build.pending")) ? "OpenSmash is busy or its update is not finished. Try again in a moment."
                 : !File.Exists(Path.Combine(_root, "build", "ssbu.exe")) ? "The game isn't built here yet."
+                : arena && !GameStart.SupportsArena(Route) ? "Battle Arenas need the Friends 3.4 add-in. Ask the host to open a Classic Lobby."
                 : host && Data.Public != official ? "Private or public was changed meanwhile: nothing was started."
                 : official ? front.CanPublic ? null : "Public lobbies start from the launcher: press OPEN LAUNCHER and host on its FRIENDS tab, or MAKE PRIVATE."
                 : Net.Result == "checking" && Playing() ? "Friends was started during this game and checks the netplay when it has ended: close the game, then host again."
@@ -664,7 +688,7 @@ namespace OpenSmash.FriendsCore
                     _ours = its;
                     _running = "public";
                     Watch(named);
-                    Data.LastHost = true; Data.LastCode = ""; Data.LastRoom = "public"; Data.LastAt = DateTime.UtcNow;
+                    Data.LastHost = true; Data.LastClassic = false; Data.LastCode = ""; Data.LastRoom = "public"; Data.LastAt = DateTime.UtcNow;
                     Save(); Save();   // (twice: nor does .bak keep the secret of the lobby before)
                     Message = "Public lobby starting. In the game: Local Wireless > Create a Room.";
                     Changed();
@@ -702,6 +726,9 @@ namespace OpenSmash.FriendsCore
                 // (the host's mods for everyone, or none. An ordinary room has none either, as with the launcher's own Join; its public start does the same itself)
                 bool mods = host ? Data.Mods : Friends.Modded(room);
                 bool? newer = null;
+                if (!mods && await AskModsOff(host, front) is { Length: > 0 } kept) return Say(kept);
+                if (!mods && Stop() is { } late5) return Say(late5);
+                if (confirm != null && (!await confirm() || Stop() != null)) return Say("That arena changed or did not answer. Check it again.");
                 if (over != null)
                 {   // (first what can fail or be answered with no: that leaves the open lobby as it is)
                     (string not, newer) = await ReadyMods(mods, front);
@@ -715,12 +742,13 @@ namespace OpenSmash.FriendsCore
                 {
                     if (Mods.On(_root) is { } were && were != mods) fighters = were;
                     if (await UseMods(mods, front, newer) is { Length: > 0 } without) return Say(without);
+                    if (!mods && await OwnModsOff() is { Length: > 0 } still2) return Say(still2);   // (last: turning HDR off puts the player's own mods back)
                     if (host && Data.Mods != mods) return Say("The mods were switched meanwhile: nothing was started.");
                     if (Stop() is { } late4) return Say(late4);
                 }
-                if (host) room = Data.LobbyKey(false, Data.Mods);
+                if (host) room = Data.LobbyKey(false, Data.Mods, arena);
                 bool walks = GameStart.Walks(Route);
-                var psi = GameStart.Prepare(_root, host, code, room, Route, host ? GameStart.HostRoute : secret ? GameStart.JoinRoute : GameStart.MenusRoute);
+                var psi = GameStart.Prepare(_root, host, code, room, Route, host ? GameStart.HostRoute : secret ? GameStart.JoinRoute : GameStart.MenusRoute, _ports.State is PortState.Open or PortState.ByHand ? _ports.Address : "");
                 if (host) { Data.KeyUsed = true; Save(); }   // (whatever happens from here on, no later lobby has this secret)
                 _running = ""; _private = false; _ours = null; _lastMatch = ""; _agreed = false;
                 Message = "Starting the game...";
@@ -743,7 +771,7 @@ namespace OpenSmash.FriendsCore
                 if (!host && wanted) Data.Seen(name.Length > 0 ? name : "Lobby " + code, code, "you joined their lobby", DateTime.UtcNow);
                 if (wanted && (!secret || until > DateTime.UtcNow))
                 {
-                    Data.LastHost = host; Data.LastCode = host ? "" : code; Data.LastRoom = host ? "private" : room; Data.LastUntil = secret ? until : null; Data.LastAt = DateTime.UtcNow;
+                    Data.LastHost = host; Data.LastClassic = host && !arena; Data.LastCode = host ? "" : code; Data.LastRoom = host ? "private" : room; Data.LastUntil = secret ? until : null; Data.LastAt = DateTime.UtcNow;
                 }
                 Save(); Save();   // (twice: nor does .bak keep the secret of the lobby before)
                 _entering = secret && wanted ? new Entering(code, room, id, until!.Value, Data.List.FirstOrDefault(f => f.Code == code)) : null;
@@ -752,6 +780,7 @@ namespace OpenSmash.FriendsCore
                 _startCount++;
                 _shell.GameStarted(id.Pid);
                 Message = !wanted ? "That friend was blocked, removed or changed while the game started. It still goes to their lobby: close the game if you don't want that."
+                    : arena ? host ? "Battle Arenas: choose Create Arena. Leave visibility on Public. Only this private lobby sees it." : "Battle Arenas: choose Join Arena, then Public Arenas. Only this private lobby is listed."
                     : walks ? (host ? "Private lobby starting: the game opens its room by itself." : secret ? "Joining: the game goes to their room by itself." : "Joining: the game opens Local Wireless by itself. Pick the room there.") + " Your B button stops that."
                     : host ? "Private lobby starting. In the game: Local Wireless > Create a Room. Then send an invite." : "Joining: Local Wireless > Rooms List. No room? Ask for a new invite.";
                 Changed();
@@ -999,9 +1028,11 @@ namespace OpenSmash.FriendsCore
             Message = "";
             var friend = Data.Find(c.Name);
             // (what the page showed when it was pressed: the friend's address, or private / public)
-            if (c.Op is "join" or "invite" && c.Code.Length > 0 && friend?.Code != (c.Code == FriendsCommand.NoCode ? "" : c.Code)
+            if (c.Op is "voiceauto" or "groupjoin" or "groupleave" or "groupmute" or "groupunmute" && VoiceChanged(c)
+                || c.Op is "join" or "invite" or "say" && c.Code.Length > 0 && friend?.Code != (c.Code == FriendsCommand.NoCode ? "" : c.Code)
                 || c.Op is "host" or "rehost" or "visibility" && c.Note.Length > 0 && c.Note != (Data.Public ? "public" : "private")
                 || c.Op == "block" && c.Code.Length > 0 && Data.History.FirstOrDefault(h => h.Name == c.Name)?.Code != c.Code
+                || c.Op == "again" && c.Id.Length > 0 && c.Id != Data.LastAt.Ticks.ToString()
                 || c.Op == "again" && c.Note.Length > 0 && c.Note != (!Data.LastHost ? "rejoin" : Data.Public ? "public" : "private"))
             {
                 Message = "That changed just now, so nothing was done. Look again, then press it.";
@@ -1016,11 +1047,14 @@ namespace OpenSmash.FriendsCore
                 case "groupjoin": case "groupleave": case "groupmute": case "groupunmute": VoiceCommand(c); break;
                 case "voiceauto": SwitchVoice(c.Yes); break;
                 case "funny": Data.VoiceTune = (VoiceTune.Read(Data.VoiceTune) is { } vt ? vt with { Funny = vt.Funny == VoiceFx.All ? VoiceFx.Off : vt.Funny + 1 } : new VoiceTune()).ToString(); Save(); _shell.Retuned(); break;
-                case "guide": Data.GuideSeen = Data.LogsTold = Data.SmartInvitesAsked = true; if (!FindsAsked && _self.Id != 0) FindSteam(false); Save(); break;
+                case "guide": Data.GuideSeen = Data.LogsTold = Data.SmartInvitesAsked = true; if (!FindsAsked && _self.Id != 0) FindSteam(c.Yes); Save(); _shell.Listen(Data.SmartInvites); break;   // (its last page says what is on, with a switch for each)
                 case "logs": SwitchLogs(); break;
                 case "logstold": Data.LogsTold = true; Save(); break;
                 case "alreadyruns": Message = "OpenSmash runs already: its window is in front."; break;
                 case "openlobby": Data.OpenLobby = !Data.OpenLobby; Save(); Message = Data.OpenLobby ? "Friends can join your private lobby from their list, without an invite." : "Friends need an invite for your private lobby."; break;
+                case "discordcard": Data.Discord = !Data.Discord; Save(); TendDiscord(); Message = Data.Discord ? "Discord shows your private lobbies. Whoever asks there to join waits for your yes." : "Discord shows nothing of your private lobbies."; break;
+                case "discordmic": Data.DiscordMic = c.Note is DiscordMute.Ask or DiscordMute.Auto or DiscordMute.Off ? c.Note : Data.DiscordMic switch { DiscordMute.Ask => DiscordMute.Auto, DiscordMute.Auto => DiscordMute.Off, _ => DiscordMute.Ask }; Save(); break;
+                case "discordyes": case "discordno": AnswerDiscord(c.Id, c.Op == "discordyes"); break;
                 case "tune": case "tunebest": case "tunescan": await DoTune(c); break;
                 case "enter": ReadTune(); if (_steam == null || c.Yes) ReadSteam(); if (!Playing()) ReadLogs(); _ = AskHosting(); break;
                 case "save": SaveFriend(c); break;
@@ -1037,7 +1071,9 @@ namespace OpenSmash.FriendsCore
                     else Sends(friend, c.Yes);
                     break;
                 case "report": if (friend != null) await ShowReport(friend, front); break;
-                case "reportcopy": await CopyReport(); break;
+                case "bugform": _shell.WriteBug(""); break;
+                case "bug": { var (kept, why) = await KeepBugAsync(new BugDraft { Text = c.Note }); Message = kept ? BugGoes() : why; break; }
+                case "reportcopy": await CopyReport(c.Note); break;
                 case "voice": _shell.OpenVoice(); break;
                 case "voiceset": Data.Microphone = c.Name; Data.Speakers = c.Old; Data.VoiceTune = VoiceTune.Read(c.Note).ToString(); Save(); break;
                 case "collect": SwitchCollect(); Tick(); break;
@@ -1060,6 +1096,8 @@ namespace OpenSmash.FriendsCore
                 case "online": Data.Online = !Data.Online; Save(); Tick(); break;
                 case "ports": Data.Ports = !Data.Ports; Save(); await OpenPorts(true); Message = Data.Ports ? PortsSay() : "The ports opened by Friends are closed again. Your router's own rules are untouched."; break;
                 case "onlinenotes": Data.OnlineNotes = !Data.OnlineNotes; Save(); Message = Data.OnlineNotes ? "You are told when a friend comes online." : "You are not told when a friend comes online."; break;
+                case "soundtest": _shell.TrySounds(); break;
+                case "tellgame": Data.TellGame = !Data.TellGame; Save(); Tick(); Message = Data.TellGame ? "Friends see which game you play on Steam." : "Friends only see that you are online, not what you play."; break;
                 case "sound": Data.Sound = !Data.Sound; Save(); Message = Data.Sound ? "Notifications play a sound (never during a match)." : "Notifications are silent."; break;
                 case "gamechat": Data.GameChat = !Data.GameChat; Save(); Message = Data.GameChat ? "Messages show over the game. Ctrl+Alt+M writes one, Ctrl+Alt+V answers a call or mutes you." : "During a match messages wait until it is over."; break;
                 case "chat": if (friend != null) _shell.OpenChat(friend.Name); break;
@@ -1082,13 +1120,18 @@ namespace OpenSmash.FriendsCore
                     Data.Public = !Data.Public; Save();
                     if (Playing()) Message = "This applies to your next lobby. To change the running one, close the game and host again (players are disconnected).";
                     break;
+                case "classic":
+                    if (Data.Public) { Message = "Switch to private before opening a Classic Lobby."; break; }
+                    await StartRoom(true, "", "", "", front, over: Instead("Close this game and open a Classic Lobby for 3.3? Everyone in this lobby will disconnect."), classic: true);
+                    break;
                 case "host": await StartRoom(true, "", "", "", front, over: _running == "private" ? null : Instead("Close this game and open a private lobby?")); break;
-                case "join": if (friend != null) await JoinFriend(friend, front); break;
+                case "join": if (friend != null) await JoinFriend(friend, front, c.Note is "watch" or "arenawatch", c.Note is "arena" or "arenawatch"); break;
                 case "again":
                     if (Data.LastRoom.Length == 0) break;
                     if (Data.LastEnded) { Data.ForgetLast(); Save(); Save(); Message = "That lobby's invite expired: ask for a new one."; break; }
                     string last = Data.LastCode;
-                    await StartRoom(Data.LastHost, last, Data.List.FirstOrDefault(f => f.Code == last)?.Name ?? "", Data.LastRoom, front, Data.LastUntil, () => Data.LastCode == last, Instead("Close this game and go to that lobby?"));
+                    long revision = Data.LastAt.Ticks;
+                    await StartRoom(Data.LastHost, last, Data.List.FirstOrDefault(f => f.Code == last)?.Name ?? "", Data.LastRoom, front, Data.LastUntil, () => Data.LastCode == last && Data.LastAt.Ticks == revision, Instead("Close this game and go to that lobby?"), classic: Data.LastHost && !Data.Public && Data.LastClassic);
                     break;
                 case "rehost": await Rehost(front, "Close the running game and host a new " + (Data.Public ? "PUBLIC" : "PRIVATE") + " lobby? Everyone in the current one is disconnected."); break;
                 case "invite": await InviteFriend(c.Name, front); break;
@@ -1193,6 +1236,7 @@ namespace OpenSmash.FriendsCore
             _disposed = true;
             _net?.Cancel();
             if (!Task.Run(_ports.Dispose).Wait(6000)) { }   // (what stays open ends by itself within two hours; one without an end is written down, and closed at the next start)
+            _discord?.Dispose();
             _presence?.Dispose();
             _game?.Dispose();   // (the handles only: the game goes on)
             _log?.Dispose();

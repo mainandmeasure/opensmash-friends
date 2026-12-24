@@ -68,6 +68,29 @@ namespace OpenSmash.Launcher
             ((delegate* unmanaged[Stdcall]<nint, Rounded*, nint, void>)Slot(_target, 19))(_target, &o, _brush);
         }
 
+        /// <summary>from a to b, downwards or to the right</summary>
+        public void Blend(RectangleF r, Color a, Color b, float round = 0, bool across = false)
+        {
+            var stops = stackalloc Stop[2]; stops[0] = new Stop { At = 0, C = Of(a) }; stops[1] = new Stop { At = 1, C = Of(b) };
+            nint all = 0, brush = 0;
+            try
+            {
+                Ok(((delegate* unmanaged[Stdcall]<nint, Stop*, uint, int, int, nint*, int>)Slot(_target, 9))(_target, stops, 2, 0, 0, &all));
+                var line = new RectF { L = r.Left, T = r.Top, R = across ? r.Right : r.Left, B = across ? r.Top : r.Bottom };   // (its two points)
+                Ok(((delegate* unmanaged[Stdcall]<nint, RectF*, void*, nint, nint*, int>)Slot(_target, 10))(_target, &line, null, all, &brush));
+                var o = new Rounded { Rect = new RectF { L = r.Left, T = r.Top, R = r.Right, B = r.Bottom }, X = round, Y = round };
+                ((delegate* unmanaged[Stdcall]<nint, Rounded*, nint, void>)Slot(_target, 19))(_target, &o, brush);
+            }
+            finally { Free(ref brush); Free(ref all); }
+        }
+        [StructLayout(LayoutKind.Sequential)] struct Stop { public float At; public ColorF C; }
+
+        /// <summary>what is drawn until Whole() is smaller or larger around a point</summary>
+        public void Grow(float by, float x, float y) => Turn(new Matrix { A = by, D = by, X = x - x * by, Y = y - y * by });
+        public void Whole() => Turn(new Matrix { A = 1, D = 1 });
+        void Turn(Matrix m) => ((delegate* unmanaged[Stdcall]<nint, Matrix*, void>)Slot(_target, 30))(_target, &m);
+        [StructLayout(LayoutKind.Sequential)] struct Matrix { public float A, B, C, D, X, Y; }
+
         public void Clip(RectangleF r) { var f = new RectF { L = r.Left, T = r.Top, R = r.Right, B = r.Bottom }; ((delegate* unmanaged[Stdcall]<nint, RectF*, int, void>)Slot(_target, 45))(_target, &f, 1); }
         public void Unclip() => ((delegate* unmanaged[Stdcall]<nint, void>)Slot(_target, 46))(_target);
 

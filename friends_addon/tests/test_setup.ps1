@@ -19,7 +19,7 @@ try {
     Copy-Item "$Root\OpenSmash.Avalonia\Core\ThemePresets.cs" "$r\OpenSmash.Avalonia\Core"
     Copy-Item "$Root\tools\install_opensmash.ps1", "$Root\tools\source_version.txt" "$r\tools"
     foreach ($d in 'core', 'ui', 'companion', 'route', 'integration', 'patcher') { robocopy "$src\$d" "$a\$d" /E /XD bin obj /NFL /NDL /NJH /NJS /NP | Out-Null }
-    Copy-Item "$src\friends.ps1", "$src\restore.ps1", "$src\update.ps1", "$src\steam.ps1", "$src\Install.cmd", "$src\report.ps1", "$src\version.txt", "$src\update_source.json", "$src\test_private_lobby.py" $a
+    Copy-Item "$src\friends.ps1", "$src\restore.ps1", "$src\update.ps1", "$src\steam.ps1", "$src\Install.cmd", "$src\setup.ps1", "$src\window.ps1", "$src\firewall.ps1", "$src\report.ps1", "$src\version.txt", "$src\update_source.json", "$src\test_private_lobby.py" $a
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$a\update.ps1" -List | Out-Null
     Copy-Item $Official "$r\OpenSmash.exe"
     $tab = "$r\OpenSmash.Launcher\bin\Release\OpenSmash.exe"; $off = Hash $Official; $form = "$r\OpenSmash.Launcher\LauncherForm.cs"
@@ -40,10 +40,10 @@ try {
         Add-Type -TypeDefinition $cl.Replace('WORKS', '(a.Length < 0)') -OutputAssembly "$box\fails.exe" -OutputType ConsoleApplication
         Add-Type -TypeDefinition $cl.Replace('WORKS', '(a.Length >= 0)').Replace('class P', 'class Q').Replace('typeof(P)', 'typeof(Q)') -OutputAssembly "$box\works.exe" -OutputType ConsoleApplication
         Copy-Item "$box\fails.exe" "$r\deps\llvm\bin\clang-cl.exe"; Run; Run
-        Check ($code -eq 0 -and (Whole) -and (Get-Item "$r\deps\llvm\bin\asked.txt").Length -eq 1 -and -not (Test-Path "$a\app\route\osf_route.dll")) 'a compiler that fails is asked once, not at every start'
+        Check ($code -eq 0 -and (Whole) -and (Get-Item "$r\deps\llvm\bin\asked.txt").Length -eq 3 -and -not (Test-Path "$a\app\route\osf_route.dll")) 'a compiler that fails is asked once for each of the three, not at every start'
         Copy-Item "$box\works.exe" "$r\deps\llvm\bin\clang-cl.exe" -Force; Run
         Check ($code -eq 0 -and (Whole) -and (Test-Path "$a\app\route\osf_route.dll") -and (Get-Content "$a\app\built.txt") -match ' route\\osf_route\.dll$' -and (Hash "$a\app\OpenSmash.Friends.dll") -eq $built -and $t.Elapsed.TotalSeconds -lt 15) "a compiler that works comes later: the route alone is added ($([int]$t.Elapsed.TotalSeconds) s)"
-        Run; Check ($code -eq 0 -and (Get-Item "$r\deps\llvm\bin\asked.txt").Length -eq 2) 'and is not built again after that'
+        Run; Check ($code -eq 0 -and (Get-Item "$r\deps\llvm\bin\asked.txt").Length -eq 6) 'and is not built again after that'
         # the companion: damaged, cut off while it was replaced, and one that does not build
         $dll = "$a\app\OpenSmash.Friends.Core.dll"; $d = Hash $dll
         [IO.File]::WriteAllText($dll, 'half'); Run
@@ -57,8 +57,11 @@ try {
         Run; Check ($code -eq 6 -and $said -match 'the companion before is kept: .*failed' -and (Whole) -and (Hash $dll) -eq $d) "a companion that does not build: the one before is kept, and it is said ($code)"
         if ($code -eq 6) {   # (else it would go on to the shortcut on this PC's desktop)
             New-Item -ItemType Directory "$a\previous-00000000" | Out-Null; Set-Content "$a\previous-00000000\undo.txt" '+nothing'
-            $env:OSF_SETUP = $a; $said = (cmd /c "`"$a\Install.cmd`" placed <nul") -join ' '; $env:OSF_SETUP = $null   # (as update.ps1 calls it)
-            Check ($LASTEXITCODE -eq 1 -and $said -match 'NOT put in place' -and $said -notmatch 'Friends works' -and (Test-Path "$a\previous-00000000\undo.txt") -and (Test-Path "$a\Friends-report.txt")) 'Install.cmd reports failure, ends with 1 and keeps the way back'
+            # (its window stays with the reason until it is closed, here: ended. The exit codes: test_panel.ps1)
+            $env:OSF_SETUP = $a; $p = Start-Process cmd "/c `"`"$a\Install.cmd`" placed`"" -WindowStyle Hidden -PassThru; $env:OSF_SETUP = $null   # (as update.ps1 calls it)
+            for ($i = 0; $i -lt 240 -and -not $p.HasExited -and -not (Test-Path "$a\Friends-report.txt"); $i++) { Start-Sleep -Milliseconds 500 }; Start-Sleep 3
+            $waits = -not $p.HasExited; & taskkill /pid $p.Id /t /f 2>&1 | Out-Null
+            Check ($waits -and (Test-Path "$a\previous-00000000\undo.txt") -and (Test-Path "$a\Friends-report.txt")) 'a setup that fails says so, writes a report and keeps the way back'
             Remove-Item "$a\previous-00000000" -Recurse -Force
         }
         [IO.File]::WriteAllText("$a\companion\Program.cs", $eng.Replace('? 0 : 4;', '? 4 : 4;'))

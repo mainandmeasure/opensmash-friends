@@ -76,14 +76,20 @@ namespace OpenSmash.FriendsCore
         public ulong SteamFindFor { get; set; }    // the Steam account that was signed in then: another one's list is asked about anew
         public List<ulong> NoAuto { get; set; } = new();   // Steam accounts that were removed or blocked: not added by themselves again
         public bool RouterWarnOff { get; set; }
-        public bool SmartInvites { get; set; }   // watch the clipboard for invites: off until the player says so
+        public bool SmartInvites { get; set; } = true;   // watch the clipboard for invites: once the guide has told of it
         public bool SmartInvitesAsked { get; set; }
         public bool Ports { get; set; } = true;   // open the two ports in the router
         public bool Sound { get; set; } = true;   // for notifications
         public bool OnlineNotes { get; set; } = true;   // a notification when a friend comes online
+        public bool TellGame { get; set; } = true;      // friends see the name of the game that Steam runs here
+        public bool Discord { get; set; } = true;       // the card on Discord for private lobbies, with Ask to Join
+        public string DiscordMic { get; set; } = DiscordMute.Ask;   // Discord's microphone around a match: ask, auto, off
         public bool GameChat { get; set; } = true;   // messages show over a running Smash
+        public string ChatLook { get; set; } = "";   // where, how big, how see-through: companion\ChatLook.cs
         public bool OpenLobby { get; set; } = true;  // JOIN LOBBY on a friend's PC gets into this player's private lobby without an invite
-        public bool AutoVoice { get; set; }   // voice chat starts by itself in every lobby and arena with friends: after the player turned it on
+        public bool AutoVoice { get; set; } = true;   // voice chat starts by itself in every lobby and arena with friends
+        public bool LobbyMuted { get; set; }   // only an explicit unmute restores the lobby microphone
+        public bool VoiceSet { get; set; }   // the player used that switch. (before 3.4 it was off until somebody turned it on: those who never did have it on now)
         public string Microphone { get; set; } = "";   // for calls; "": Windows' default
         public string Speakers { get; set; } = "";
         public string VoiceTune { get; set; } = "";   // core\VoiceTune.cs
@@ -100,6 +106,7 @@ namespace OpenSmash.FriendsCore
         public GameId? KeyGame { get; set; }   // the very process that hosts it: a companion started anew knows it again by this only
         public DateTime? KeyUntil { get; set; }   // when its invites end: set by the first one, the same for every later one
         public bool LastHost { get; set; }
+        public bool LastClassic { get; set; }
         public string LastCode { get; set; } = "";
         public string LastRoom { get; set; } = "";   // "" = no lobby yet
         public DateTime? LastUntil { get; set; }   // when the invite to it ends: it is not joined again after that
@@ -123,6 +130,8 @@ namespace OpenSmash.FriendsCore
         {
             var f = JsonSerializer.Deserialize<Friends>(json) ?? throw new JsonException("empty");
             f.List ??= new(); f.History ??= new(); f.Blocked ??= new(); f.BlockedCodes ??= new(); f.BlockedBy ??= new(); f.Refused ??= new(); f.NoAuto ??= new(); f.TunedIn ??= new(); f.Fighters ??= new(); f.Counted ??= new(); f.LastFighter ??= ""; if (f.Picture is null || !Pictures.IsOwn(f.Picture)) f.Picture = "";
+            if (!f.VoiceSet) f.AutoVoice = true;
+            if (!f.SmartInvitesAsked) f.SmartInvites = true;
             f.List.RemoveAll(x => x == null || string.IsNullOrWhiteSpace(x.Name));
             foreach (var x in f.List) if (x.More != null && x.More.Remove("NotSteam", out var no) && no.ValueKind == JsonValueKind.Number && no.TryGetUInt64(out ulong not) && not != 0) (x.NotTheirs ??= new()).Add(not);   // (one number, in a version before)
             foreach (var x in f.List) { x.Code ??= ""; x.Note ??= ""; x.Room ??= ""; x.Mine ??= ""; x.Theirs ??= ""; x.KnownAs ??= ""; x.Plays ??= ""; x.By ??= ""; x.Sends ??= ""; x.ReportSays ??= ""; x.Report ??= ""; x.NotTheirs ??= new(); if (x.Picture is null || !Pictures.Valid(x.Picture)) x.Picture = ""; if (IsSecret(x.Room)) x.Room = ""; }   // (versions before 2.1 kept invites' rooms here)
@@ -295,7 +304,7 @@ namespace OpenSmash.FriendsCore
 
         /// <summary>the list as text; addresses and notes only when asked for, private room names and addresses that this player has not confirmed never</summary>
         public string Export(bool withPrivate) => JsonSerializer.Serialize(List.Select(f => new Friend { Name = f.Name, Code = withPrivate && f.By.Length == 0 ? f.Code : "",
-            Note = withPrivate ? f.Note : "", Room = f.Room.StartsWith("p-") || f.Room.StartsWith("h-") ? "" : f.Room, Favorite = f.Favorite }));
+            Note = withPrivate ? f.Note : "", Room = IsSecret(f.Room) || f.Room.StartsWith("p-") || f.Room.StartsWith("h-") ? "" : f.Room, Favorite = f.Favorite }));
 
         /// <summary>what a game's log says about its last match's netcode, "" when it played none</summary>
         public static string MatchSummary(IEnumerable<string> log)
@@ -386,7 +395,7 @@ namespace OpenSmash.FriendsCore
             return new string(c, 0, 5) + "-" + new string(c, 5, 5);
         }
 
-        const string Secret = "[ph]-[0-9A-HJKMNP-TV-Z]{20}";
+        const string Secret = "[pham]-[0-9A-HJKMNP-TV-Z]{20}";
         /// <summary>a private lobby's room name, as LobbyKey makes them</summary>
         public static bool IsSecret(string room) => Regex.IsMatch(room, "^" + Secret + "\\z");
         public static string Blank(string text) => Regex.Replace(text, Secret, "p-(private)");
@@ -452,15 +461,16 @@ namespace OpenSmash.FriendsCore
         public static string Invite(string code, string room, DateTime expires) =>
             InviteStart + " Room code: " + code + "  Room name: " + room +
             "\nValid until: " + expires.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) + " UTC" +
-            "\nTo join: copy this message, then press Ctrl+Alt+J. (No friends add-on? Run launchers\\Join SSBU Netplay.bat with this code and name.)";
+            (Arena(room) ? "\nOpenSmash Friends 3.4 required. Copy this invite and choose My Lobby > Copied Invite. In Battle Arenas, choose Join Arena > Public Arenas inside this private lobby."
+                         : "\nTo join: copy this message, then press Ctrl+Alt+J. (No friends add-on? Run launchers\\Join SSBU Netplay.bat with this code and name.)");
 
         /// <summary>the next private lobby's key (100 random bits): kept while its lobby runs, replaced after</summary>
-        public string LobbyKey(bool gameRunning, bool mods = false)
+        public string LobbyKey(bool gameRunning, bool mods = false, bool arena = false)
         {
-            if (Key.Length == 0 || (KeyUsed ? !gameRunning : Modded(Key) != mods))
+            if (Key.Length == 0 || (KeyUsed ? !gameRunning : Modded(Key) != mods || Arena(Key) != arena))
             {
                 const string digits = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-                Key = (mods ? "h-" : "p-") + new string(Enumerable.Range(0, 20).Select(_ => digits[System.Security.Cryptography.RandomNumberGenerator.GetInt32(32)]).ToArray());
+                Key = (arena ? mods ? "m-" : "a-" : mods ? "h-" : "p-") + new string(Enumerable.Range(0, 20).Select(_ => digits[System.Security.Cryptography.RandomNumberGenerator.GetInt32(32)]).ToArray());
                 KeyUsed = false;
                 KeyGame = null;
                 KeyUntil = null;

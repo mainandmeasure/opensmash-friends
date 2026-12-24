@@ -6,7 +6,7 @@ namespace OpenSmash.Launcher
     {
         public static string Language => "en";
         public static string Text(string text) => text;
-        public static void Message(string text, string title) => MessageBox.Show(Form.ActiveForm, text, title);
+        public static void Message(string text, string title) => Modern.Ask(Form.ActiveForm, title, text, "OK");
         public static void Attach(Form form) { }
     }
 }

@@ -40,7 +40,7 @@ The list is `%LOCALAPPDATA%\OpenSmashFriends\friends.json` (`.bak`, `backups\`).
 - After success it becomes `before-xxxxxxxx\` (only the last one is kept) for `update.ps1 -Back`. A package file that the player had changed goes to `yours\<old version>-<id>\`; one changed after an update that is then taken back goes to `yours\<that version>-<id>-back\`. `was.txt` and `new.txt` in the kept folder tell the player's changes from the package's own files. `-Back` first renames it back to `previous-*` with a `back.txt` in it, so a way back that is stopped is finished at the next start. What did not exist before is named in `none.txt` and removed again. A file that an update had taken away and the player made again goes to `yours\` too. Beside a setup, `-Keep` only works for the one that holds the lock (`OSF_SETUP`).
 - Two named locks: one for the whole setup, one for each build.
 
-**By itself** (`core\Ota.cs`): `update_source.json` has the owner's GitHub repository and public keys. Empty: nothing is asked, ever. Else, 15 s after the start and once a day (an hour after a failure): `releases/latest/download/update.json` and `update.sig`. GitHub gives there only a published release that is no draft and no pre-release. The request names nobody.
+**By itself** (`core\Ota.cs`): `update_source.json` has the owner's GitHub repository and public keys. Empty: nothing is asked, ever. Else, 15 s after the start and every hour: `releases/latest/download/update.json` and `update.sig`. GitHub gives there only a published release that is no draft and no pre-release. The request names nobody.
 - Taken only with a good signature (ECDSA P-256, SHA-256) by one of the keys, for `OpenSmash Friends`, and a higher version than `version.txt`. Then the package, whose size and SHA-256 are in the signed part.
 - `Ota.Unpack` lets only the names through that a package may have (`Ota.Allowed`), each one listed in `files.txt` and as listed: no paths out of the folder, nothing that is the player's or built here.
 - Right before a package goes in, by itself or by the button, GitHub is asked once more (`Confirm`): a release that was taken back or replaced after the download, or no answer, installs nothing. A notification's button carries the package's hash and does nothing when another one is the newest by then.
@@ -159,6 +159,16 @@ Once after the setup for each OpenSmash folder (`Engine.FirstTune`, `TunedIn` in
 The advice (`Tune.Advice`) is a rule of thumb: the card's own memory (DXGI), the main screen (Windows), the processor's threads. When the game's last report (`reports\perf_session.json`) is newer than the settings and 1 of 20 frames took over 20 ms, it goes a step down from what is set, never up. What a screen can do (G-Sync, FreeSync) is not guessed. Nothing of the scan leaves the PC.
 What was there before is in `settings_before.txt` (file, setting, before, now; the last two in base 64, before as `Tune.State` says it) beside friends.json; `restore.ps1` puts it back where the value is still the one written here.
 
+## Discord
+`core\Discord.cs` talks to the Discord app over its named pipe, with OpenSmash's own application id (`build\discord.txt`); no login. `core\DiscordPlay.cs` decides what it says.
+Private lobbies start with `SSBU_DISCORD=0`: the game's own card would hold the room for everybody who presses Join. The host's card has Ask to Join; the answer is given in the game (Friends page), a no counts for two minutes. The secret `osf1|<room code>|<room>` passes Discord's servers. A guest's card, or a host's whose router is closed, has two download buttons instead: Discord takes one or the other.
+A Join that arrives is offered like any invite. One of the game itself (`os2|`), while no game runs, is written to `config\discord_join.txt` in the game's own form. Public play keeps the game's own card.
+`OPENSMASH_FRIENDS_DISCORD` = `off` or a stand-in's pipe name; with `OPENSMASH_FRIENDS_QUIET=1` it is off. Tests: `Tests.dll discord`, and `starts card` through apart.py.
+
+### Discord's microphone, and pictures in the game's own drawing
+`core\DiscordMute.cs` decides, `companion\DiscordMic.cs` does it: Windows' own mute for what Discord records (Core Audio session), no Discord login or key. Setting `DiscordMic`: ask (a panel before GO, the - button; held: always), auto, off. After the match it is open again. `discord-muted.txt` lists what we muted (this recording, and Discord on that microphone) and is written before the mute: the next start opens it again. What the player muted is never opened. Discord's own icon does not show it. Three questions without an answer: quiet until the game starts anew.
+`route\hud.c` draws up to 64 sprites from `Local\osf_hud_<pid>` (`companion\GameHud.cs`) with the last plain pane of a frame, once more for each: no window, no overlay. The end of a frame is FRAME_END, on another thread. Do not guess it from panes that come again: some are drawn twice in one frame, and the pictures then vanish for seconds. `OPENSMASH_FRIENDS_DISCORDMIC=<process>`: a stand-in for Discord, tests only.
+
 ## The pipe
 One companion for each Windows user, CurrentUserOnly, JSON lines of at most 20000 bytes. First command within 10 s; a malformed one ends the connection.
 Who may do what (`ClientRole`): `hello` with this OpenSmash folder makes a launcher, which gets the page and may send commands. `who` and `tell` (a second start, or quit) get only the folder and whether Friends is free. Another folder's launcher gets only the reason. Any other command from one that is not a launcher ends its connection, and nothing it had already sent after that is carried out.
@@ -189,7 +199,7 @@ Build `companion` (publish), `tests\fakegame` (publish), `tests` and `patcher` t
 
 ## Rules to keep
 - Do not interrupt a running game (`ssbu.exe`). Back up `friends_addon` first.
-- Never put a private room name in exports, presence, logs or public listings. Never send Steam or Discord messages automatically.
+- Never put a private room name in exports, presence, logs or public listings. (One exception: the join secret of the Discord card, which Discord gives only to whom the host let in.) Never send Steam or Discord messages automatically.
 - Validate anything from the clipboard or network; never build a shell command from unvalidated text.
 - No server of our own, no paid services, no change to netcode, firewall or Windows settings without the owner's OK. The game's own settings: only as in `Tune.cs`, and never graphics that a player has tuned, but by a press. The router: only the two ports, only as in `Ports.cs`.
 

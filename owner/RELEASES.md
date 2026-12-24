@@ -1,6 +1,6 @@
 # Publishing OpenSmash Friends
 
-Players' Friends looks at the newest **published** release of your GitHub repository when it starts and once a day. It takes only
+Players' Friends looks at the newest **published** release of your GitHub repository when it starts and every hour. It takes only
 a package with your signature, a higher version and the right SHA-256. Drafts, pre-releases and commits are never taken.
 
 ## Once

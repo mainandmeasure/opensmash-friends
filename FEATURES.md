@@ -1,6 +1,16 @@
 # Features
 
-What OpenSmash Friends 3.3.0 can do. Everyone needs their own OpenSmash; some features need the same Friends version on both PCs.
+What OpenSmash Friends 3.4.0 can do. Everyone needs their own OpenSmash; some features need the same Friends version on both PCs.
+
+## New in 3.4.0
+- Your friends list, invites, messages, voice and settings are in the game's own menus.
+- Friends' Arenas: private Battle Arenas for friends, to play or watch. New, tested on one PC only.
+- Hang Out, reactions, and local tournaments with friends. New, tested on one PC only.
+- In a match: your ping, your opponent's name when it is known, and who is speaking.
+- A Discord card with Ask to Join.
+- A chat over the game that can be moved and sized.
+- A setup window that adds the firewall rules, checks that the new version starts, and goes back when it does not.
+- A bug report form.
 
 ## Friends list
 - Add a friend by name with a code, from recent players, or from your Steam friends. When one of you adds the other, both are on each other's list.

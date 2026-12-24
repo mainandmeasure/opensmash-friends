@@ -1,0 +1,60 @@
+# Features
+
+What OpenSmash Friends 3.3.0 can do. Everyone needs their own OpenSmash; some features need the same Friends version on both PCs.
+
+## Friends list
+- Add a friend by name with a code, from recent players, or from your Steam friends. When one of you adds the other, both are on each other's list.
+- Friend requests: ACCEPT or DECLINE. Blocked and declined players stay out.
+- Online, hosting, playing, or away (Zzz) after five minutes without anybody at the PC.
+- Favorites, recent players with ADD, blocking, removing, and a list you can copy out and paste back in.
+- Steam names, ADD ON STEAM, and introducing Steam friends to each other after both said yes.
+- Profile pictures that follow your most used fighter, or a picture of your own.
+- Right click a name for everything you can do with that friend.
+
+## Lobbies and invites
+- Private rollback lobbies, straight from PC to PC. Private is the default; the official public lobby is one switch away.
+- INVITE sends a Windows notification with JOIN. One press starts the game and walks its menus into the room.
+- JOIN LOBBY gets you into a friend's open lobby without an invite. FRIENDS CAN JOIN turns that off.
+- Invites also by a copied code, Steam or Discord. Nothing is ever sent there by itself.
+- REJOIN for the last lobby. Invites end after 30 minutes.
+- Only one OpenSmash runs at a time.
+
+## Inside the game
+- Press both sticks (or F10) in Smash's menus to open the friends panel: join, invite, message, call and change every setting with the controller.
+- On the list: ZL joins, ZR calls, X invites, Y writes a message. On a keyboard, J joins and C calls.
+- An on-screen keyboard for the controller. ENTER writes a message from a real keyboard.
+- A card stays on the screen while the game restarts to get you into a lobby.
+- During a fight the controller is the game's alone.
+
+## Voice
+- VOICE CHAT: turn it on once. It then starts by itself with friends in private lobbies and in arenas.
+- Proximity voice: voices move left and right with the fighters and fade as they fly away.
+- FUNNY VOICES: voices get higher near the blast zones, with a few surprises. It can be turned off or up.
+- Knocked-out players listen and talk again when they are back. Players out of stocks listen until the next match.
+- Direct calls between two friends.
+- MICROPHONE + SPEAKERS: choose both devices and volumes, push-to-talk, how loud speech must be, hear yourself, and a test sound.
+
+## Messages and sounds
+- Messages with emoji, in a chat window and over the game. They are kept in memory only.
+- Windows notifications for invites, calls, messages, requests and friends coming online.
+- Notification sounds read from your own copy of the game, or your own sound files. No game sounds are in this repository.
+- No popups or sounds over a full-screen game; Smash shows its messages itself.
+
+## Connection and setup
+- PORTS: ON opens the two needed ports on routers that allow it and closes them again. Port status is shown between fights.
+- BEST SETUP looks at your PC and offers matching graphics and netcode settings. The settings from before can be put back.
+- MOD FIGHTERS: HewDraw Remix, the set the official launcher offers, on or off.
+- A Steam entry with pictures, so that Steam shows you as playing.
+- A short guide at the first start. HOW IT WORKS shows it again.
+
+## Updates and safety
+- Signed updates only, never during a game, with a way back to the version before.
+- Works beside the official launcher and its updates. OpenSmash's netcode is not changed.
+- No server of our own and no paid services.
+- Session logs: after each game a short log goes to the maker of Friends if they are on your friends list. It has versions, settings, ports, how the match ran and error lines; no messages, voice, names, IP addresses, codes or accounts. SESSION LOGS turns it off.
+
+## Good to know
+- Messages and direct calls travel unencrypted between the two PCs. Group voice in lobbies is encrypted with the room's key.
+- Whoever has an invite can join that lobby while it is open.
+- Friends must be reachable: a player who hosts needs UDP 39420 open, by itself or by hand.
+- What has not been tested with real players yet: [QA_REPORT.md](friends_addon/QA_REPORT.md).

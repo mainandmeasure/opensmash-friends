@@ -68,6 +68,7 @@ namespace OpenSmash.Launcher
         readonly FriendsServer _server;
         readonly NotifyIcon _tray;
         readonly Icon _icon;
+        readonly System.Windows.Forms.Timer _kartTimer = new() { Interval = 2000 };
         readonly System.Windows.Forms.Timer _timer = new() { Interval = 10000 };
         readonly Dictionary<string, NotifyIcon> _notices = new();
         readonly Dictionary<string, InviteCard> _cards = new();
@@ -104,9 +105,11 @@ namespace OpenSmash.Launcher
             menu.Items.Add("Friends", null, (s, e) => ShowFriends());
             var game = new ToolStripMenuItem("Show friends the Steam game I play", null, (s, e) => Send(new FriendsCommand { Op = "tellgame" }));
             var told = new ToolStripMenuItem("Tell me when friends come online", null, (s, e) => Send(new FriendsCommand { Op = "onlinenotes" }));
+            var kart = new ToolStripMenuItem("Mario Kart notices", null, (s, e) => Send(new FriendsCommand { Op = "kartnotes" }));
             menu.Items.Add(told);
+            menu.Items.Add(kart);
             menu.Items.Add(game);
-            menu.Opening += (s, e) => { told.Checked = View.OnlineNotes; game.Checked = View.TellGame; };
+            menu.Opening += (s, e) => { told.Checked = View.OnlineNotes; kart.Checked = View.KartNotes; game.Checked = View.TellGame; };
             menu.Items.Add("Quit Friends", null, (s, e) => ExitThread());
             MenuLook.Dress(menu, Theme.MonitorScale(Screen.PrimaryScreen!));
             _tray = new NotifyIcon { Icon = _icon, Text = "OpenSmash Friends", ContextMenuStrip = menu, Visible = true };
@@ -128,6 +131,15 @@ namespace OpenSmash.Launcher
             };
             _timer.Tick += (s, e) => Tick();
             _timer.Start();
+            string kartSounds = "";
+            _kartTimer.Tick += (s, e) =>
+            {
+                _engine.PollKart();
+                if (Quiet || _engine.Data.KartExe is not { Length: > 0 } exe || exe == kartSounds) return;
+                kartSounds = exe;   // (once for each start and each copy of the game)
+                _ = Task.Run(() => Sounds.MakeKart(_root, _addon, FriendsPlace.Folder, exe));
+            };
+            _kartTimer.Start();
             _gameMenu = new NativeMenu(this, FriendsPlace.Folder);
             _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, () => _engine.Data.DiscordMic, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows);
             _front.Tick += (s, e) => Front();
@@ -417,7 +429,7 @@ namespace OpenSmash.Launcher
         /// <summary>Everything Friends tells beside the game: a card of ours. word: "yes", "no" or "open" (a press beside the buttons).
         /// Over another game or film on the whole screen, and in Windows' quiet time, no window comes up and Windows' own does not
         /// either: it waits in the notification center. Seconds: how long it stays, 0 until it is taken away.</summary>
-        void Card(string id, string who, string says, string extra, string yes, string no, Color tint, string sound, int seconds, Action<string> act, string picture = "", bool cheers = false, bool open = true)
+        void Card(string id, string who, string says, string extra, string yes, string no, Color tint, string sound, int seconds, Action<string> act, string picture = "", bool cheers = false, bool open = true, bool ownOnly = false)
         {
             Sound(sound);
             bool welcome = InviteCard.Welcome();
@@ -428,13 +440,14 @@ namespace OpenSmash.Launcher
                 var card = new InviteCard(who, _icon, () => act("yes"))
                 {
                     Picture = picture, Root = View.Root, Says = says, Extra = extra, Yes = yes, No = no, Tint = tint, Lives = seconds * 1000, Cheers = cheers,
-                    Pressed = ok => Sound(ok ? Sounds.Select : Sounds.Back), Refused = () => act("no"), Opened = open ? () => act("open") : null,
+                    Pressed = ok => { string button = ok ? Sounds.Select : Sounds.Back; Sound(Sounds.IsKart(sound) ? Sounds.Kart(button) : button); }, Refused = () => act("no"), Opened = open ? () => act("open") : null,
                 };
                 _cards[id] = card;
                 card.FormClosed += (s, e) => { if (_cards.TryGetValue(id, out var c) && c == card) _cards.Remove(id); card.Dispose(); };
                 card.Show();
                 return;
             }
+            if (ownOnly) return;
             Toasts.Show(_icon, id, who + " " + says, extra, new[] { (yes, "yes"), (no, "no") }, "open", false, false, word => Home(() => act(word)));
         }
         void EndCard(string id) { Toasts.Hide(id); if (_cards.Remove(id, out var card)) card.Leave(); }
@@ -456,7 +469,7 @@ namespace OpenSmash.Launcher
             Over.Line(who, text);
             return true;
         }
-        public void Told(string who, string what) => Tell("", who + " " + what + (what.StartsWith("invites") ? ". Online, Friends: JOIN" : ""), what.StartsWith("invites") ? Sounds.Invite : Sounds.Request);
+        public void Told(string who, string what) => Tell("", who + " " + what + (what.StartsWith("invites you to their lobby") ? ". Online, Friends: JOIN" : ""), what.StartsWith("invites") ? Sounds.Invite : Sounds.Request);
         public void Added(string friend, string code)
         {
             if (Quiet || Tell("", friend + " added you: you are on each other's list", Sounds.Request)) return;
@@ -715,6 +728,31 @@ namespace OpenSmash.Launcher
             if (_chats.Remove(before, out var w)) { w.Rename(name); _chats[name] = w; }
         }
 
+        public void StartKart(string exe)
+        {
+            try
+            {
+                if (Kart.Executable(exe) && File.Exists(exe))
+                {
+                    using var game = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) });
+                    return;
+                }
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { }
+            Card("kart none", "Mario Kart World", "is not known here yet", "Start it once with the friends mod, then press JOIN again", "OK", "CLOSE", Green, "", 12, _ => { }, open: false, ownOnly: true);
+        }
+
+        public bool KartNotice(string friend, string id, int seconds, Action? join)
+        {
+            if (Quiet) return false;
+            bool invite = join != null;
+            Card(id, friend, invite ? "invites you to Mario Kart World" : "opened a room in Mario Kart", "",
+                invite ? "JOIN" : "MESSAGE", invite ? "NOT NOW" : "CLOSE", Green, Sounds.Kart(invite ? Sounds.Invite : Sounds.Opened),
+                seconds, word => { if (word == "yes") { if (join != null) join(); else OpenChat(friend); } },
+                Face(friend), open: false, ownOnly: true);
+            return _cards.ContainsKey(id);
+        }
+
         public void CameOnline(string friend)
         {
             if (Quiet) return;
@@ -722,7 +760,7 @@ namespace OpenSmash.Launcher
             if (Tell("", friend + " is online", Sounds.Online)) return;
             if (View.Playing) return;
             Card("online " + friend, friend, "is online", View.Friends.FirstOrDefault(f => f.Name == friend)?.Game is { Length: > 0 } plays ? "Playing " + plays : "", "MESSAGE", "CLOSE", Green, Sounds.Online, 7,
-                word => { if (word == "yes") OpenChat(friend); else if (word == "open") ShowFriends(); }, Face(friend));
+                word => { if (word == "yes") OpenChat(friend); else if (word == "open") ShowFriends(); }, Face(friend), ownOnly: true);
         }
 
         // The sounds from the player's own games: once, and not while Smash runs.
@@ -847,6 +885,7 @@ namespace OpenSmash.Launcher
         {
             if (disposing)
             {
+                _kartTimer.Dispose();
                 _timer.Dispose();
                 _ring.Dispose();
                 _server.Dispose();

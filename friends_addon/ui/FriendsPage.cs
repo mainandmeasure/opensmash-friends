@@ -552,7 +552,7 @@ namespace OpenSmash.Launcher
                 case "fr:report": case "fr:chat": case "fr:call": if (row != null) Send(id[3..], name); break;
                 case "fr:decline": if (row != null) _link.Send(new FriendsCommand { Op = "refuse", Name = name, Code = row.Code, Id = row.Ask }); break;
                 case "fr:join": case "fr:invite": case "fr:forget": case "fr:unblock": if (row != null) Send(id[3..], name, code: code.Length > 0 ? code : FriendsCommand.NoCode); break;
-                case "fr:soundtest": case "fr:onlinenotes": case "fr:tellgame": case "fr:funny": case "fr:openlobby": case "fr:logs": case "fr:voice": case "fr:reportcopy": case "fr:bugform": case "fr:mine": case "fr:online": case "fr:tray": case "fr:clip": case "fr:paste": case "fr:test": case "fr:discord": case "fr:import": case "fr:ports": case "fr:sound": case "fr:gamechat":
+                case "fr:soundtest": case "fr:kartnotes": case "fr:onlinenotes": case "fr:tellgame": case "fr:funny": case "fr:openlobby": case "fr:logs": case "fr:voice": case "fr:reportcopy": case "fr:bugform": case "fr:mine": case "fr:online": case "fr:tray": case "fr:clip": case "fr:paste": case "fr:test": case "fr:discord": case "fr:import": case "fr:ports": case "fr:sound": case "fr:gamechat":
                     Send(id[3..]); break;
             }
             _h.Redraw();

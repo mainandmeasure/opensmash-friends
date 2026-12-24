@@ -30,7 +30,7 @@ namespace OpenSmash.Launcher
         {
             Stop();
             string file = Sounds.Find(FriendsPlace.Folder, what);
-            if (file.Length == 0 && what is Sounds.Select or Sounds.Back) return;   // (a button: the game's own sound, or none)
+            if (file.Length == 0 && what.EndsWith(Sounds.Select) || file.Length == 0 && what.EndsWith(Sounds.Back)) return;   // (a button: the game's own sound, or none)
             _plays = true;
             if (file.EndsWith(".wav") && PlaySound(file, 0, 0x20000 | 1 | 2)) return;   // FILENAME, ASYNC, NODEFAULT
             if (file.EndsWith(".mp3"))

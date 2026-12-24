@@ -16,12 +16,23 @@ namespace OpenSmash.FriendsCore
     {
         /// <summary>what there are sounds for</summary>
         public const string Invite = "invite", Online = "online", Message = "message", Call = "call", Request = "request", Info = "info", Select = "select", Back = "back";
-        const string Made = "2";   // (sounds.py's MADE)
+        const string Made = "2", KartMade = "1", OfKart = "kart-";   // (sounds.py's and kartsounds.py's MADE)
+        /// <summary>the same notice in Mario Kart World's own sounds; Smash's when they are not there</summary>
+        public static string Kart(string what) => OfKart + what;
+        public const string Opened = "opened";
+        public static bool IsKart(string what) => what.StartsWith(OfKart, StringComparison.Ordinal);
 
         /// <summary>the file to play, "" for the one inside Friends: the player's own for this (invite.wav, invite.mp3), the player's
         /// own for everything (notify.wav, notify.mp3), then the games'</summary>
         public static string Find(string folder, string what)
         {
+            if (IsKart(what))
+            {
+                string plain = what[OfKart.Length..], race = Path.Combine(folder, "kart", "sounds", plain + ".wav");
+                foreach (var kind in new[] { ".wav", ".mp3" })
+                    if (Path.Combine(folder, what + kind) is var mine && File.Exists(mine)) return mine;
+                return File.Exists(race) ? race : Find(folder, plain == Opened ? Online : plain);
+            }
             foreach (var name in what is Select or Back ? new[] { what } : new[] { what, "notify" })
                 foreach (var kind in new[] { ".wav", ".mp3" })
                     if (Path.Combine(folder, name + kind) is var own && File.Exists(own)) return own;
@@ -43,6 +54,43 @@ namespace OpenSmash.FriendsCore
                 return new[] { "00", "01" }.All(n => File.Exists(Path.Combine(voices, "NV_USen_Custom_Navi_Attention" + n + ".bwav"))) ? voices : "";
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { return ""; }
+        }
+
+        /// <summary>the folder of Mario Kart World's files: mkw.ini beside the game names it ("" when it does not)</summary>
+        public static string KartFiles(string exe)
+        {
+            try
+            {
+                string folder = Path.GetDirectoryName(exe) ?? "", ini = Path.Combine(folder, "mkw.ini");
+                if (exe.Length == 0 || !File.Exists(ini) || new FileInfo(ini).Length > 1 << 20) return "";
+                foreach (var line in File.ReadLines(ini))
+                    if (line.IndexOf('=') is > 0 and var eq && line[..eq].Trim() == "romfs")
+                    {
+                        string romfs = Path.Combine(folder, line[(eq + 1)..].Trim().Trim('"'));
+                        return Directory.Exists(Path.Combine(romfs, "Sound", "Resource")) ? romfs : "";
+                    }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+            return "";
+        }
+
+        /// <summary>Mario Kart World's sounds for its notices, once: under a second, not on the window's thread</summary>
+        public static bool MakeKart(string root, string addon, string folder, string exe)
+        {
+            string to = Path.Combine(folder, "kart", "sounds"), made = Path.Combine(to, "made.txt"), tool = Path.Combine(addon, "kartsounds.py");
+            try
+            {
+                if (File.Exists(made) && File.ReadAllText(made).Trim() == KartMade) return true;
+                string python = Mods.Python(root), romfs = KartFiles(exe);
+                if (python.Length == 0 || romfs.Length == 0 || !File.Exists(tool)) return false;
+                var psi = new ProcessStartInfo(python) { WorkingDirectory = addon, UseShellExecute = false, CreateNoWindow = true };
+                foreach (var a in new[] { "-B", tool, romfs, to }) psi.ArgumentList.Add(a);
+                using var p = Process.Start(psi)!;
+                try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                if (!p.WaitForExit(60000)) { p.Kill(true); return false; }
+                return p.ExitCode == 0;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { return false; }
         }
 
         /// <summary>makes what is missing (stop: asked four times a second whether it must end now); false when that did not work (the sound inside Friends plays then). A few seconds: not on the window's thread.</summary>

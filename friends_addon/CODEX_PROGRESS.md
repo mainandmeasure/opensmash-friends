@@ -53,3 +53,8 @@ Open - live Windows Firewall policy.
 QA 10 done - core/Near.cs and tests/cards/Program.cs. Cache port and unique opponent until the log refreshes, leaving voice on the fast timer.
 Release built with 4 warnings. Hidden HUD 15/15 passed, including cache retention, invalidation and speaker levels.
 Open - live performance and in-game rendering. Main suite left to owner.
+
+Kart v1 - next33, base c0d51626eca6994e0bc53c8a841eb1079b5ca7c9. Core/Kart.cs, presence, companion cards and FRIENDS settings/list wired.
+OSF3 kartcheck/kartstate/kart. A live peer ignoring three probes is inferred old. Silence is noanswer.
+Debug builds passed. Tests.dll kart 39/39, Tests.dll talk ALL PASS. Fixtures use their own workspace folder.
+Open - actual mod interoperability, visible desktop/Smash cards and mkw.exe launch remain untested. No real game started.

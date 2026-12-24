@@ -19,9 +19,10 @@ static class NewsTests
         public T Get<T>(Func<T> what) { var t = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously); Post(_ => { try { t.SetResult(what()); } catch (Exception e) { t.SetException(e); } }, null); return t.Task.Result; }
         public void Do(Func<Task> what) { var t = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); Post(async _ => { try { await what(); t.SetResult(); } catch (Exception e) { t.SetException(e); } }, null); t.Task.Wait(); }
     }
-    sealed class Shell : IFriendsShell
+    internal sealed class Shell : IFriendsShell
     {
         public readonly List<string> Got = new(); public string Copied = "";
+        public bool KartNotice(string f, string id, int seconds, Action join) { Got.Add(id); return true; }
         public void Added(string f, string c) => Got.Add("added " + f);
         public void AsksReport(string f, string c) { } public void EndReport(string f) { } public (string, bool, bool) Health() => ("none", true, true); public void OpenVoice() { } public void CopyPrivate(string t) => Copied = t;
         public void OpenChat(string f) { } public void Asks(string a, string b, string c, string d, string e, string f, string g) => Got.Add("asks " + d); public void Renamed(string a, string b) { } public void EndAsk(string s) { } public void CloseChat(string f) { }

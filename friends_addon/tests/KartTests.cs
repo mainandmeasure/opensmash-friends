@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using OpenSmash.FriendsCore;
+
+static class KartTests
+{
+    // the app's side with its real files, for the mod's test_invites: one friend, the first request is answered, then an invite and an opened room come
+    public static int App(string folder)
+    {
+        long Now() => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var k = new Kart(folder, Now);
+        var f = new Friend { KartId = "00000000000000AC", Name = "Gil from Smash", Code = "test" };
+        bool asked = false;
+        for (int i = 0; i < 100; i++, Thread.Sleep(200))
+        {
+            bool was = k.Running;
+            k.Poll();
+            if (was && !k.Running && asked) return 0;
+            k.Update(f.Code, new(true, true, "Gil"));
+            k.Publish(new[] { (f, true) }, true);
+            if (asked || k.Take() is not { } ask || ask.To != f.KartId) continue;
+            asked = true;
+            k.Said(ask.N, "shown");
+            k.Invited(f, Now() + 900, "Gil", "", k.Current.Version);
+            k.Opened(f, "Gil");
+        }
+        return 1;
+    }
+
+    public static async Task<int> Run()
+    {
+        int count = 0, failed = 0;
+        void Check(bool ok, string label)
+        {
+            count++;
+            if (!ok) { failed++; Console.WriteLine("FAIL " + label); }
+        }
+        string root = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "friends-kart-" + Guid.NewGuid().ToString("N"))).FullName;
+        try
+        {
+            long now = 10000;
+            string folder = Path.Combine(root, "kart");
+            string FileOf(string file) => Path.Combine(folder, file + ".txt");
+            var k = new Kart(folder, () => now);
+            Check(!k.Poll() && !Directory.Exists(folder), "no mod, no folder created");
+            Directory.CreateDirectory(folder);
+            void Game(string text) { File.WriteAllText(FileOf("game"), text); k.Poll(); }
+            Game("KART2\ntime=10000\n");
+            Check(!k.Running, "unknown header");
+            Game("KART1\ntime=10000\n" + new string('x', 16384));
+            Check(!k.Running, "oversize");
+            Game("KART1\ntime=10001\n");
+            Check(!k.Running, "future");
+            Game("KART1\ntime=9990\nname=a|\tb\nroom=1\nextra=1\nbad\n");
+            Check(k.Current is { Room: true, Name: "ab" }, "fresh at 10, ignore unknown fields");
+            const string id = "0123456789ABCDEF";
+            void Ask(long at) => File.WriteAllText(FileOf("ask"), $"KART1\ntime={at}\nn={id}\nto={id}\n");
+            Ask(now - 31);
+            Check(k.Take() == null && !File.Exists(FileOf("ask")), "stale request consumed");
+            Ask(now - 30);
+            Check(k.Take() == new Kart.Request(id, id) && !File.Exists(FileOf("ask")), "one request");
+            Ask(now);
+            Check(k.Take() == null, "nonce replay");
+            var f = new Friend { KartId = id, Name = "x|\ty", Code = "test" };
+            Check(k.Update(f.Code, new(true,true,"tag")) && !k.Update(f.Code, new(true,true,"tag")), "room edge");
+            k.Publish(new[] { (f, true) });
+            Check(File.ReadAllText(FileOf("friends")) == $"KART1\ntime={now}\nfriend={id}|1|1|1|tag|xy\n", "friends format");
+            k.Publish(new[] { (f, true) }, true);
+            Check(File.ReadAllText(FileOf("friends")).StartsWith($"KART1\ntime={now}\nsound=1\nfriend="), "sounds are on");
+            k.Publish(new[] { (f, false) });
+            Check(File.ReadAllText(FileOf("friends")).Contains("|0|1|1|"), "changed immediately");
+            for (int i = 0; i < 10; i++)
+            {
+                k.Said(i.ToString("X16"), "sent");
+                k.Invited(f, now+900,"tag","host.test","1.0.0");
+                k.Opened(f,"tag");
+            }
+            var told = File.ReadAllLines(FileOf("told"));
+            Check(told.Length == 25 && told[1] == "said=0000000000000002|sent" &&
+                told[9] == $"invite={id}|10900|tag|host.test|1.0.0|xy" && told[^1] == $"opened={id}|10000|tag|xy", "last eight each");
+            Check(!Directory.EnumerateFiles(folder,"*.tmp").Any(), "atomic replacements completed");
+            Check(k.Notice("test") && !k.Notice("test"), "notice cooldown");
+            now++;
+            k.Poll();
+            Check(!k.Running, "stale at 11");
+            Game($"KART1\ntime={now}\nroom=0\n");
+            k.Publish(new[] { (f, false) });
+            now += 4;
+            k.Publish(new[] { (f, false) });
+            Check(File.ReadAllLines(FileOf("friends"))[1] == $"time={now}", "friends heartbeat within five seconds");
+            now -= 4;
+            Ask(now);
+            Check(k.Take() == null && !File.Exists(FileOf("ask")), "not in private room");
+            now += 59;
+            Check(!k.State("test").Room, "state stale at 60");
+            now += 540;
+            Check(k.Notice("test"), "notice allowed after ten minutes");
+            bool Valid(string text) => k.ValidInvite(text, out _, out _);
+            Check(Valid($"{now+900}|tag|host.test|1.0.0") && !Valid($"{now}|tag|host.test|1.0.0") &&
+                !Valid($"{now+901}|tag|host.test|1.0.0"), "invite lifetime");
+            foreach (string bad in new[] { "a|b|host.test|1.0.0", "a\n|host.test|1.0.0", "a|https://host.test|1.0.0",
+                $"a|{IPAddress.Loopback}|1.0.0", "a|host.test|bad", new string('x',33)+"|host.test|1.0.0" })
+                Check(!Valid($"{now+1}|{bad}"), "reject malformed invite");
+            Check(Kart.ParseState("0|1|") == null && Kart.ParseState("1|1|a\n") == null && Kart.ParseState("1|0|a")?.Plays == true, "state flags");
+            Check(!Kart.Executable("mkw.exe") && !Kart.Executable(Path.Combine(root,"other.exe")) &&
+                Kart.Executable(Path.Combine(root,"mkw.exe")), "only full mkw.exe path");
+
+            int port = Random.Shared.Next(43000,44000);
+            var to = new IPEndPoint(IPAddress.Loopback, port);
+            using var sender = new Presence(0, ip => IPAddress.IsLoopback(ip));
+            bool known = true;
+            using var receiver = new Presence(port, ip => known && IPAddress.IsLoopback(ip));
+            Check(await sender.KartAsync(to,"test",()=>true,100) == "old", "legacy peer ignores unknown words but answers ping");
+            receiver.Heard += w => receiver.Answer(w, w.Kind == "kartcheck" ? "kart1" : "shown");
+            Check(await sender.KartAsync(to,"test",()=>true,100) == "shown", "OSF3 handshake and answer");
+            known = false;
+            Check(await sender.KartAsync(to,"test",()=>true,100) == "noanswer", "unknown sender ignored");
+            Check(await sender.KartAsync(to,"test",()=>false,100) == "refused", "revoked before send");
+
+            // Drive the real receive path without starting the engine's router, game or update checks.
+            var shell = new NewsTests.Shell();
+            var old = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
+            using var engine = new Engine(root, root, shell, port);
+            SynchronizationContext.SetSynchronizationContext(old);
+            const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+            typeof(Engine).GetField("_presence",flags).SetValue(engine,receiver);
+            engine.Data.Online = true;
+            var friend = new Friend { Name = "test", Code = Friends.RoomCode(IPAddress.Loopback,39420), By = "pending" };
+            engine.Data.List.Add(friend);
+            File.WriteAllText(FileOf("game"), $"KART1\ntime={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}\nroom=0\n");
+            var end = DateTimeOffset.UtcNow.ToUnixTimeSeconds()+899;
+            void Receive(string key) => typeof(Engine).GetMethod("HearKart",flags).Invoke(engine,
+                new object[] { new Presence.Word(to,"kart",key,$"{end}|tag|host.test|1.0.0") });
+            File.Delete(FileOf("told"));
+            Receive(id);
+            Check(!File.Exists(FileOf("told")), "unconfirmed");
+            friend.By = "";
+            Receive(id); Receive(id); Receive("AAAAAAAAAAAAAAAA");
+            Check(File.ReadAllLines(FileOf("told")).Length == 2 && shell.Got.Count == 0, "one invite, no card in Kart, retries and flood held");
+            Check(Kart.Hex(friend.KartId) && Friends.Open(root).List.SingleOrDefault()?.KartId == friend.KartId, "opaque id saved");
+            engine.Data.Block(friend.Name,friend.Code);
+            engine.PollKart();
+            Check(!File.ReadAllText(FileOf("friends")).Contains("friend=") && !File.ReadAllText(FileOf("told")).Contains("invite="), "blocked entry and pending invite excluded");
+            File.Delete(FileOf("game"));
+            engine.PollKart();
+            engine.Data.Unblock(friend.Name);
+            engine.Data.List.Add(friend);
+            var room = new Presence.Word(to,"kartstate","CCCCCCCCCCCCCCCC","1|1|tag");
+            var hear = typeof(Engine).GetMethod("HearKart",flags);
+            hear.Invoke(engine,new object[] { room });
+            hear.Invoke(engine,new object[] { room });
+            Check(shell.Got.Count == 1 && shell.Got[0].StartsWith("opened "), "one room card for a repeated state");
+            Check(engine.Data.KartNotes, "room notices enabled by default");
+            var next = new Friend { Name = "second", Code = Friends.RoomCode(IPAddress.Loopback,39420) };
+            // A new engine has no previous offers from the test peer.
+            using var other = new Presence(0, _ => true);
+            SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
+            using var desktop = new Engine(root,Path.Combine(root,"desktop"),shell,port);
+            SynchronizationContext.SetSynchronizationContext(old);
+            typeof(Engine).GetField("_presence",flags).SetValue(desktop,other);
+            desktop.Data.Online = true;
+            desktop.Data.List.Add(next);
+            var invite = new Presence.Word(to,"kart",id,$"{end}|tag|host.test|1.0.0");
+            hear.Invoke(desktop,new object[] { invite });
+            hear.Invoke(desktop,new object[] { invite });
+            Check(shell.Got.Count == 2 && shell.Got.Last().StartsWith("kart "), "one desktop invite, no mod folder");
+        }
+        finally { Directory.Delete(root,true); }
+        Console.WriteLine($"Kart: {count} checks, {failed} failed");
+        return failed == 0 ? 0 : 1;
+    }
+}

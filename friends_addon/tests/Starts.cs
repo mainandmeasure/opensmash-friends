@@ -187,15 +187,15 @@ static class Starts
                 fakeDiscord.Command("SUBSCRIBE"); fakeDiscord.Command("SUBSCRIBE");
                 Check(DiscordTests.Activity(fakeDiscord.Command("SET_ACTIVITY")).ValueKind == System.Text.Json.JsonValueKind.Null, "no game: Discord is shown nothing");
                 Do("host"); await Until(() => tab.View.Running == "private", 20);
-                var shown = fakeDiscord.Command("SET_ACTIVITY"); var card = DiscordTests.Activity(shown); string room = Env("SSBU_NET_ROOM");
+                var shown = fakeDiscord.Command("SET_ACTIVITY"); fakeDiscord.Json(new { cmd = "SET_ACTIVITY", evt = (string)null, nonce = shown.GetProperty("nonce").GetString() }); var card = DiscordTests.Activity(shown); string room = Env("SSBU_NET_ROOM");
                 Check(card.GetProperty("details").GetString() == "Private lobby with friends" && shown.GetProperty("args").GetProperty("pid").GetInt32() == Games()[0].Id && card.GetProperty("secrets").GetProperty("join").GetString()!.EndsWith("|" + room) && card.ToString().Split(room).Length == 2 && Env("SSBU_DISCORD") == "0",
                     "a private lobby: one card, for the game's process, with the way in where only Discord reads it; the game shows none itself");
                 fakeDiscord.Json(new { evt = "ACTIVITY_JOIN_REQUEST", data = new { user = new { id = "11", username = "Robin" } } });
-                Check(await Until(() => tab.View.DiscordAsk == "11" && tab.View.DiscordAskName == "Robin"), "who asks there waits for the host's answer");
-                Do("discordyes", id: "12"); await Task.Delay(300); bool still = tab.View.DiscordAsk == "11"; Do("discordyes", id: "11");
+                Check(await Until(() => tab.View.DiscordAsk.StartsWith("11.") && tab.View.DiscordAskName == "Robin"), "who asks there waits for the host's answer");
+                string robin = tab.View.DiscordAsk; Do("discordyes", id: "11"); Do("discordyes", id: "11.99"); await Task.Delay(300); bool still = tab.View.DiscordAsk == robin; Do("discordyes", id: robin);
                 Check(still && fakeDiscord.Command("SEND_ACTIVITY_JOIN_INVITE").GetProperty("args").GetProperty("user_id").GetString() == "11" && await Until(() => tab.View.DiscordAsk == ""), "the yes is for that one only");
                 fakeDiscord.Json(new { evt = "ACTIVITY_JOIN_REQUEST", data = new { user = new { id = "13", username = "Sam" } } });
-                await Until(() => tab.View.DiscordAsk == "13"); Do("discordno", id: "13");
+                await Until(() => tab.View.DiscordAsk.StartsWith("13.")); Do("discordno", id: tab.View.DiscordAsk);
                 bool refused = fakeDiscord.Command("CLOSE_ACTIVITY_REQUEST").GetProperty("args").GetProperty("user_id").GetString() == "13";
                 fakeDiscord.Json(new { evt = "ACTIVITY_JOIN_REQUEST", data = new { user = new { id = "13", username = "Sam" } } });
                 Check(refused && fakeDiscord.Command("CLOSE_ACTIVITY_REQUEST").GetProperty("args").GetProperty("user_id").GetString() == "13" && tab.View.DiscordAsk == "", "a no is a no, also when asked again at once");

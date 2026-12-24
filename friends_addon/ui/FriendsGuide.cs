@@ -233,7 +233,7 @@ namespace OpenSmash.Launcher
             var all = Switches(v);
             for (int i = 0; i < all.Count; i++) Line(g, all[i], x + (i / 8) * (half + 12 * s), y + (i % 8) * h, half, h - 5 * s);
             y += ListH * s + 6 * s;
-            var acts = new[] { ("fr:update", v.UpdateTo.Length > 0 ? "UPDATE TO " + v.UpdateTo : "CHECK UPDATES"), ("fr:test", "TEST PORTS"), ("fr:soundtest", "TEST SOUNDS"), ("fr:export", "COPY LIST"), ("fr:import", "PASTE LIST"), ("fr:refresh", "REFRESH"), ("fr:reportcopy", "COPY REPORT") };
+            var acts = new[] { ("fr:update", v.UpdateTo.Length > 0 ? "UPDATE TO " + v.UpdateTo : "CHECK UPDATES"), ("fr:test", "TEST PORTS"), ("fr:soundtest", "TEST SOUNDS"), ("fr:export", "COPY LIST"), ("fr:import", "PASTE LIST"), ("fr:refresh", "REFRESH"), ("fr:reportcopy", "COPY REPORT"), ("fr:bugform", "REPORT A BUG") };
             float bw = (w - 10 * s * (acts.Length - 1)) / acts.Length;
             for (int i = 0; i < acts.Length; i++) FriendButton(g, acts[i].Item1, acts[i].Item2, x + i * (bw + 10 * s), y, bw, 34 * s, false);
         }

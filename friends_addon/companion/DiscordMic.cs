@@ -17,42 +17,55 @@ namespace OpenSmash.Launcher
             catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; }
         });
 
-        public IReadOnlyList<DiscordSession> Sessions()
+        public IReadOnlyList<DiscordSession> Sessions(out bool whole)
         {
             var all = new List<DiscordSession>();
-            Each((id, lasting, state, volume) => { if (volume.GetMute(out bool muted) >= 0) all.Add(new(id, lasting, state == 1, muted)); });   // (one that does not say is left alone)
+            bool said = true;
+            whole = Each((id, lasting, state, volume) => { if (volume.GetMute(out bool muted) >= 0) all.Add(new(id, lasting, state == 1, muted)); else said = false; });   // (one that does not say is left alone)
+            whole &= said;
             return all;
         }
 
-        public bool Mute(string id, bool on)
+        public bool? Mute(string id, bool on)
         {
-            bool found = false, all = true;
-            Each((other, _, _, volume) => { if (other == id) { found = true; all &= volume.SetMute(on, Guid.Empty) >= 0 && volume.GetMute(out bool now) >= 0 && now == on; } });
-            return found && all;
+            bool set = false, sure = true;
+            Each((other, _, _, volume) =>
+            {
+                if (other != id) return;
+                bool did = volume.SetMute(on, Guid.Empty) >= 0;
+                set |= did;
+                sure &= did && volume.GetMute(out bool now) >= 0 && now == on;
+            });
+            return !set ? false : sure ? true : null;
         }
 
-        void Each(Action<string, string, int, ISimpleAudioVolume> with)
+        /// <summary>false: something of it did not answer</summary>
+        bool Each(Action<string, string, int, ISimpleAudioVolume> with)
         {
             var held = new List<object?>();
+            bool whole = true;
             T Hold<T>(T o) { held.Add(o); return o; }
             try
             {
                 var devices = Hold((IMMDeviceEnumerator)new MMDeviceEnumerator());
-                if (devices.EnumAudioEndpoints(1, 1, out var ends) < 0) return;   // (microphones that are there)
+                if (devices.EnumAudioEndpoints(1, 1, out var ends) < 0) return false;   // (microphones that are there)
                 Hold(ends).GetCount(out uint n);
                 for (uint i = 0; i < n; i++)
                 {
-                    if (ends.Item(i, out var end) < 0) continue;
-                    if (Hold(end).Activate(typeof(IAudioSessionManager2).GUID, 23, 0, out var o) < 0 || Hold(o) is not IAudioSessionManager2 sessions || sessions.GetSessionEnumerator(out var list) < 0) continue;
+                    if (ends.Item(i, out var end) < 0) { whole = false; continue; }
+                    if (Hold(end).Activate(typeof(IAudioSessionManager2).GUID, 23, 0, out var o) < 0 || Hold(o) is not IAudioSessionManager2 sessions || sessions.GetSessionEnumerator(out var list) < 0) { whole = false; continue; }
                     Hold(list).GetCount(out int m);
                     for (int k = 0; k < m; k++)
                     {
-                        if (list.GetSession(k, out var s) < 0 || Hold(s) is not IAudioSessionControl2 session || session.GetProcessId(out uint pid) < 0 || pid == 0 || !_is((int)pid)) continue;
-                        if (session.GetSessionInstanceIdentifier(out string id) >= 0 && session.GetSessionIdentifier(out string lasting) >= 0 && session.GetState(out int state) >= 0 && state != 2 && s is ISimpleAudioVolume volume) with(id, lasting, state, volume);
+                        if (list.GetSession(k, out var s) < 0) { whole = false; continue; }
+                        if (Hold(s) is not IAudioSessionControl2 session || session.GetProcessId(out uint pid) < 0 || pid == 0 || !_is((int)pid)) continue;
+                        if (session.GetSessionInstanceIdentifier(out string id) >= 0 && session.GetSessionIdentifier(out string lasting) >= 0 && session.GetState(out int state) >= 0 && s is ISimpleAudioVolume volume) { if (state != 2) with(id, lasting, state, volume); }
+                        else whole = false;
                     }
                 }
+                return whole;
             }
-            catch (Exception e) when (e is COMException or InvalidCastException) { }   // (no sound service, a microphone that was just pulled out)
+            catch (Exception e) when (e is COMException or InvalidCastException) { return false; }   // (no sound service, a microphone that was just pulled out)
             finally { foreach (var o in held) if (o != null && Marshal.IsComObject(o)) Marshal.ReleaseComObject(o); }
         }
 

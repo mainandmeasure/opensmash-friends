@@ -78,9 +78,12 @@ public sealed class DiscordLink : IDisposable
     public int ActivityIntervalMs = 4000;
 
     public event Action<string> Join;
-    public event Action<string, string> JoinRequest;
-    /// <summary>Discord did not take a yes: whose</summary>
+    /// <summary>who (number and name), on which connection, and the way in that Discord had on the card then</summary>
+    public event Action<string, string, int, string> JoinRequest;
+    /// <summary>a yes that did not reach Discord, or that it did not take: whose</summary>
     public event Action<string> AnswerFailed;
+    /// <summary>how long a yes waits for Discord to say that it has this lobby's card</summary>
+    public int AnswerWaitMs = 10000;
     /// <summary>which connection this is: a request dies with its own</summary>
     public int Connection => Volatile.Read(ref connection);
     private int connection;
@@ -139,7 +142,7 @@ public sealed class DiscordLink : IDisposable
                 return false;
 
             // A request belongs to the connection that received it, and a yes to the lobby that is shown now.
-            current.Answers.Enqueue((userId, yes, Volatile.Read(ref desired)?.Card?.JoinSecret));
+            current.Answers.Enqueue((userId, yes, Volatile.Read(ref desired)?.Card?.JoinSecret, Environment.TickCount64 + AnswerWaitMs));
             Signal();
             return true;
         }
@@ -237,6 +240,26 @@ public sealed class DiscordLink : IDisposable
 
     private void RunConnection(NamedPipeClientStream pipe, ref bool wasReady)
     {
+        var invites = new Dictionary<string, string>(StringComparer.Ordinal);
+        try { Talk(pipe, invites, ref wasReady); }
+        finally
+        {
+            // A yes dies with its connection: none is said again on another, and the host hears of it.
+            var last = Volatile.Read(ref peer);
+            Volatile.Write(ref peer, null);
+            if (!Stopping)
+            {
+                foreach (string whose in invites.Values)
+                    RaiseAnswerFailed(whose);
+                while (last != null && last.Answers.TryDequeue(out var left))
+                    if (left.Yes)
+                        RaiseAnswerFailed(left.UserId);
+            }
+        }
+    }
+
+    private void Talk(NamedPipeClientStream pipe, Dictionary<string, string> invites, ref bool wasReady)
+    {
         if (Stopping)
             return;
 
@@ -248,9 +271,8 @@ public sealed class DiscordLink : IDisposable
         int activityPid = Environment.ProcessId;
         string lastNonce = null;
         rejected = null;
-        long shownBy = 0;                                        // until when Discord may take to say that it has the card
-        var invites = new Dictionary<string, string>(StringComparer.Ordinal);
-        var pending = new HashSet<string>(StringComparer.Ordinal);
+        string has = null;                                       // the way in on the card that Discord last said it has
+        var pending = new List<(string Nonce, string Secret)>(); // cards it has not answered yet, in their order
 
         while (!Stopping)
         {
@@ -287,12 +309,19 @@ public sealed class DiscordLink : IDisposable
                         if (evt == "ERROR")
                             RaiseAnswerFailed(whose);
                     }
-                    else if (nonce != null && pending.Remove(nonce) && evt == "ERROR")
+                    else if (nonce != null && pending.FindIndex(p => p.Nonce == nonce) is >= 0 and var which)
                     {
-                        if (nonce == lastNonce)
-                            rejected = sent;
+                        string secret = pending[which].Secret;
+                        pending.RemoveRange(0, which + 1);
+                        if (evt != "ERROR")
+                            has = secret;
+                        else
+                        {
+                            if (nonce == lastNonce)
+                                rejected = sent;
 
-                        LogActivityError(data);
+                            LogActivityError(data);
+                        }
                     }
                     else if (current != null && evt == "ACTIVITY_JOIN")
                     {
@@ -305,7 +334,7 @@ public sealed class DiscordLink : IDisposable
                     else if (current != null && evt == "ACTIVITY_JOIN_REQUEST" &&
                         !string.IsNullOrEmpty(userId))
                     {
-                        RaiseJoinRequest(userId, ShownName(user));
+                        RaiseJoinRequest(userId, ShownName(user), Volatile.Read(ref connection), has);
                     }
                 }
             }
@@ -325,19 +354,24 @@ public sealed class DiscordLink : IDisposable
 
             int waitMs = Timeout.Infinite;
             var wanted = Volatile.Read(ref desired);
-            // Discord hands out the way in that it was shown last: a yes waits until that is the lobby it was said for.
-            bool answered = current.Answers.TryPeek(out var answer);
-            if (answered && answer.Yes && answer.Secret != null && answer.Secret == wanted?.Card?.JoinSecret && !Equal(wanted, rejected) &&
-                (!Equal(wanted, sent) || lastNonce != null && pending.Contains(lastNonce) && now < shownBy))
+            // Discord hands out the way in on the card it has. A yes goes only when it said that it has the card of the lobby the
+            // yes was said for, and no other is on its way. Silence is never taken for that.
+            bool answered = current.Answers.TryPeek(out var answer), lost = false;
+            if (answered && answer.Yes)
             {
-                answered = false;
-                if (Equal(wanted, sent))
-                    waitMs = (int)(shownBy - now);
+                lost = answer.Secret == null || answer.Secret != wanted?.Card?.JoinSecret || Equal(wanted, rejected);
+                if (!lost && (has != answer.Secret || pending.Exists(p => p.Secret != answer.Secret)))
+                {
+                    lost = now >= answer.Until;
+                    answered = lost;
+                    if (!lost)
+                        waitMs = (int)(answer.Until - now);
+                }
             }
             if (answered)
             {
                 current.Answers.TryDequeue(out _);
-                if (answer.Yes && (answer.Secret == null || answer.Secret != wanted?.Card?.JoinSecret || Equal(wanted, rejected)))
+                if (lost)
                     RaiseAnswerFailed(answer.UserId);
                 else
                 {
@@ -367,14 +401,13 @@ public sealed class DiscordLink : IDisposable
                     var activity = MakeActivity(wanted.Card, secret);
                     lastActivityAt = Environment.TickCount64;
                     lastNonce = SendActivity(pipe, activityPid, activity);
-                    pending.Add(lastNonce);
-                    shownBy = lastActivityAt + 3000;
+                    pending.Add((lastNonce, wanted.Card?.JoinSecret));
                     sent = wanted;
                     rejected = null;
                     continue;
                 }
 
-                waitMs = (int)(due - now);
+                waitMs = waitMs < 0 ? (int)(due - now) : (int)Math.Min(waitMs, due - now);
             }
 
             if (!answered)
@@ -592,15 +625,15 @@ public sealed class DiscordLink : IDisposable
         }
     }
 
-    private void RaiseJoinRequest(string userId, string name)
+    private void RaiseJoinRequest(string userId, string name, int on, string shown)
     {
         var handlers = JoinRequest;
         if (handlers == null)
             return;
 
-        foreach (Action<string, string> handler in handlers.GetInvocationList())
+        foreach (Action<string, string, int, string> handler in handlers.GetInvocationList())
         {
-            try { handler(userId, name); }
+            try { handler(userId, name, on, shown); }
             catch (Exception) { Log("Discord JoinRequest handler failed."); }
         }
     }
@@ -622,6 +655,6 @@ public sealed class DiscordLink : IDisposable
     private sealed class Peer(string name)
     {
         internal readonly string Name = name;
-        internal readonly ConcurrentQueue<(string UserId, bool Yes, string Secret)> Answers = new();
+        internal readonly ConcurrentQueue<(string UserId, bool Yes, string Secret, long Until)> Answers = new();
     }
 }

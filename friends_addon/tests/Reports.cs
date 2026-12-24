@@ -8,7 +8,7 @@ using OpenSmash.FriendsCore;
 
 static class ReportTests
 {
-    sealed class Home : SynchronizationContext
+    internal sealed class Home : SynchronizationContext
     {
         readonly BlockingCollection<Action> _todo = new();
         public Home() { var t = new Thread(() => { SetSynchronizationContext(this); foreach (var a in _todo.GetConsumingEnumerable()) try { a(); } catch (Exception e) { Broke = e.ToString(); } }) { IsBackground = true }; t.Start(); }
@@ -18,19 +18,19 @@ static class ReportTests
         public void Do(Func<Task> what) { var t = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously); Post(async _ => { try { await what(); t.SetResult(); } catch (Exception e) { t.SetException(e); } }, null); t.Task.Wait(); }
     }
 
-    sealed class Shell : IFriendsShell
+    internal sealed class Shell : IFriendsShell
     {
         public readonly List<string> Asked = new(); public string Copied = "";
         public void AsksReport(string friend, string code) => Asked.Add(friend); public void EndReport(string friend) => Asked.Add("-" + friend);
         public (string, bool, bool) Health() => ("none", true, true); public void OpenVoice() { }
-        public void CopyPrivate(string text) => Copied = text;
+        public void CopyPrivate(string text) => Copied = text; public readonly List<string> Bugs = new(); public void BugCame(string from, string folder) => Bugs.Add(from + "|" + folder);
         public void OpenChat(string f) { } public void Asks(string a, string b, string c, string d, string e, string f, string g) { } public void Renamed(string a, string b) { } public void EndAsk(string s) { } public void CloseChat(string f) { }
         public void Changed() { } public string ReadClipboard() => ""; public void Open(string url) { } public void Notify(Invite i) { } public readonly List<string> Came = new(); public void CameOnline(string f) => Came.Add(f); public void EndNotice(string id) { } public void Listen(bool c) { } public void GameStarted(int p) { }
         public void Offer(string v, string h, string n, bool a) { } public bool InUse() => false; public bool Away() => false;
         public void Said(string f, ChatLine l) { } public void ChatChanged() { } public void CallChanged(string f, CallState s) { } public Action<byte[]> OpenSound(Action<byte[]> send) => null; public void CloseSound() { }
     }
 
-    sealed class Front : IFriendsFront
+    internal sealed class Front : IFriendsFront
     {
         public string Text = "";
         public Task<(bool, bool)> Ask(FriendsAsk ask) { Text = ask.Text; return Task.FromResult((true, false)); }

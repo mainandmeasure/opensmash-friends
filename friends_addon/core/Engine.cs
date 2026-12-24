@@ -33,6 +33,9 @@ namespace OpenSmash.FriendsCore
         void OpenVoice();
         void SetLobbyMicrophoneMuted(bool muted) { }
         void VoiceOn(bool arena) { }   // voice chat came on by itself
+        void BugCame(string from, string folder) { }   // on the maker's PC: a bug report is whole
+        void Crashed(string what) { }   // the game ended by itself: a report can go to the maker
+        void WriteBug(string crash) { }   // the window for a bug report
         void JoinWaits() { }   // a Join for the official lobby waits for the next PLAY
         void Retuned() { }   // how voices sound was changed
         void CloseChat(string friend);   // removed or blocked: nothing more is written to them from an open window
@@ -216,7 +219,7 @@ namespace OpenSmash.FriendsCore
                 Collect = Data.Collect, ReportAsk = asks?.Name ?? "", ReportCode = asks?.Code ?? "",
                 Tune = _tune, Pc = _pc?.ToString() ?? "",
                 Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, OnlineNotes = Data.OnlineNotes, TellGame = Data.TellGame, GameChat = Data.GameChat, Router = _ports.State.ToString(),
-                VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Discord = Data.Discord, DiscordMic = Data.DiscordMic, DiscordAsk = _discordAsks.FirstOrDefault().Id ?? "", DiscordAskName = _discordAsks.FirstOrDefault().Name ?? "", Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
+                VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Discord = Data.Discord, DiscordMic = Data.DiscordMic, DiscordAsk = _discordAsks.FirstOrDefault().Key ?? "", DiscordAskName = _discordAsks.FirstOrDefault().Name ?? "", Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
                 CallWith = Talk.With, CallId = Talk.Number, Call = Talk.State == CallState.None ? "" : Talk.State.ToString(), Clip = Data.SmartInvites, ClipAsked = Data.SmartInvitesAsked,
                 GameRevision = _gameRevision, Playing = playing, Running = playing || _starting ? _running : "", Starting = _starting, CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost, LastClassic = Data.LastClassic, LastRevision = Data.LastAt.Ticks,
                 InviteId = invite?.Id ?? "", InviteFrom = invite?.Name ?? "", LastMatch = _lastMatch, MyCode = MyCode(), MyName = MyName(), MyPicture = MyPicture(),
@@ -444,7 +447,7 @@ namespace OpenSmash.FriendsCore
                     {
                         _presence = new Presence(_port, ip => _ips.Contains(ip.ToString())) { Unsure = ip => _unsure.Contains(ip.ToString()) };
                         _presence.Invited += r => _home.Post(_ => GotInvite(r), null);
-                        _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "plays" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (w.Kind is "ask" or "rep" or "own" or "ses") Reported(w); else if (w.Kind == "knock") Knocked(w); else if (w.Kind == "arena") { if (!Unconfirmed(w.From.Address)) Arena(w); } else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
+                        _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "plays" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (w.Kind is "ask" or "rep" or "own" or "ses" or "bug") Reported(w); else if (w.Kind == "knock") Knocked(w); else if (w.Kind == "arena") { if (!Unconfirmed(w.From.Address)) Arena(w); } else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
                         Talk.Line = _presence;
                     }
                     catch (SocketException) { Message = "Online status is unavailable: UDP port " + _port + " is in use. Copied invites still work."; }
@@ -467,7 +470,7 @@ namespace OpenSmash.FriendsCore
                                 _presence.Ping(to);
                                 if (f.By.Length > 0) continue;   // (an address that this player has not confirmed is told nothing but that it is here)
                                 Greet(f, to);   // (beside a game too: a few bytes a minute, until they have each other)
-                                if (!playing) { Reveal(f, to); ShowPicture(f, to); AskReport(f, to); AskLogs(f, to); }
+                                if (!playing) { Reveal(f, to); ShowPicture(f, to); AskReport(f, to); AskLogs(f, to); if (_presence is { } bugs) { bugs.TakesBugs = IsMaker; SendBugs(bugs, f); } }
                             }
                     if (!playing) Introduce();
                 }
@@ -1067,6 +1070,8 @@ namespace OpenSmash.FriendsCore
                     else Sends(friend, c.Yes);
                     break;
                 case "report": if (friend != null) await ShowReport(friend, front); break;
+                case "bugform": _shell.WriteBug(""); break;
+                case "bug": { var (kept, why) = await KeepBugAsync(new BugDraft { Text = c.Note }); Message = kept ? BugGoes() : why; break; }
                 case "reportcopy": await CopyReport(c.Note); break;
                 case "voice": _shell.OpenVoice(); break;
                 case "voiceset": Data.Microphone = c.Name; Data.Speakers = c.Old; Data.VoiceTune = VoiceTune.Read(c.Note).ToString(); Save(); break;

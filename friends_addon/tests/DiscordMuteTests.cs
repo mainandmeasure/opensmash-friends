@@ -13,9 +13,9 @@ public static class DiscordMuteTests
     sealed class Mic : IDiscordMic
     {
         public Dictionary<string, (bool Using, bool Muted)> All = new();
-        public bool Deaf; public Action Before;
-        public IReadOnlyList<DiscordSession> Sessions() => All.Select(a => new DiscordSession(a.Key, a.Key.Split('#')[0], a.Value.Using, a.Value.Muted)).ToList();
-        public bool Mute(string id, bool on) { Before?.Invoke(); if (Deaf || !All.TryGetValue(id, out var s)) return false; All[id] = (s.Using, on); return true; }
+        public bool Deaf, Half, Unsure; public Action Before;
+        public IReadOnlyList<DiscordSession> Sessions(out bool whole) { whole = !Half; return All.Select(a => new DiscordSession(a.Key, a.Key.Split('#')[0], a.Value.Using, a.Value.Muted)).ToList(); }
+        public bool? Mute(string id, bool on) { Before?.Invoke(); if (Deaf || !All.TryGetValue(id, out var s)) return false; All[id] = (s.Using, on); return Unsure ? null : true; }
         public bool Muted(string id = "d") => All[id].Muted;
     }
 
@@ -98,7 +98,22 @@ public static class DiscordMuteTests
             check(!mic.Muted("d#2") && !mute.Holds, "Discord was started anew in the match and got our mute from Windows: open again");
 
             (mic, mute) = New(); Go(mute, 1, "ask", 300); Go(mute, 2, "ask", 60, 1);
-            check(!mic.Muted() && mute.Panel == MutePanel.None, "a press that comes with GO is the game's");
+            check(mic.Muted() && mute.Panel == MutePanel.Muted, "a press just before GO, heard of just after it: a yes");
+            (mic, mute) = New(); Go(mute, 1, "ask", 1200, -1);
+            check(mute.Panel == MutePanel.None, "no button can be read in the game: nothing is asked");
+            Go(mute, 1, "auto", 120, -1); check(mic.Muted(), "the automatic needs none");
+            Go(mute, 1, "ask", 60, -1); check(!mic.Muted() && !mute.Holds, "automatic changed to asking in a match: open again");
+            (mic, mute) = New(); mic.Deaf = true; Go(mute, 2, "auto", 3000);
+            check(!mic.Muted(), "(refused)"); (mic, mute) = New(); mic.Deaf = true; Go(mute, 2, "auto", 1200);
+            check(mute.Panel == MutePanel.Failed, "automatic, and Windows refuses: that is said"); Go(mute, 2, "auto", 3000);
+            check(mute.Panel == MutePanel.None, "once in a match");
+            (mic, mute) = New(); Go(mute, 1, "ask", 300); mic.Half = true; Go(mute, 1, "ask", 60, 1);
+            check(mute.Panel == MutePanel.Failed && mic.Muted(), "Windows did not say all: not called muted");
+            (mic, mute) = New(); mic.Unsure = true; Go(mute, 1, "auto", 120);
+            check(mic.Muted() && mute.Holds && File.Exists(file), "muted, but not confirmed: it stays on the list"); mic.Unsure = false; Go(mute, 3, "auto");
+            check(!mic.Muted() && !mute.Holds, "and is opened after the match");
+            (mic, mute) = New(); mic.All["d#2"] = (false, false); Go(mute, 1, "auto", 600); mic.All.Remove("d"); mic.All["d#2"] = (true, true); Go(mute, 3, "auto", 60);
+            check(mic.Muted("d#2"), "one that was open in the match and that the player muted is left as it is");
             (mic, mute) = New(); Go(mute, 1, "ask", 300); Go(mute, 1, "ask", 120, 1, true); mode = Go(mute, 2, "ask", 1200, 1, true);
             check(mode == "ask" && mic.Muted(), "held over GO: yes for this match, not always");
             (mic, mute) = New(); mic.Deaf = true; Go(mute, 1, "ask", 300); Go(mute, 1, "ask", 60, 1);
@@ -112,8 +127,8 @@ public static class DiscordMuteTests
             check(!mic.Muted() && !next.Holds, "started anew in the middle of a match: open at once");
             (mic, mute) = New(); Go(mute, 1, "auto", 600);
             using (var busy = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read)) Go(mute, 3, "auto");
-            one = File.Exists(file); Go(mute, 0, "auto", 6000);
-            check(one && !File.Exists(file) && !mic.Muted(), "the list could not be cleared: it is tried again");
+            one = File.Exists(file) && !new DiscordMute(mic, file + "x").Holds && File.Exists(file + ".done"); Go(mute, 0, "auto", 6000);
+            check(one && !File.Exists(file) && !File.Exists(file + ".done") && !mic.Muted(), "the list could not be cleared: it is tried again");
             (mic, mute) = New(); mic.Deaf = true; Go(mute, 1, "auto", 600);
             check(!mute.Holds && !File.Exists(file), "Windows refused: nothing is claimed");
         }

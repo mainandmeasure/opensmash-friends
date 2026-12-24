@@ -139,6 +139,11 @@ namespace OpenSmash.FriendsCore
         public void Answer(Received invite, string what) => Send(invite.From, "ack " + invite.Id + " " + what, 2);
 
         // (a friend's PC that goes wrong is not listened to without end)
+        /// <summary>the maker's PC: bug reports come with pictures and videos, thousands of packets</summary>
+        public volatile bool TakesBugs;
+        // A packet of a large transfer: one this PC takes, or the answer to one it sent. They have a limit of their own.
+        bool Bulk(IPAddress ip, string[] words) => words.Length == 4 && words[0] == "OSF3" && (words[1] == "bug" && TakesBugs || words[1] == "got" && _sent.TryGetValue(words[2], out var sent) && sent.Ip.Equals(ip)) && !TooMany(ip + " bulk", 8000);
+
         bool TooMany(string ip, int most)
         {
             var now = DateTime.UtcNow;
@@ -182,7 +187,7 @@ namespace OpenSmash.FriendsCore
                 if (got.Buffer.Length > (got.Buffer.AsSpan().StartsWith("OSF3 "u8) ? 1200 : 128)) continue;
                 string ip = from.Address.ToString();
                 var words = Encoding.UTF8.GetString(got.Buffer).Split(' ');
-                if (words.Length < 2 || words[0] is not ("OSF1" or "OSF2" or "OSF3") || TooMany(ip, 100))   // (a picture is 15 of them, and 15 answers)
+                if (words.Length < 2 || words[0] is not ("OSF1" or "OSF2" or "OSF3") || !Bulk(from.Address, words) && TooMany(ip, 100))   // (a picture is 15 of them, and 15 answers)
                     continue;
                 _seen[ip] = DateTime.UtcNow;
                 if (words[0] == "OSF3")
@@ -210,7 +215,7 @@ namespace OpenSmash.FriendsCore
             if (words[1] == "got") { if (_sent.TryGetValue(words[2], out var said) && said.Ip.Equals(from.Address)) said.Answer.TrySetResult(words[3]); return; }
             if (_sent.ContainsKey(words[2])) return;   // (this PC's own words, sent back by the router to its own address: a friend behind the same one)
             bool meet = words[1] is "add" or "in" or "plays" or "move" || friend && (words[1] is "key" or "who" or "know" or "meet");
-            bool picture = friend && (words[1] is "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "own" or "ses");
+            bool picture = friend && (words[1] is "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "own" or "ses" or "bug");
             if (!meet && !picture && !(friend && words[1] is "msg" or "call" or "yes" or "no" or "bye" or "typing")) return;
             string text;
             try { text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(words[3])); } catch (Exception e) when (e is FormatException or ArgumentException) { return; }

@@ -178,11 +178,11 @@ namespace OpenSmash.FriendsCore
         void Asked(Friend f, Presence.Word w)
         {
             if (_presence is not { } line) return;
-            if (!Data.Logs || !Data.LogsTold || f.Sends == "no") { line.Answer(w, "off"); return; }
+            if ((!Data.Logs || !Data.LogsTold || f.Sends == "no") && !BugsWait) { line.Answer(w, "off"); return; }   // (a bug report that waits was sent by the player's own press)
             string at = w.From.Address.ToString();
             if (w.Text == "1")
             {
-                if (_makerAt == f.Code) { line.Answer(w, "yes"); SendSessions(line, f); return; }
+                if (_makerAt == f.Code) { line.Answer(w, "yes"); SendBugs(line, f); if (GetsLogs(f)) SendSessions(line, f); return; }
                 if (_makerAsked.Count > 50) _makerAsked.Clear();
                 line.Answer(w, "c." + (_makerAsked[at] = Convert.ToHexString(RandomNumberGenerator.GetBytes(16))));
                 return;
@@ -196,7 +196,8 @@ namespace OpenSmash.FriendsCore
             line.Answer(w, good ? "yes" : "no");
             if (!good) return;
             _makerAt = f.Code;
-            SendSessions(line, f);
+            SendBugs(line, f);
+            if (GetsLogs(f)) SendSessions(line, f);
         }
 
         async void SendSessions(Presence line, Friend f)

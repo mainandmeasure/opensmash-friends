@@ -45,7 +45,9 @@ namespace OpenSmash.Launcher
             {
                 _file = MemoryMappedFile.OpenExisting("Local\\osf_hud_" + process, MemoryMappedFileRights.ReadWrite);
                 _view = _file.CreateViewAccessor(0, Head + Sprites * One + Images * Image);
-                if (_view.ReadInt32(0) != 0x3148534F) { Close(); return false; }   // "OSH1"
+                int mark = _view.ReadInt32(0);
+                if (mark is not (0x3148534F or 0x3248534F)) { Close(); return false; }   // "OSH1", "OSH2"
+                Buttons = mark == 0x3148534F;
                 _turn = _view.ReadInt32(4) & ~1;
                 for (int i = 0; i < Images; i++) _turns[i] = _view.ReadInt32(Head + Sprites * One + (long)i * Image) & ~1;
                 return true;
@@ -53,6 +55,8 @@ namespace OpenSmash.Launcher
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Close(); return false; }
         }
 
+        /// <summary>whether the game's side can read a button at all</summary>
+        public bool Buttons { get; private set; }
         public void Beat() => _view?.Write(12, Environment.TickCount);
         /// <summary>0 no match, 1 it is about to begin, 2 the fight, 3 it is over</summary>
         public int Phase => _view?.ReadInt32(20) ?? 0;
@@ -132,7 +136,7 @@ namespace OpenSmash.Launcher
             if (on) _link.Beat();
             if (_mute != null)
             {
-                string mode = _mode(), now = _mute.Step(on ? game : 0, on ? _link.Phase : 0, on ? _link.Presses : 0, on && _link.Held, mode, Environment.TickCount64);
+                string mode = _mode(), now = _mute.Step(on ? game : 0, on ? _link.Phase : 0, on ? _link.Buttons ? _link.Presses : -1 : 0, on && _link.Held, mode, Environment.TickCount64);
                 if (now != mode) _keep(now);
                 if (on) { _link.Listen(_mute.Panel == MutePanel.Ask ? Minus : 0); if (_mute.Panel != _shown) Slide(_mute.Panel); }
             }

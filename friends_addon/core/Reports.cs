@@ -180,7 +180,7 @@ namespace OpenSmash.FriendsCore
         // The game's own end says how it went: Windows' error codes are crashes, everything else was asked for.
         void HowItEnded(System.Diagnostics.Process game)
         {
-            try { uint code = unchecked((uint)game.ExitCode); if (code >= 0xC0000000 && code != 0xC000013A) Fault("The game crashed (0x" + code.ToString("X8") + ")"); }
+            try { uint code = unchecked((uint)game.ExitCode); if (code >= 0xC0000000 && code != 0xC000013A) { string what = "The game crashed (0x" + code.ToString("X8") + ")"; Fault(what); _shell.Crashed(what + ", " + DateTime.Now.ToString("yyyy-MM-dd HH:mm")); } }
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
         }
 
@@ -280,6 +280,7 @@ namespace OpenSmash.FriendsCore
             var f = at[0];
             if (w.Kind == "own") { Asked(f, w); return; }
             if (w.Kind == "ses") { GotSession(f, w); return; }
+            if (w.Kind == "bug") { GotBug(f, w); return; }
             if (w.Kind == "ask")
             {
                 if (!Regex.IsMatch(w.Text, "^(-|[0-9A-F]{8})\\z")) return;

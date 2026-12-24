@@ -63,7 +63,7 @@ public static class DiscordTests
             int testThread = Environment.CurrentManagedThreadId;
             link.Join += _ => throw new InvalidOperationException("Private handler data");
             link.Join += secret => joined.TrySetResult((secret, Environment.CurrentManagedThreadId));
-            link.JoinRequest += (id, name) =>
+            link.JoinRequest += (id, name, _, _) =>
                 requested.TrySetResult((id, name, Environment.CurrentManagedThreadId));
 
             void Ready(FakeDiscord fake, string username, string globalName)
@@ -198,6 +198,20 @@ public static class DiscordTests
                 server.Command("CLOSE_ACTIVITY_REQUEST").GetProperty("args")
                 .GetProperty("user_id").GetString() == requestId, "Both answer commands");
 
+            // Another lobby: silence is no consent, and a yes that waits is lost with the connection.
+            link.AnswerWaitMs = 200;
+            var other = JoinCard(); other.Details = "Another lobby"; other.JoinSecret += "2";
+            unsent = null; link.Show(other); link.Answer(requestId, true);
+            var unheard = server.Command("SET_ACTIVITY");
+            Verify(server.Quiet(400) && unsent == requestId, "Discord never says that it has the new lobby: nobody is let in, and that is said");
+            link.AnswerWaitMs = 10000; unsent = null;
+            link.Show(again); link.Answer(requestId, true);
+            var back = server.Command("SET_ACTIVITY");
+            server.Json(new { cmd = "SET_ACTIVITY", evt = (string)null, nonce = unheard.GetProperty("nonce").GetString() });
+            Verify(server.Quiet(150) && unsent == null, "The answer to the card before does not count for this one");
+            server.Json(new { cmd = "SET_ACTIVITY", evt = (string)null, nonce = back.GetProperty("nonce").GetString() });
+            Verify(server.Command("SEND_ACTIVITY_JOIN_INVITE").GetProperty("args").GetProperty("user_id").GetString() == requestId, "Its own does");
+
             byte[] ping = Encoding.UTF8.GetBytes("{ \"test\" : \"pong\" }\n");
             server.Send(3, ping);
             var pong = server.Read();
@@ -212,6 +226,7 @@ public static class DiscordTests
 
             server.Send(1, [], declaredLength: 65537);
             Verify(server.Closed() && !link.Connected, "Oversized frame closes the connection");
+            Verify(SpinWait.SpinUntil(() => unsent == requestId, 1000), "A yes that Discord had not confirmed is said to be lost with the connection");
             server.Dispose();
 
             using var restarted = new FakeDiscord(prefix, deadline.Token);

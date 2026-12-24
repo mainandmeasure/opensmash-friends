@@ -804,14 +804,15 @@ namespace OpenSmash.Launcher
                     Switch("ports", "Open Ports", "UDP 39420 and 39421 in the router, by itself", v.Ports, "\uE968");
                     Switch("autoupdate", "Update by Itself", "Looks at the start and every hour, never while you play", v.AutoUpdate, "\uE895");
                     Switch("logs", "Session Logs", "A short log of each game goes to the maker of Friends. No messages, voice, names or addresses", v.Logs, "\uE9F9");
-                    var report = Add("bug", "Report a Bug", "Copy diagnostics", "Describe the problem. Review the copy before sharing. Nothing is sent.", "\uEBE8");
+                    var report = Add("bug", "Report a Bug", "", "Write what went wrong. It goes to the maker of Friends with the logs of the last game", "\uEBE8");
                     report.Types = "What went wrong?";
                     report.Text = text =>
                     {
                         text = text.Trim();
                         if (text.Length is 0 or > 170) { _said = "Use 1 to 170 characters."; return; }
-                        Sure("Copy your description and a diagnostic summary? Nothing will be sent.", () => Say("reportcopy", text));
+                        Sure("Send this with the logs of your last game to the maker of Friends? No names, addresses or messages are in the logs.", () => Say("bug", text));
                     };
+                    Add("bugform", "Bug with Pictures", "On the PC", "Opens a window beside the game, for pictures, videos and longer words", "\uEB9F", () => Say("bugform"));
                     if (v.Blocked.Count > 0) Add("blocked", "Blocked", v.Blocked.Count.ToString(), "", "\uE8F8", () => Go("blocked"));
                     Add("help", "How It Works", "", "", "\uE897", () => Go("help"));
                     break;

@@ -63,7 +63,8 @@ namespace OpenSmash.FriendsCore
         static readonly TimeSpan DiscordAskLife = TimeSpan.FromMinutes(5);
         DiscordLink? _discord;
         volatile int _discordGame;
-        readonly List<(string Id, string Name, DateTime At, string Room, int Connection)> _discordAsks = new();
+        readonly List<(string Key, string Id, string Name, DateTime At, string Room, int Connection)> _discordAsks = new();   // (Key: this one request, not only who it is from)
+        int _discordAskCount;
         readonly Dictionary<string, DateTime> _discordNo = new();   // who was told no, and when: not heard again for two minutes
 
         /// <summary>tests: "off", or the name of a stand-in's pipes. Nothing of a test reaches the real Discord.</summary>
@@ -103,10 +104,10 @@ namespace OpenSmash.FriendsCore
             {
                 string app = DiscordApp();
                 if (app.Length == 0) return;
-                _discord = new DiscordLink(app, () => _discordGame, _ => { }, pipe);
-                _discord.Join += s => _home.Post(_ => FromDiscord(s), null);
-                _discord.JoinRequest += (id, name) => _home.Post(_ => DiscordAsks(id, name), null);
-                _discord.AnswerFailed += id => _home.Post(_ => { _discordAsks.RemoveAll(a => a.Id == id); Message = "Discord did not pass the yes on: they can press Ask to Join again."; Changed(); }, null);
+                var link = _discord = new DiscordLink(app, () => _discordGame, _ => { }, pipe);
+                link.Join += s => _home.Post(_ => { if (_discord == link) FromDiscord(s); }, null);
+                link.JoinRequest += (id, name, on, shown) => _home.Post(_ => { if (_discord == link) DiscordAsks(id, name, on, shown); }, null);
+                link.AnswerFailed += id => _home.Post(_ => { if (_discord != link) return; Message = "Discord did not pass the yes on: they can press Ask to Join again."; Changed(); }, null);
             }
             if (!_private || _ours is not { } game || _game is not { } g || Ended(g)) { _discordAsks.Clear(); _discordNo.Clear(); _discord.Show(null); return; }
             _discordGame = game.Pid;
@@ -117,31 +118,32 @@ namespace OpenSmash.FriendsCore
             _discord.Show(DiscordWords.Card(host, Friends.Arena(room), here, code, room, FriendsUrl(), game.Started));
         }
 
-        void DiscordAsks(string id, string name)
+        void DiscordAsks(string id, string name, int on, string shown)
         {
             if (_disposed || _discord == null || !Hosts(out _)) return;
+            if (on != _discord.Connection || !DiscordWords.Read(shown, out _, out string room) || room != Data.Key) return;   // (it was for another lobby, or before Discord was started anew)
             name = new string(name.Where(c => !char.IsControl(c)).ToArray()).Trim();
             if (name.Length > 32) name = name[..32];
             if (name.Length == 0) name = "Someone";
-            if (_discordNo.TryGetValue(id, out var no) && DateTime.UtcNow - no < TimeSpan.FromMinutes(2)) { _discord.Answer(id, false); return; }
+            if (_discordNo.TryGetValue(id + "|" + room, out var no) && DateTime.UtcNow - no < TimeSpan.FromMinutes(2)) { _discord.Answer(id, false); return; }
             if (_discordAsks.Any(a => a.Id == id)) return;
             if (_discordAsks.Count >= DiscordAsksMax) { _discord.Answer(id, false); return; }
-            _discordAsks.Add((id, name, DateTime.UtcNow, Data.Key, _discord.Connection));
+            _discordAsks.Add((id + "." + ++_discordAskCount, id, name, DateTime.UtcNow, room, on));
             Note("somebody on Discord asked to come in");
             Message = name + " asks on Discord to join your lobby.";
             _shell.Told(name, "asks on Discord to join: Online, Friends answers");
             Changed();
         }
 
-        void AnswerDiscord(string id, bool yes)
+        void AnswerDiscord(string key, bool yes)
         {
-            int at = _discordAsks.FindIndex(a => a.Id == id);
+            int at = _discordAsks.FindIndex(a => a.Key == key);
             if (at < 0 || _discord == null || !Hosts(out _) || _discordAsks[at].Room != Data.Key || _discordAsks[at].Connection != _discord.Connection || DateTime.UtcNow - _discordAsks[at].At > DiscordAskLife) { Message = "That request is over."; return; }
-            string name = _discordAsks[at].Name;
+            string name = _discordAsks[at].Name, id = _discordAsks[at].Id;
             _discordAsks.RemoveAt(at);
-            if (!yes) _discordNo[id] = DateTime.UtcNow;
+            if (!yes) _discordNo[id + "|" + Data.Key] = DateTime.UtcNow;
             bool heard = _discord.Answer(id, yes);
-            Message = !heard ? "Discord is not connected: they can ask again." : yes ? name + " gets the way in from Discord." : name + " was told no.";
+            Message = !heard ? "Discord is not connected: they can ask again." : yes ? "Discord is asked to let " + name + " in." : name + " was told no.";
         }
 
         /// <summary>this player pressed Join on Discord, or was let in there</summary>

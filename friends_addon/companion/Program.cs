@@ -464,6 +464,24 @@ namespace OpenSmash.Launcher
                 word => { if (word == "open") ShowFriends(); else if (word == "no" && _engine.Data.Find(friend)?.Code == code) Send(new FriendsCommand { Op = "remove", Name = friend }); }, Face(friend));
         }
         public void VoiceOn(bool arena) { if (GameChat.Smash() != 0) Over.Line("", (arena ? "🎤 Voice chat with your friends in this arena" : "🎤 Voice chat with your friends in this lobby") + ". Ctrl+Alt+V mutes you"); }
+        BugForm? _bugForm;
+        public void WriteBug(string crash)
+        {
+            if (_bugForm == null)
+            {
+                var f = _bugForm = new BugForm(_engine, Theme.MonitorScale(Screen.FromPoint(Cursor.Position)), crash);
+                f.FormClosed += (_, _) => { _bugForm = null; f.Dispose(); };
+                f.Show();
+            }
+            _bugForm.Activate();
+            SetForegroundWindow(_bugForm.Handle);
+        }
+        public void Crashed(string what) { if (!Quiet) Home(() => WriteBug(what)); }
+        public void BugCame(string from, string folder)
+        {
+            if (!Quiet) Card("bug " + folder, from, "sent a bug report", "", "OPEN", "LATER", Theme.Accent, Sounds.Request, 0,
+                word => { if (word is "yes" or "open") { Engine.ReadBug(folder); Open(folder); } }, Face(from));
+        }
         public void JoinWaits() { if (!Quiet) OpenLauncher(); }
         public void Retuned() => Voice.Tuned = VoiceTune.Read(_engine.Data.VoiceTune);
         void Sound(string what) { if (_engine.Data.Sound && !Quiet && InviteCard.Hears()) Chime.Play(what); }

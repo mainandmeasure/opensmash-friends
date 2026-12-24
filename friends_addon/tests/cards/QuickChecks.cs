@@ -15,7 +15,7 @@ public static class QuickChecks
 
     public class Host : DispatchProxy
     {
-        public bool Mic = true, Funny = true, Discord = true;
+        public bool Mic = true, Funny = true;
         public bool Arrives = true;
         public int Volume = 100, Asked, MicAt, Picked;
         public string[] Mics = { "Automatic: Shure MV6", "Shure MV6", "Parsec Virtual Audio", "NVIDIA Broadcast" };
@@ -28,7 +28,7 @@ public static class QuickChecks
             switch (m!.Name)
             {
                 case "get_Quick":
-                    var s = Activator.CreateInstance(_state, Mic, Volume, Funny, Discord, Friends)!;
+                    var s = Activator.CreateInstance(_state, Mic, Volume, Funny, Friends)!;
                     foreach (var (what, value) in new (string, object)[] { ("Mics", Mics), ("MicAt", MicAt), ("MicWrong", Wrong), ("Level", 3), ("Silent", Silent.ToArray()) }) _state.GetProperty(what)!.SetValue(s, value);
                     return s;
                 case "QuickMicrophone": MicAt = (int)a![0]!; Picked++; break;
@@ -36,7 +36,6 @@ public static class QuickChecks
                 case "QuickMic": Mic = (bool)a![0]!; Asked++; break;
                 case "QuickVolume": Volume = (int)a![0]!; Asked++; break;
                 case "QuickFunny": Funny = (bool)a![0]!; Asked++; break;
-                case "QuickDiscord": Discord = (bool)a![0]!; Asked++; break;
                 case "QuickInvite": Invited.Add((string)a![0]!); return System.Threading.Tasks.Task.FromResult(Arrives);
                 case "get_QuickButton": return "+";
                 case "get_QuickLabels": return false;
@@ -75,8 +74,7 @@ public static class QuickChecks
         Press("Left Left Left Left Left Left"); check(host.Volume == 0, "Quieter ends at silent");
         host.Volume = 300; Press("Left"); check(host.Volume == 150, "A volume of the old settings counts as the nearest step"); host.Volume = 100;
         Press("Down Yes"); check(!host.Funny, "Funny voices off");
-        Press("Down Left"); check(!host.Discord, "Discord hears nothing in matches");
-        Press("Down Down Down"); check(At() == 5, "Nothing below the last row");
+        Press("Down Down Down"); check(At() == 4, "Nothing below the last row");
         Press("Yes"); check(People(), "Play Together shows the friends");
         Press("Yes"); check(host.Invited.Count == 0 && host.Silent.SequenceEqual(new[] { "Kim" }), "Who is here already is not invited but muted"); Press("Yes"); check(host.Silent.Count == 0, "and heard again");
         Press("Down Yes Yes Yes"); check(host.Invited.SequenceEqual(new[] { "Sam" }), "One invite, however often it is pressed");
@@ -124,7 +122,7 @@ public static class QuickChecks
         end.Tick += (_, _) => Application.ExitThread();
         end.Start();
         Application.Run();
-        Console.WriteLine($"mic {host.Mic} volume {host.Volume} funny {host.Funny} discord {host.Discord} invited {string.Join(",", host.Invited)}");
+        Console.WriteLine($"mic {host.Mic} volume {host.Volume} funny {host.Funny} invited {string.Join(",", host.Invited)}");
         return 0;
     }
 }

@@ -3,7 +3,7 @@
 What OpenSmash Friends 3.6.0 can do. Everyone needs their own OpenSmash; some features need the same Friends version on both PCs.
 
 ## New in 3.6.0
-- Hold + (Start) for two seconds, anywhere in the game: a small menu with My Mic, Microphone (choose which one), Friends' Volume, Funny Voices, Discord Hears Me and Play Together.
+- Hold + (Start) for two seconds, anywhere in the game: a small menu with My Mic, Microphone (choose which one), Friends' Volume, Funny Voices and Play Together.
 - One way to play with friends: make an arena in the game's own Battle Arenas. Friends find it there under Join Arena, Friends' Arenas. New, tested on one PC only.
 - Voice chat starts by itself when a friend is in your arena. In a match, a mark on the fighters' pictures shows who is talking. New, tested on one PC only.
 - Far fewer pages and no keyboard shortcuts to learn. Hang Out, reactions and the tournament page are gone.

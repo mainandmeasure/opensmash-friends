@@ -226,7 +226,7 @@ namespace OpenSmash.Launcher
                 bool mic = _voice is { } v ? !v.Muted : !_engine.Data.LobbyMuted && _engine.Data.AutoVoice;
                 var mics = Microphones();
                 int chosen = _engine.Data.Microphone.Length == 0 ? -1 : mics.FindIndex(d => d.Id == _engine.Data.Microphone);
-                return new QuickState(mic, Voice.Tuned.Speakers, Voice.Tuned.Funny != VoiceFx.Off, DiscordNow() == DiscordMute.Off,
+                return new QuickState(mic, Voice.Tuned.Speakers, Voice.Tuned.Funny != VoiceFx.Off,
                     View.Friends.Where(f => !f.Pending && (f.Up || names.Contains(f.Name))).Select(f => (f.Name, NativeMenu.Short(f), names.Contains(f.Name))).OrderByDescending(f => f.Item3).ToList())
                 {
                     Mics = mics.Count == 0 ? Array.Empty<string>() : mics.Select(d => SoundDevice.Short(d.Name)).Prepend("Automatic: " + _autoMic).ToArray(),
@@ -268,7 +268,6 @@ namespace OpenSmash.Launcher
         void Tuned(VoiceTune to) { Voice.Tuned = to; Send(new FriendsCommand { Op = "voiceset", Name = _engine.Data.Microphone, Old = _engine.Data.Speakers, Note = to.ToString() }); }
         void IQuickHost.QuickVolume(int percent) => Tuned(Voice.Tuned with { Speakers = percent });
         void IQuickHost.QuickFunny(bool on) => Tuned(Voice.Tuned with { Funny = on ? VoiceFx.All : VoiceFx.Off });
-        void IQuickHost.QuickDiscord(bool hears) => Send(new FriendsCommand { Op = "discordmic", Note = hears ? DiscordMute.Off : DiscordMute.Auto });
         Task<bool> IQuickHost.QuickInvite(string friend) => Invite(friend);
         public async Task<bool> Invite(string friend)
         {
@@ -284,8 +283,10 @@ namespace OpenSmash.Launcher
         string _pad = "";
         bool _padLabels;
 
-        // Discord's microphone in a match. Never decided: it is off there while the friends hear this player anyway, else it stays on.
-        string DiscordNow() => _engine.Data.DiscordMic is not DiscordMute.Ask and var chosen ? chosen : _engine.Group != null && _voice is { Muted: false } ? DiscordMute.Auto : DiscordMute.Off;
+        // Discord is not muted from here any more. Windows ties a program's own mute on a microphone to the whole microphone
+        // (IAudioEndpointVolume: a shared-mode capture stream), so it silenced the player for everybody. What an earlier version
+        // muted is still opened again: DiscordMute.Step does that when the setting is off.
+        static string DiscordNow() => DiscordMute.Off;
         public bool? Muted => _voice?.Muted;
         public (string Microphone, string Speakers) Devices => (_engine.Data.Microphone, _engine.Data.Speakers);
         public string Root => _root;

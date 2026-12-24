@@ -44,6 +44,8 @@ namespace OpenSmash.FriendsCore
         string ReadClipboard();
         void Open(string url);
         void Notify(Invite invite);
+        void StartKart(string exe) { }
+        bool KartNotice(string friend, string id, int seconds, Action<bool> answer) => false;
         void CameOnline(string friend);   // after some minutes offline
         void EndNotice(string id);
         void Listen(bool clipboard);
@@ -113,6 +115,7 @@ namespace OpenSmash.FriendsCore
         {
             _root = root;
             _dir = dir;
+            _kart = new Kart(Path.Combine(dir, "kart"), () => DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             _shell = shell;
             _port = port;
             _home = SynchronizationContext.Current ?? throw new InvalidOperationException("no home thread");
@@ -218,7 +221,7 @@ namespace OpenSmash.FriendsCore
                 SteamHow = SteamHow(),
                 Collect = Data.Collect, ReportAsk = asks?.Name ?? "", ReportCode = asks?.Code ?? "",
                 Tune = _tune, Pc = _pc?.ToString() ?? "",
-                Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, OnlineNotes = Data.OnlineNotes, TellGame = Data.TellGame, GameChat = Data.GameChat, Router = _ports.State.ToString(),
+                Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, KartNotes = Data.KartNotes, OnlineNotes = Data.OnlineNotes, TellGame = Data.TellGame, GameChat = Data.GameChat, Router = _ports.State.ToString(),
                 VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Discord = Data.Discord, DiscordMic = Data.DiscordMic, DiscordAsk = _discordAsks.FirstOrDefault().Key ?? "", DiscordAskName = _discordAsks.FirstOrDefault().Name ?? "", Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
                 CallWith = Talk.With, CallId = Talk.Number, Call = Talk.State == CallState.None ? "" : Talk.State.ToString(), Clip = Data.SmartInvites, ClipAsked = Data.SmartInvitesAsked,
                 GameRevision = _gameRevision, Playing = playing, Running = playing || _starting ? _running : "", Starting = _starting, CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost, LastClassic = Data.LastClassic, LastRevision = Data.LastAt.Ticks,
@@ -447,7 +450,7 @@ namespace OpenSmash.FriendsCore
                     {
                         _presence = new Presence(_port, ip => _ips.Contains(ip.ToString())) { Unsure = ip => _unsure.Contains(ip.ToString()) };
                         _presence.Invited += r => _home.Post(_ => GotInvite(r), null);
-                        _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "plays" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (w.Kind is "ask" or "rep" or "own" or "ses" or "bug") Reported(w); else if (w.Kind == "knock") Knocked(w); else if (w.Kind == "arena") { if (!Unconfirmed(w.From.Address)) Arena(w); } else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
+                        _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "plays" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (w.Kind is "ask" or "rep" or "own" or "ses" or "bug") Reported(w); else if (w.Kind is "kart" or "kartstate" or "kartcheck") HearKart(w); else if (w.Kind == "knock") Knocked(w); else if (w.Kind == "arena") { if (!Unconfirmed(w.From.Address)) Arena(w); } else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
                         Talk.Line = _presence;
                     }
                     catch (SocketException) { Message = "Online status is unavailable: UDP port " + _port + " is in use. Copied invites still work."; }
@@ -462,7 +465,7 @@ namespace OpenSmash.FriendsCore
                         if (AddressOf(f.Code, _port) is { } at && _presence.SeenAt(at.Address) is { } seen && (f.Seen is not { } was || seen - was > TimeSpan.FromMinutes(5) || !_presence.Online(at.Address) && seen > was)) { if (f.Seen == null && f.By.Length == 0 && !playing) Message = "You and " + f.Name + " are on each other's friends list now."; f.Seen = seen; gone = true; }
                     if (gone && !playing) Save();
                     foreach (var f in friends)   // (who comes during a match is seen on the page after it)
-                        if (AddressOf(f.Code, _port) is { } at && _arrivals.Came(f.Code, _presence.Online(at.Address), DateTime.UtcNow) && Data.OnlineNotes) _shell.CameOnline(f.Name);
+                        if (AddressOf(f.Code, _port) is { } at && _arrivals.Came(f.Code, _presence.Online(at.Address), DateTime.UtcNow) && Data.OnlineNotes && f.By.Length == 0 && !_kart.Running && _kart.Notice("online " + f.Code)) _shell.CameOnline(f.Name);
                     if (!playing || _ticks % 3 == 0)   // (in a game: a third as often)
                         foreach (var f in friends)
                             if (AddressOf(f.Code, _port) is { } to)
@@ -478,6 +481,7 @@ namespace OpenSmash.FriendsCore
             LookAtSteam();
             TendDiscord();
             VoicePulse(true);
+            if (_kartCards.Count > 0) CloseKartCards();
             Talk.Tick();
             _ticks++;
             foreach (var old in _invites.Where(i => i.Expires < DateTime.UtcNow).ToList()) Drop(old);
@@ -490,6 +494,7 @@ namespace OpenSmash.FriendsCore
         void Release(string code)
         {
             if (code.Length == 0 || Data.List.Any(f => f.Code == code)) return;
+            _kart.Forget(code);
             Talk.Tick();
             foreach (var i in _invites.Where(i => i.Code == code).ToList()) Drop(i);
             foreach (var key in _offered.Keys.Where(k => k.StartsWith(code + "|")).ToList()) _offered.Remove(key);
@@ -524,8 +529,8 @@ namespace OpenSmash.FriendsCore
             _presence?.Answer(r, told.What);
         }
 
-        // Every way an invite arrives ends here: the same lobby is offered once. What became of it, in Presence's words.
-        string Offer(string name, string code, string room, DateTime expires)
+        // Shared by Smash and Kart. A retry cannot extend an offer or bypass the per-address limit.
+        string CheckOffer(string code, string room, ref DateTime expires)
         {
             var now = DateTime.UtcNow;
             string key = code + "|" + room;
@@ -538,6 +543,13 @@ namespace OpenSmash.FriendsCore
             if (expires < now) return Presence.Expired;
             if (_offered.Any(x => x.Key != key && x.Key.StartsWith(code + "|") && now - x.Value.At < Flood)) return Presence.Limited;
             _offered[key] = (now, expires);
+            return "";
+        }
+
+        string Offer(string name, string code, string room, DateTime expires)
+        {
+            string held = CheckOffer(code, room, ref expires);
+            if (held.Length > 0) return held;
             foreach (var before in _invites.Where(i => i.Code == code).ToList()) Drop(before);   // (a friend's newest lobby replaces their last)
             while (_invites.Count >= InvitesMax) Drop(_invites[0]);
             _invites.Add(new Invite(Guid.NewGuid().ToString("N"), name, code, room, expires));
@@ -1081,7 +1093,7 @@ namespace OpenSmash.FriendsCore
                 case "remove": if (friend != null) { NotAgain(friend); Talk.Forget(friend.Name); _shell.CloseChat(friend.Name); _shell.EndReport(friend.Name); Data.List.Remove(friend); _coming.Remove(friend); TidyReports(); Release(friend.Code); TidyPictures(); Save(); Save(); Tick(); } break;
                 case "block":
                     if (c.Name.Length == 0) break;
-                    if (friend != null) NotAgain(friend);
+                    if (friend != null) { NotAgain(friend); _kart.Forget(friend.Code); }
                     Talk.Forget(friend?.Name ?? c.Name);
                     _shell.CloseChat(friend?.Name ?? c.Name);
                     Data.Block(c.Name, Data.History.FirstOrDefault(h => h.Name == c.Name)?.Code ?? "");   // (and the friend's address, when that is another)
@@ -1095,6 +1107,7 @@ namespace OpenSmash.FriendsCore
                 case "forget": Data.History.RemoveAll(h => h.Name == c.Name); Save(); break;
                 case "online": Data.Online = !Data.Online; Save(); Tick(); break;
                 case "ports": Data.Ports = !Data.Ports; Save(); await OpenPorts(true); Message = Data.Ports ? PortsSay() : "The ports opened by Friends are closed again. Your router's own rules are untouched."; break;
+                case "kartnotes": Data.KartNotes = !Data.KartNotes; Save(); break;
                 case "onlinenotes": Data.OnlineNotes = !Data.OnlineNotes; Save(); Message = Data.OnlineNotes ? "You are told when a friend comes online." : "You are not told when a friend comes online."; break;
                 case "soundtest": _shell.TrySounds(); break;
                 case "tellgame": Data.TellGame = !Data.TellGame; Save(); Tick(); Message = Data.TellGame ? "Friends see which game you play on Steam." : "Friends only see that you are online, not what you play."; break;

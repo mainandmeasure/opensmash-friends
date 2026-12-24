@@ -80,6 +80,7 @@ namespace OpenSmash.FriendsCore
         public bool Tray { get; set; }
         public bool Ports { get; set; }
         public bool Sound { get; set; }
+        public bool KartNotes { get; set; }
         public bool OnlineNotes { get; set; }
         public bool TellGame { get; set; }
         public bool GameChat { get; set; }

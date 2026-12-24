@@ -17,6 +17,7 @@ namespace OpenSmash.FriendsCore
     public sealed class Friend
     {
         public string Name { get; set; } = "";
+        public string KartId { get; set; } = "";
         public string Code { get; set; } = "";   // room code of their address, "" when not known
         public ulong SteamId { get; set; }
         public string Note { get; set; } = "";
@@ -80,6 +81,8 @@ namespace OpenSmash.FriendsCore
         public bool SmartInvitesAsked { get; set; }
         public bool Ports { get; set; } = true;   // open the two ports in the router
         public bool Sound { get; set; } = true;   // for notifications
+        public string KartExe { get; set; } = "";
+        public bool KartNotes { get; set; } = true;
         public bool OnlineNotes { get; set; } = true;   // a notification when a friend comes online
         public bool TellGame { get; set; } = true;      // friends see the name of the game that Steam runs here
         public bool Discord { get; set; } = true;       // the card on Discord for private lobbies, with Ask to Join

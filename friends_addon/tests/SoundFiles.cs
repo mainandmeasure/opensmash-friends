@@ -28,6 +28,26 @@ static class SoundTests
             Check(Sounds.Zelda(settings) == "", "no Ocarina of Time: none is found");
             foreach (var bad in new[] { "{", "[]", "{\"Out\":5}", "{\"Out\":\"Z:\\\\nowhere\"}" }) { File.WriteAllText(settings, bad); Check(Sounds.Zelda(settings) == "", "a settings file like " + bad + " finds none"); }
 
+            string race = Path.Combine(box, "race"), exe = Path.Combine(race, "mkw.exe"), files = Environment.GetEnvironmentVariable("MKW_ROMFS") ?? "";
+            Directory.CreateDirectory(Path.Combine(race, "own", "Sound", "Resource"));
+            Check(Sounds.KartFiles(exe) == "" && Sounds.KartFiles("") == "", "no Mario Kart settings: no files");
+            File.WriteAllText(Path.Combine(race, "mkw.ini"), "x = 1\nromfs = own\n");
+            Check(Sounds.KartFiles(exe) == Path.Combine(race, "own"), "mkw.ini names Mario Kart's files");
+            Check(!Sounds.MakeKart(game, addon, box, exe) && Sounds.Find(box, Sounds.Kart(Sounds.Invite)) == "", "files without sounds: the usual sound");
+            if (!Directory.Exists(files)) Console.WriteLine("Mario Kart's sounds: not tested (MKW_ROMFS)");
+            else
+            {
+                File.WriteAllText(Path.Combine(race, "mkw.ini"), "romfs = " + files);
+                Check(Sounds.MakeKart(game, addon, box, exe), "Mario Kart's sounds are made");
+                foreach (var what in new[] { Sounds.Invite, Sounds.Online, Sounds.Opened, Sounds.Request, Sounds.Message, Sounds.Select, Sounds.Back })
+                {
+                    string file = Sounds.Find(box, Sounds.Kart(what));
+                    var (long_, peak) = file.Length > 0 ? Look(file) : default;
+                    Check(file == Path.Combine(box, "kart", "sounds", what + ".wav") && long_ is > .1 and < 2 && peak is > 9000 and < 20000, "Mario Kart " + what + ": " + long_.ToString("0.00") + " s, loudest " + peak);
+                }
+                Directory.Delete(Path.Combine(box, "kart"), true);
+            }
+
             if (!File.Exists(Path.Combine(game, "dump", "modules", "romfs.cfg"))) { Console.WriteLine("sounds of a real game: not tested, no game is set up in that folder"); return _bad; }
             var clock = System.Diagnostics.Stopwatch.StartNew();
             Check(Sounds.Make(game, addon, box, ""), "Smash's sounds are made (" + clock.Elapsed.TotalSeconds.ToString("0.0") + " s)");

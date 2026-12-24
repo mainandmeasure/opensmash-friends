@@ -459,7 +459,7 @@ namespace OpenSmash.Launcher
         async void Sure(string text, Action yes) { if ((await Ask(new FriendsAsk { Text = text })).Yes) { yes(); Show(); } }
 
         static string Short(FriendRow f) => f.Pending ? "Request sent" : f.Unread > 0 ? f.Unread + (f.Unread == 1 ? " new message" : " new messages")
-            : f.State.StartsWith("HOST") ? "In a lobby" : f.Game.Length > 0 ? f.Game : f.Place == 3 ? "Offline" : f.Place == 2 ? "Away" : "Online";
+            : f.State.StartsWith("HOST") ? "In a lobby" : f.Doing == "In Mario Kart" ? f.Doing : f.Game.Length > 0 ? f.Game : f.Place == 3 ? "Offline" : f.Place == 2 ? "Away" : "Online";
 
         List<Tile> Tiles()
         {
@@ -799,6 +799,7 @@ namespace OpenSmash.Launcher
                     Add("chat", "Chat on Screen", !v.GameChat ? "Off" : _host.ChatStays ? "Stays" : "Fades", "How messages show over the game", "\uE8BD", () => Go("chat"));
                     Switch("sound", "Sounds", "For messages, invites and calls", v.Sound, "\uE767");
                     Switch("onlinenotes", "Online Alerts", "A small note when a friend does", v.OnlineNotes, "\uEA8F");
+                    Switch("kartnotes", "Mario Kart notices", "When a friend opens a private room", v.KartNotes, "\uEA8F");
                     Switch("tellgame", "Show My Game", "Friends see which other Steam game you play", v.TellGame, "\uE7FC");
                     Switch("discordcard", "Show on Discord", "Private lobbies, with Ask to Join. You say who comes in", v.Discord, "\uE774");
                     Switch("ports", "Open Ports", "UDP 39420 and 39421 in the router, by itself", v.Ports, "\uE968");

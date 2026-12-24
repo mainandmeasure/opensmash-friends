@@ -226,6 +226,7 @@ namespace OpenSmash.Launcher
                 new("fr:gamechat", "MESSAGES IN THE GAME", "They show over the match. ENTER writes one", v.GameChat),
                 new("fr:sound", "SOUNDS", "For messages, invites and calls", v.Sound),
                 new("fr:onlinenotes", "WHO COMES ONLINE", "A notification when a friend comes online", v.OnlineNotes),
+                new("fr:kartnotes", "Mario Kart notices", "When a friend opens a private room", v.KartNotes),
                 new("fr:ports", "ROUTER PORTS", RouterStatus(v), v.Ports),
                 new("fr:tray", "KEEP RUNNING", "Friends stays by the clock when the launcher closes", v.Tray),
                 new("fr:mods", "MOD FIGHTERS", "HewDraw Remix in the private lobbies you host", v.Mods),
@@ -239,9 +240,11 @@ namespace OpenSmash.Launcher
 
         void AllSwitches(Graphics g, FriendsView v, float x, float y, float w)
         {
-            float s = _s, half = (w - 12 * s) / 2, h = ListH * s / 8;
+            float s = _s, half = (w - 12 * s) / 2, h = ListH * s;
             var all = Switches(v);
-            for (int i = 0; i < all.Count; i++) Line(g, all[i], x + (i / 8) * (half + 12 * s), y + (i % 8) * h, half, h - 5 * s);
+            int rows = Math.Max(8, (all.Count + 1) / 2);
+            h /= rows;
+            for (int i = 0; i < all.Count; i++) Line(g, all[i], x + (i / rows) * (half + 12 * s), y + (i % rows) * h, half, h - 5 * s);
             y += ListH * s + 6 * s;
             var acts = new[] { ("fr:update", v.UpdateTo.Length > 0 ? "UPDATE TO " + v.UpdateTo : "CHECK UPDATES"), ("fr:test", "TEST PORTS"), ("fr:soundtest", "TEST SOUNDS"), ("fr:export", "COPY LIST"), ("fr:import", "PASTE LIST"), ("fr:refresh", "REFRESH"), ("fr:reportcopy", "COPY REPORT"), ("fr:bugform", "REPORT A BUG") };
             float bw = (w - 10 * s * (acts.Length - 1)) / acts.Length;

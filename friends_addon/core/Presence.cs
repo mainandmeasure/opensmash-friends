@@ -119,6 +119,21 @@ namespace OpenSmash.FriendsCore
             finally { _sent.TryRemove(id, out _); }
         }
 
+        // A legacy peer ignores unknown words. Require fresh evidence of life before reporting old.
+        public async Task<string> KartAsync(IPEndPoint to, string invite, Func<bool> still, int waitMs = 700)
+        {
+            if (!still()) return "refused";
+            var before = SeenAt(to.Address);
+            Send(to, "ping " + Says(to.Address));
+            string check = await TellAsync(to, "kartcheck", "1", still, 3, waitMs);
+            if (!still()) return "refused";
+            if (check != "kart1") return check == "" ? SeenAt(to.Address) != before ? "old" : "noanswer" : "refused";
+            return await TellAsync(to, "kart", invite, still, 5, waitMs) switch
+            {
+                "shown" => "shown", "waiting" or "sent" or "again" => "sent", "" => "noanswer", _ => "refused"
+            };
+        }
+
         public void Answer(Word word, string what) => Send(word.From, "got " + word.Id + " " + what, 3);
 
         // ---- a running call's sound: "OSFV", the call's number (8 bytes), then VoiceCodec's packet
@@ -215,7 +230,7 @@ namespace OpenSmash.FriendsCore
             if (words[1] == "got") { if (_sent.TryGetValue(words[2], out var said) && said.Ip.Equals(from.Address)) said.Answer.TrySetResult(words[3]); return; }
             if (_sent.ContainsKey(words[2])) return;   // (this PC's own words, sent back by the router to its own address: a friend behind the same one)
             bool meet = words[1] is "add" or "in" or "plays" or "move" || friend && (words[1] is "key" or "who" or "know" or "meet");
-            bool picture = friend && (words[1] is "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "own" or "ses" or "bug");
+            bool picture = friend && (words[1] is "kart" or "kartstate" or "kartcheck" or "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "own" or "ses" or "bug");
             if (!meet && !picture && !(friend && words[1] is "msg" or "call" or "yes" or "no" or "bye" or "typing")) return;
             string text;
             try { text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(words[3])); } catch (Exception e) when (e is FormatException or ArgumentException) { return; }

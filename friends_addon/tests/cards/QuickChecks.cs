@@ -16,6 +16,7 @@ public static class QuickChecks
     public class Host : DispatchProxy
     {
         public bool Mic = true, Funny = true, Discord = true;
+        public bool Arrives = true;
         public int Volume = 100, Asked;
         public readonly List<string> Invited = new();
         public List<(string, string, bool)> Friends = new() { ("Kim", "In a Battle Arena", true), ("Sam", "Online", false), ("Alexandra the Great", "Playing Mario Kart World", false) };
@@ -28,7 +29,7 @@ public static class QuickChecks
                 case "QuickVolume": Volume = (int)a![0]!; Asked++; break;
                 case "QuickFunny": Funny = (bool)a![0]!; Asked++; break;
                 case "QuickDiscord": Discord = (bool)a![0]!; Asked++; break;
-                case "QuickInvite": Invited.Add((string)a![0]!); break;
+                case "QuickInvite": Invited.Add((string)a![0]!); return System.Threading.Tasks.Task.FromResult(Arrives);
                 case "get_QuickButton": return "+";
                 case "get_QuickLabels": return false;
             }
@@ -65,6 +66,11 @@ public static class QuickChecks
         Press("Yes"); check(People(), "Play Together shows the friends");
         Press("Yes"); check(host.Invited.Count == 0, "Who is here already is not invited");
         Press("Down Yes Yes Yes"); check(host.Invited.SequenceEqual(new[] { "Sam" }), "One invite, however often it is pressed");
+        host.Arrives = false; Press("Down Yes Yes"); check(host.Invited.Count == 3, "An invite that did not arrive can be pressed again"); host.Arrives = true;
+        host.Friends.Insert(0, ("Zoe", "Online", false)); Press("Yes"); check(host.Invited.Count == 4 && host.Invited[3].StartsWith("Alex"), "Somebody comes: the chosen friend stays the chosen one");
+        host.Friends.RemoveAt(3); Press("Up Down"); Press("Up"); host.Friends.RemoveAt(1); host.Invited.Clear();
+        host.Friends.Clear(); host.Friends.Add(("Bo", "Online", false)); Press("Yes"); check(host.Invited.Count == 0, "The chosen friend is gone: nobody else gets the invite");
+        Press("Yes"); check(host.Invited.SequenceEqual(new[] { "Bo" }), "The next press is for the one who is shown now");
         Press("Left"); check(!People(), "Left goes back");
         host.Friends.Clear(); Press("Yes Down Yes"); check(!People(), "Nobody online: a press goes back");
         check(!Press("Back"), "Back closes it");

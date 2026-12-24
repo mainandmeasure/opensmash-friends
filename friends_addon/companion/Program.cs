@@ -223,8 +223,8 @@ namespace OpenSmash.Launcher
             get
             {
                 var names = View.GroupOn ? View.GroupNames.Split(", ", StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>();
-                bool mic = _voice is { } v ? !v.Muted && _engine.Data.AutoVoice : !_engine.Data.LobbyMuted && _engine.Data.AutoVoice;
-                return new QuickState(mic, Voice.Tuned.Speakers, Voice.Tuned.Funny != VoiceFx.Off, _engine.Data.DiscordMic == DiscordMute.Off,
+                bool mic = _voice is { } v ? !v.Muted : !_engine.Data.LobbyMuted && _engine.Data.AutoVoice;
+                return new QuickState(mic, Voice.Tuned.Speakers, Voice.Tuned.Funny != VoiceFx.Off, DiscordNow() == DiscordMute.Off,
                     View.Friends.Where(f => !f.Pending && (f.Up || names.Contains(f.Name))).Select(f => (f.Name, NativeMenu.Short(f), names.Contains(f.Name))).OrderByDescending(f => f.Item3).ToList());
             }
         }
@@ -237,7 +237,14 @@ namespace OpenSmash.Launcher
         void IQuickHost.QuickVolume(int percent) => Tuned(Voice.Tuned with { Speakers = percent });
         void IQuickHost.QuickFunny(bool on) => Tuned(Voice.Tuned with { Funny = on ? VoiceFx.All : VoiceFx.Off });
         void IQuickHost.QuickDiscord(bool hears) => Send(new FriendsCommand { Op = "discordmic", Note = hears ? DiscordMute.Off : DiscordMute.Auto });
-        void IQuickHost.QuickInvite(string friend) => Send(new FriendsCommand { Op = "say", Name = friend, Note = Engine.ComePlay });
+        async Task<bool> IQuickHost.QuickInvite(string friend)
+        {
+            ChatLine? Last() => _engine.Talk.Chat(friend).LastOrDefault(l => l.Mine);
+            var before = Last();
+            try { await _engine.Do(new FriendsCommand { Op = "say", Name = friend, Note = Engine.ComePlay }, this); }
+            catch (Exception e) when (e is not OutOfMemoryException) { Broke(e, "Friends"); return false; }
+            return Last() is { State: "" } line && line != before;
+        }
         string IQuickHost.QuickButton { get { if (Environment.TickCount64 >= _padAt) { _padAt = Environment.TickCount64 + 5000; _pad = Pad(); _padLabels = Regex.IsMatch(GameStart.Setting(_root, "controllers.ini"), @"^layout[ \t]*=[ \t]*labels", RegexOptions.Multiline | RegexOptions.IgnoreCase); } return GameHud.PlusOf(_pad); } }
         bool IQuickHost.QuickLabels => _padLabels;
         long _padAt;

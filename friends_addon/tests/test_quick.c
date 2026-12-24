@@ -57,6 +57,19 @@ int main(void) {
     go(0, 0, 0, 0, 20); go(0, START, 0, 0, 2100); mem.close++; go(0, 0, 0, 0, 20); CHECK(!(mem.open & 1), "the companion closes it");
     go(0, 0, 0, 0, 20); go(0, START, 0, 0, 2100); go(0, 0, 0, 0, 20); mem.labels = 1; go(0, Q_SOUTH, 0, 0, 8);
     CHECK(last() == QE_YES && (mem.open & 1), "letters: A is at the bottom");
+    go(0, Q_EAST, 0, 0, 8); go(0, 0, 0, 0, 20); mem.close++; go(0, 0, 0, 0, 20); mem.labels = 0;
+    /* what is pressed anew after it closed counts at once; what was held then does not */
+    go(0, START, 0, 0, 2100); go(0, 0, 0, 0, 20); go(0, Q_SOUTH, 0, 0, 8);
+    o = go(0, Q_SOUTH | X, 25000, 0, 8); CHECK(o.buttons == X && o.axis[0] == 25000, "closed with B: the next button and the stick are the game's at once, that B is not");
+    go(0, 0, 0, 0, 20); n = mem.events; go(0, START, 25000, 0, 2100); go(0, START, 25000, 0, 900);
+    CHECK((mem.open & 1) && mem.events == n, "opened while running: the stick held since before chooses nothing");
+    go(0, 0, 0, 0, 20); go(0, 0, 25000, 0, 20); CHECK(mem.events == n + 1 && last() == QE_RIGHT, "after a rest it does");
+    mem.close++; go(0, 0, 25000, 0, 8); CHECK(go(0, 0, 25000, 0, 8).axis[0] == 0 && go(0, 0, 25000, 0, 700).axis[0] == 25000, "a stick held as it closes is the game's a moment later");
+    go(0, 0, 0, 0, 20);
+    /* two short presses */
+    go(0, START, 0, 0, 100); go(0, 0, 0, 0, 40);
+    CHECK(go(0, START, 0, 0, 40).buttons == 0 && go(0, 0, 0, 0, 8).buttons == START, "pressed twice quickly: the game gets both");
+    go(0, 0, 0, 0, 100); go(0, START, 0, 0, 2100); go(0, 0, 0, 0, 20);
     /* the companion ends while it is open */
     now += 3500; QuickRaw z = {0}; quick_step(&quick.pad[0], z, now); quick_step(&quick.pad[0], z, now);
     CHECK(!(mem.open & 1), "the companion is gone: closed");

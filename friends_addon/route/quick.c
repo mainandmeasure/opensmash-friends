@@ -10,7 +10,7 @@
 enum { Q_BUTTONS = 26, Q_AXES = 6, Q_PADS = 8, Q_EVENTS = 32 };
 enum { Q_SOUTH = 1, Q_EAST = 2, Q_START = 1 << 6, Q_UP = 1 << 11, Q_DOWN = 1 << 12, Q_LEFT = 1 << 13, Q_RIGHT = 1 << 14 };
 enum { QE_UP = 1, QE_DOWN, QE_LEFT, QE_RIGHT, QE_YES, QE_BACK };
-enum { Q_HOLD_MS = 2000, Q_TAP_MS = 80, Q_IDLE_MS = 15000, Q_AGAIN_MS = 380, Q_NEXT_MS = 130, Q_FAR = 18000, Q_NEAR = 9000 };
+enum { Q_HOLD_MS = 2000, Q_TAP_MS = 80, Q_IDLE_MS = 15000, Q_AGAIN_MS = 380, Q_NEXT_MS = 130, Q_FAR = 18000, Q_NEAR = 9000, Q_STICK_MS = 600, Q_GAP_MS = 20 };
 
 typedef struct QuickShared {
     char mark[4];               /* "OSQ1" */
@@ -25,13 +25,14 @@ typedef struct QuickShared {
 } QuickShared;
 
 typedef struct QuickRaw { uint32_t buttons; int axis[Q_AXES]; } QuickRaw;
-typedef struct QuickPad { void *pad; int state; uint32_t at; } QuickPad;
-enum { QS_IDLE, QS_HELD, QS_THROUGH, QS_TAP, QS_EMPTY };
+typedef struct QuickPad { void *pad; int state; uint32_t at, eat, sticks; } QuickPad;   /* eat: held as the menu closed, not the game's until let go; sticks: since when they are not either */
+enum { QS_IDLE, QS_HELD, QS_THROUGH, QS_TAP };
 static struct {
     QuickShared *shared;
     QuickPad pad[Q_PADS], *owner;
     uint32_t was, moved, again;   /* the owner's buttons of the last look; its last event; when a held direction counts again */
     LONG close;
+    int rest;                     /* a direction held since before it opened chooses nothing */
 } quick;
 
 static void quick_event(int what, uint32_t now) {
@@ -41,9 +42,10 @@ static void quick_event(int what, uint32_t now) {
     InterlockedIncrement(&s->events);
     quick.moved = now;
 }
-static void quick_shut(QuickPad *p, uint32_t now) {
+static int quick_far(const QuickRaw *r) { return r->axis[0] > Q_NEAR || r->axis[0] < -Q_NEAR || r->axis[1] > Q_NEAR || r->axis[1] < -Q_NEAR; }
+static void quick_shut(QuickPad *p, const QuickRaw *raw, uint32_t now) {
     if (quick.shared->open & 1) InterlockedIncrement(&quick.shared->open);
-    if (p) { p->state = QS_EMPTY; p->at = now; }
+    if (p) { p->state = QS_IDLE; p->eat = raw->buttons; p->sticks = quick_far(raw) ? now | 1 : 0; }
     quick.owner = NULL;
 }
 
@@ -52,6 +54,12 @@ static QuickRaw quick_step(QuickPad *p, QuickRaw raw, uint32_t now) {
     static const QuickRaw none = {0};
     QuickShared *s = quick.shared;
     int there = (int32_t)(now - (uint32_t)s->there_at) < 3000 && s->there_at;
+    if (quick.owner != p) {
+        p->eat &= raw.buttons;
+        raw.buttons &= ~p->eat;
+        if (p->sticks && (!quick_far(&raw) || now - p->sticks > Q_STICK_MS)) p->sticks = 0;
+        if (p->sticks) raw.axis[0] = raw.axis[1] = 0;
+    }
     int start = !!(raw.buttons & Q_START), others = !!(raw.buttons & ~(uint32_t)Q_START);
     QuickRaw out = raw;
     if (quick.owner == p) {
@@ -59,27 +67,24 @@ static QuickRaw quick_step(QuickPad *p, QuickRaw raw, uint32_t now) {
         int x = raw.axis[0], y = raw.axis[1], ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
         int far_ = quick.was & (Q_UP | Q_DOWN | Q_LEFT | Q_RIGHT) ? Q_NEAR : Q_FAR;
         if (!(b & (Q_UP | Q_DOWN | Q_LEFT | Q_RIGHT)) && (ax > far_ || ay > far_)) b |= ax > ay ? x < 0 ? Q_LEFT : Q_RIGHT : y < 0 ? Q_UP : Q_DOWN;
+        if (quick.rest) { if (quick_far(&raw) || b & (Q_UP | Q_DOWN | Q_LEFT | Q_RIGHT)) b &= ~(uint32_t)(Q_UP | Q_DOWN | Q_LEFT | Q_RIGHT); else quick.rest = 0; }
         uint32_t fresh = b & ~quick.was, ways = b & (Q_UP | Q_DOWN | Q_LEFT | Q_RIGHT);
         int again = ways && !(fresh & ways) && (int32_t)(now - quick.again) >= 0;
         if (fresh & ways) quick.again = now + Q_AGAIN_MS; else if (again) quick.again = now + Q_NEXT_MS;
         uint32_t go = again ? ways : fresh & ways;
         quick.was = b;
-        if (!there || s->close != quick.close || now - quick.moved > Q_IDLE_MS) quick_shut(p, now);
-        else if (fresh & (Q_START | (s->labels ? Q_EAST : Q_SOUTH))) { quick_event(QE_BACK, now); quick_shut(p, now); }
+        if (!there || s->close != quick.close || now - quick.moved > Q_IDLE_MS) quick_shut(p, &raw, now);
+        else if (fresh & (Q_START | (s->labels ? Q_EAST : Q_SOUTH))) { quick_event(QE_BACK, now); quick_shut(p, &raw, now); }
         else if (fresh & (s->labels ? Q_SOUTH : Q_EAST)) quick_event(QE_YES, now);
         else if (go) quick_event(go & Q_UP ? QE_UP : go & Q_DOWN ? QE_DOWN : go & Q_LEFT ? QE_LEFT : QE_RIGHT, now);
         return none;
     }
     switch (p->state) {
-    case QS_EMPTY:   /* (what closed the menu is not the game's either) */
-        if ((raw.buttons || raw.axis[0] > Q_NEAR || raw.axis[0] < -Q_NEAR || raw.axis[1] > Q_NEAR || raw.axis[1] < -Q_NEAR) && now - p->at < 3000) return none;
-        p->state = start ? QS_THROUGH : QS_IDLE;
-        break;
     case QS_THROUGH:
         if (!start) p->state = QS_IDLE;
         break;
     case QS_TAP:
-        if (now - p->at < Q_TAP_MS) { out.buttons |= Q_START; break; }
+        if (now - p->at < (start ? (uint32_t)Q_GAP_MS : Q_TAP_MS)) { out.buttons |= Q_START; break; }
         p->state = QS_IDLE;   /* fall through */
     case QS_IDLE:
         if (!start) break;
@@ -94,7 +99,7 @@ static QuickRaw quick_step(QuickPad *p, QuickRaw raw, uint32_t now) {
         if (!start) { p->state = QS_TAP; p->at = now; out.buttons |= Q_START; }
         else if (others || !there) p->state = QS_THROUGH;
         else {
-            quick.owner = p; quick.was = Q_START; quick.moved = now; quick.close = s->close;
+            quick.owner = p; quick.was = Q_START; quick.rest = 1; quick.moved = now; quick.close = s->close;
             InterlockedIncrement(&s->open);
             return none;
         }
@@ -160,7 +165,7 @@ static DWORD WINAPI quick_watch(void *user) {
         AcquireSRWLockExclusive(&quick_lock);
         uint32_t now = (uint32_t)GetTickCount64();
         if (held && held == was && now - (uint32_t)held > Q_HOLD_MS + 1000) { quick.shared->held_since = 0; memset(quick.pad, 0, sizeof quick.pad); quick.owner = NULL; }
-        if (quick.owner && now - quick.moved > Q_IDLE_MS + 1000) { quick_shut(NULL, now); memset(quick.pad, 0, sizeof quick.pad); }
+        if (quick.owner && now - quick.moved > Q_IDLE_MS + 1000) { quick_shut(NULL, NULL, now); memset(quick.pad, 0, sizeof quick.pad); }
         ReleaseSRWLockExclusive(&quick_lock);
         was = held;
     }

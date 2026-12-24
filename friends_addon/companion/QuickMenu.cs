@@ -21,7 +21,8 @@ namespace OpenSmash.Launcher
         void QuickVolume(int percent);
         void QuickFunny(bool on);
         void QuickDiscord(bool hears);
-        void QuickInvite(string friend);
+        /// <summary>true: their PC has it</summary>
+        Task<bool> QuickInvite(string friend);
         /// <summary>what is on the Start button of the controller that plays</summary>
         string QuickButton { get; }
         /// <summary>the game takes the letters of the buttons, not their places</summary>
@@ -36,7 +37,8 @@ namespace OpenSmash.Launcher
         public const int Mic = 0, Volume = 1, Funny = 2, Discord = 3, People = 4, Count = 5, Seen = 5;
         public static readonly int[] Steps = { 0, 40, 70, 100, 150, 200 };
         readonly IQuickHost _host;
-        readonly HashSet<string> _sent = new();
+        readonly Dictionary<string, bool> _sent = new();   // (false: on its way)
+        string _who = "";                                  // the friend who is shown as chosen: the list changes under the menu
         public int At { get; private set; }
         public bool InPeople { get; private set; }
         /// <summary>a match is on: nobody is invited out of one</summary>
@@ -47,7 +49,28 @@ namespace OpenSmash.Launcher
 
         public QuickRows(IQuickHost host) { _host = host; }
         public void Open() { (At, Person, First, InPeople) = (0, 0, 0, false); _sent.Clear(); }
-        public bool Sent(string friend) => _sent.Contains(friend);
+        /// <summary>null: not invited; false: on its way; true: it arrived</summary>
+        public bool? Sent(string friend) => _sent.TryGetValue(friend, out var there) ? there : null;
+        async void Invite(string friend)
+        {
+            _sent[friend] = false;
+            bool there = false;
+            try { there = await _host.QuickInvite(friend); } catch (Exception e) when (e is InvalidOperationException or IOException) { }
+            if (!_sent.ContainsKey(friend)) return;   // (the menu was opened anew)
+            if (there) _sent[friend] = true; else _sent.Remove(friend);
+        }
+        /// <summary>the chosen friend stays the chosen one when others come and go; false: that one is gone, and another is shown</summary>
+        public bool Follow(QuickState now)
+        {
+            if (!InPeople) return true;
+            int at = -1, n = now.Friends.Count;
+            for (int i = 0; i < n && at < 0; i++) if (now.Friends[i].Name == _who) at = i;
+            Person = at >= 0 ? at : Math.Clamp(Person, 0, Math.Max(0, n - 1));
+            First = Math.Clamp(First, Math.Max(0, Person - Seen + 1), Person);
+            bool same = at >= 0 || _who == "";
+            _who = n > 0 ? now.Friends[Person].Name : "";
+            return same;
+        }
         public static int Bars(int percent) { int best = 0; for (int i = 1; i < Steps.Length; i++) if (Math.Abs(Steps[i] - percent) < Math.Abs(Steps[best] - percent)) best = i; return best; }
 
         /// <summary>false: the menu closes</summary>
@@ -57,11 +80,12 @@ namespace OpenSmash.Launcher
             if (InPeople)
             {
                 int n = now.Friends.Count;
-                Person = Math.Clamp(Person, 0, Math.Max(0, n - 1));
+                bool same = Follow(now);
                 if (key == QuickKey.Left || key == QuickKey.Yes && n == 0) InPeople = false;
                 else if (key == QuickKey.Up && Person > 0) Person--;
                 else if (key == QuickKey.Down && Person < n - 1) Person++;
-                else if (key == QuickKey.Yes && now.Friends[Person] is { Here: false } f && _sent.Add(f.Name)) _host.QuickInvite(f.Name);
+                else if (key == QuickKey.Yes && now.Friends[Person] is { Here: false } f && same && Sent(f.Name) == null) Invite(f.Name);
+                if (n > 0) _who = now.Friends[Person].Name;
                 First = Math.Clamp(First, Math.Max(0, Person - Seen + 1), Person);
                 return key != QuickKey.Back;
             }
@@ -80,7 +104,7 @@ namespace OpenSmash.Launcher
                         int step = Bars(now.Volume), next = Math.Clamp(step + (louder ? 1 : -1), 0, Steps.Length - 1);
                         if (next != step) _host.QuickVolume(Steps[next]);
                     }
-                    else if (At == People && key != QuickKey.Left && !Match) (InPeople, Person, First) = (true, 0, 0);
+                    else if (At == People && key != QuickKey.Left && !Match) (InPeople, Person, First, _who) = (true, 0, 0, now.Friends.Count > 0 ? now.Friends[0].Name : "");
                     break;
             }
             return true;
@@ -220,6 +244,7 @@ namespace OpenSmash.Launcher
             var s = _host.Quick;
             Pictures(s, match);
             _rows.Match = match;
+            _rows.Follow(s);
             int from = to.Count;
             void Put(int image, float x, float y, float wide, float high, uint colour = 0xffffffff, float alpha = 1) => to.Add(HudSprite.Still(image, x, y, wide, high, colour, alpha));
             Put(-1, X, 72, Wide, 650, 0xff0c0a0a, .94f);
@@ -234,7 +259,7 @@ namespace OpenSmash.Launcher
                 for (int i = _rows.First; i < Math.Min(s.Friends.Count, _rows.First + QuickRows.Seen); i++, y -= Step)
                 {
                     var (name, line, here) = s.Friends[i];
-                    string now = here ? "here with you" : _rows.Sent(name) ? "Invited!" : i == _rows.Person ? "Press A to invite" : line;
+                    string now = here ? "here with you" : _rows.Sent(name) is { } there ? there ? "Invited!" : "Inviting..." : i == _rows.Person ? "Press A to invite" : line;
                     int slot = Name + i % QuickRows.Seen;
                     Need(slot, name + "|" + now, () => Words(here ? "\uE73E" : "\uE77B", name, now));
                     if (i == _rows.Person) Chosen(y);

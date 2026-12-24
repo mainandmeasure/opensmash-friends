@@ -29,8 +29,8 @@ $app = Join-Path $addon 'app\OpenSmash.Friends.exe'
 if (Test-Path $app) { try { $q = Start-Process $app "--quit --root `"$root`"" -PassThru; if (-not $q.WaitForExit(25000)) { $q.Kill() } } catch { } }
 foreach ($p in Get-Process OpenSmash.Friends -ErrorAction SilentlyContinue) { if ($p.Path -and $p.Path.StartsWith("$addon\app\", 'OrdinalIgnoreCase')) { try { $p.Kill(); if (-not $p.WaitForExit(5000)) { throw 'it goes on' } } catch { $left += 'Friends itself did not close: quit it from its icon near the clock.' } } }
 if (-not $KeepShortcut) {
-    . "$addon\window.ps1"
-    $rules = Remove-FriendsRules $addon
+    # (a damaged folder must not stop the rest: then only the rules are left, and it is said)
+    $rules = try { . "$addon\window.ps1"; Remove-FriendsRules $addon } catch { 'failed' }
     if ($rules -eq 'skipped') { 'The Friends firewall rules were left in place.' }
     elseif ($rules -ne 'ready') { $left += 'Could not remove the Friends firewall rules. Check Windows Firewall.' }
     Set-Content (Join-Path $addon 'restored.txt') 'Restore.cmd was run: the Steam entry, if it is still there, opens the official launcher.'

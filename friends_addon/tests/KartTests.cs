@@ -99,7 +99,8 @@ static class KartTests
             Check(k.Notice("test"), "notice allowed after ten minutes");
             bool Valid(string text) => k.ValidInvite(text, out _, out _);
             Check(Valid($"{now+900}|tag|host.test|1.0.0") && !Valid($"{now}|tag|host.test|1.0.0") &&
-                !Valid($"{now+901}|tag|host.test|1.0.0"), "invite lifetime");
+                !Valid($"{now+1201}|tag|host.test|1.0.0"), "invite lifetime");
+            Check(k.ValidInvite($"{now+960}|tag|host.test|1.0.0", out long until, out _) && until == now + 900, "a clock that is ahead");
             foreach (string bad in new[] { "a|b|host.test|1.0.0", "a\n|host.test|1.0.0", "a|https://host.test|1.0.0",
                 $"a|{IPAddress.Loopback}|1.0.0", "a|host.test|bad", new string('x',33)+"|host.test|1.0.0" })
                 Check(!Valid($"{now+1}|{bad}"), "reject malformed invite");

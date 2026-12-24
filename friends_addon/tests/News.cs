@@ -22,7 +22,7 @@ static class NewsTests
     internal sealed class Shell : IFriendsShell
     {
         public readonly List<string> Got = new(); public string Copied = "";
-        public bool KartNotice(string f, string id, int seconds, Action join) { Got.Add(id); return true; }
+        public bool KartNotice(string f, string id, int seconds, Action<bool> answer) { Got.Add(id); return true; }
         public void Added(string f, string c) => Got.Add("added " + f);
         public void AsksReport(string f, string c) { } public void EndReport(string f) { } public (string, bool, bool) Health() => ("none", true, true); public void OpenVoice() { } public void CopyPrivate(string t) => Copied = t;
         public void OpenChat(string f) { } public void Asks(string a, string b, string c, string d, string e, string f, string g) => Got.Add("asks " + d); public void Renamed(string a, string b) { } public void EndAsk(string s) { } public void CloseChat(string f) { }

@@ -144,7 +144,7 @@ public sealed class Kart(string folder, Func<long> clock)
         var rows = new StringBuilder();
         int size = 32;
         var ids = new HashSet<string>();
-        foreach (var (f, up) in list)
+        foreach (var (f, up) in list.OrderByDescending(x => x.Reachable))   // (the game shows 64)
         {
             ids.Add(f.KartId);
             var p = State(f.Code);
@@ -180,6 +180,7 @@ public sealed class Kart(string folder, Func<long> clock)
         Add(invites, new Entry(f.KartId, end, $"invite={f.KartId}|{end}|{Clean(name)}|{server}|{version}|{Clean(f.Name)}\n"));
         Flush();
     }
+    public void Dismiss(Friend f, long end) => invites.RemoveAll(x => x.Id == f.KartId && x.End == end);
     void Flush()
     {
         if (!Running) return;
@@ -198,8 +199,10 @@ public sealed class Kart(string folder, Func<long> clock)
     {
         a = text.Split('|');
         end = 0;
-        return a.Length == 4 && a[0].Length <= 12 && a[0].All(char.IsAsciiDigit) && long.TryParse(a[0], out end)
-            && end > Now && end <= Now + 900 && Clean(a[1]) == a[1] && Host(a[2]) && Version(a[3]);
+        // (two PCs' clocks differ: five minutes ahead is taken, and counts as fifteen minutes from now)
+        if (a.Length != 4 || a[0].Length > 12 || !a[0].All(char.IsAsciiDigit) || !long.TryParse(a[0], out end) || end <= Now || end > Now + 1200) return false;
+        end = Math.Min(end, Now + 900);
+        return Clean(a[1]) == a[1] && Host(a[2]) && Version(a[3]);
     }
 }
 
@@ -329,9 +332,10 @@ public sealed partial class Engine
                     {
                         string id = "kart " + f.KartId + w.Id;
                         _kartCards[id] = (f, code, end);
-                        bool shown = _shell.KartNotice(f.Name, id, (int)Math.Clamp(end - _kart.Now, 1, 30), () =>
+                        bool shown = _shell.KartNotice(f.Name, id, (int)Math.Clamp(end - _kart.Now, 1, 30), join =>
                         {
-                            if (_kartCards.Remove(id) && Allowed(f, code) && _kart.Now < end && !Playing() && _kart.ReadGame() == null)
+                            if (!join) { _kartCards.Remove(id); _kart.Dismiss(f, end); }   // (not once more when the game starts)
+                            else if (_kartCards.Remove(id) && Allowed(f, code) && _kart.Now < end && !Playing() && _kart.ReadGame() == null)
                                 _shell.StartKart(Data.KartExe);
                         });
                         if (shown) what = Presence.Shown;

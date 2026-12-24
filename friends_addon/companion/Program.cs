@@ -742,13 +742,13 @@ namespace OpenSmash.Launcher
             Card("kart none", "Mario Kart World", "is not known here yet", "Start it once with the friends mod, then press JOIN again", "OK", "CLOSE", Green, "", 12, _ => { }, open: false, ownOnly: true);
         }
 
-        public bool KartNotice(string friend, string id, int seconds, Action? join)
+        public bool KartNotice(string friend, string id, int seconds, Action<bool>? answer)
         {
             if (Quiet) return false;
-            bool invite = join != null;
+            bool invite = answer != null;
             Card(id, friend, invite ? "invites you to Mario Kart World" : "opened a room in Mario Kart", "",
                 invite ? "JOIN" : "MESSAGE", invite ? "NOT NOW" : "CLOSE", Green, Sounds.Kart(invite ? Sounds.Invite : Sounds.Opened),
-                seconds, word => { if (word == "yes") { if (join != null) join(); else OpenChat(friend); } },
+                seconds, word => { if (answer != null) { if (word is "yes" or "no") answer(word == "yes"); } else if (word == "yes") OpenChat(friend); },
                 Face(friend), open: false, ownOnly: true);
             return _cards.ContainsKey(id);
         }

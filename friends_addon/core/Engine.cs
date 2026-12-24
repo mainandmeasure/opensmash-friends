@@ -45,7 +45,7 @@ namespace OpenSmash.FriendsCore
         void Open(string url);
         void Notify(Invite invite);
         void StartKart(string exe) { }
-        bool KartNotice(string friend, string id, int seconds, Action join) => false;
+        bool KartNotice(string friend, string id, int seconds, Action<bool> answer) => false;
         void CameOnline(string friend);   // after some minutes offline
         void EndNotice(string id);
         void Listen(bool clipboard);

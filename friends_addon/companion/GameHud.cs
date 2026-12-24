@@ -171,6 +171,7 @@ namespace OpenSmash.Launcher
                 if (on) { _link.Listen(_mute.Panel == MutePanel.Ask ? Minus : 0); if (_mute.Panel != _shown) Slide(_mute.Panel); }
             }
             if (!on) { _shown = MutePanel.None; _panel.Clear(); _changed = true; return; }
+            Tell(game);
             if (Menu(game)) return;
             if (_panel.RemoveAll(s => s.Gone != 0 && unchecked((int)((uint)Environment.TickCount - s.Gone)) > 0) > 0) _changed = true;
             int phase = _link.Phase;
@@ -239,7 +240,7 @@ namespace OpenSmash.Launcher
             float held = _quick.Held;
             if (open)
             {
-                if (!_menuSeen) { _menu.Begin(); Learn(); }
+                if (!_menuSeen) { _menu.Begin(_link.Phase != 0); Learn(); }
                 _menu.Show(sprites, _link.Phase != 0);
             }
             else if (held > 0) _menu.Holding(sprites, held, 2000, _link.Phase != 0);
@@ -347,6 +348,45 @@ namespace OpenSmash.Launcher
         }
 
         // In from the right edge, and out there again. What it says can change while it stays.
+        // ---- notices, drawn by the game at the top right: in its menus and arenas. A new picture makes the game stand still for a
+        // moment, so none comes in a match: it waits until that is over, and is left out when it is old by then
+        const float BannerWide = 640, BannerHigh = 200, BannerX = 960 - BannerWide / 2 - 6, BannerY = 540 - BannerHigh / 2 - 14;
+        const int BannerMs = 5000, OldMs = 180000;
+        readonly List<(Func<Bitmap> Draw, Func<bool> Still, Action Sound, long At, int Game)> _notices = new();
+        long _noticeEnds;
+
+        /// <summary>false: this game's drawing cannot be reached, it is to be said in another way. still: whether it counts when its turn comes</summary>
+        public bool Notice(Func<Bitmap> draw, Func<bool> still, Action sound)
+        {
+            int game = _game();
+            if (game == 0 || !_link.Attach(game)) return false;
+            if (_notices.Count >= 4) _notices.RemoveAt(0);
+            _notices.Add((draw, still, sound, Environment.TickCount64, game));
+            return true;
+        }
+
+        void Tell(int game)
+        {
+            long now = Environment.TickCount64;
+            if (_link.Phase != 0) { if (_noticeEnds > now) { _noticeEnds = 0; if (_shown == MutePanel.None) { _panel.Clear(); _changed = true; } } return; }
+            if (_shown != MutePanel.None || _menuShown || now < _noticeEnds + 420) return;
+            _notices.RemoveAll(n => n.Game != game || now - n.At > OldMs || !n.Still());
+            if (_notices.Count == 0) return;
+            var next = _notices[0];
+            _notices.RemoveAt(0);
+            using (var b = next.Draw()) _link.Picture(PanelImage, b);
+            uint at = (uint)Environment.TickCount | 1;
+            float outside = 960 + BannerWide / 2 + 20;
+            var come = HudSprite.Still(PanelImage, BannerX, BannerY, BannerWide, BannerHigh);
+            (come.FromX, come.At, come.Ms, come.Gone) = (outside, at, 380, at + BannerMs);
+            var go = HudSprite.Still(PanelImage, BannerX, BannerY, BannerWide, BannerHigh);
+            (go.ToX, go.At, go.Ms, go.Shown, go.Gone) = (outside, at + BannerMs, 280, at + BannerMs, at + BannerMs + 300);
+            _panel = new() { come, go };
+            _noticeEnds = now + BannerMs + 300;
+            _changed = true;
+            next.Sound();
+        }
+
         void Slide(MutePanel to)
         {
             uint now = (uint)Environment.TickCount | 1;

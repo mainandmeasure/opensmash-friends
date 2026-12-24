@@ -16,6 +16,16 @@ namespace OpenSmash.Launcher
         public static RectangleF Yes(float s) => new(140 * s, 96 * s, 178 * s, 38 * s);
         public static RectangleF No(float s) => new(330 * s, 96 * s, 130 * s, 38 * s);
 
+        /// <summary>as the game shows it: a picture of 768 x 240 with the notice in the middle</summary>
+        public static Bitmap Picture(string who, string says, string extra, string button, string picture, string root)
+        {
+            var b = new Bitmap(HudLink.Wide, HudLink.High, PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(b);
+            g.TranslateTransform((HudLink.Wide - Wide * 1.5f) / 2, 6);
+            Draw(g, 1.5f, who, says, extra, button, "", picture, root);
+            return b;
+        }
+
         /// <summary>hotYes, hotNo: 0 to 1, the mouse is there; breath: 0 to 1; press: 1 or 2, the button that is held down</summary>
         public static void Draw(Graphics g, float s, string who, string says, string extra, string yes, string no, string picture, string root, float hotYes = 0, float hotNo = 0, float breath = 0, int press = 0)
         {
@@ -34,8 +44,10 @@ namespace OpenSmash.Launcher
             g.Restore(kept);
 
             float tx = 134 * s, w = W - tx - 18 * s;
+            float down = yes.Length == 0 ? (extra.Length > 0 ? 20 : 24) : 0;   // (no buttons: the words are in the middle)
             void Middle(string text, float size, bool bold, Color ink, float y, float high)
             {
+                y += down;
                 using var f = Theme.Body(size * s, bold);
                 float wide = Math.Min(w, FriendWords.Width(g, text, f) + 2 * s);
                 FriendWords.Label(g, text, f, ink, tx + (w - wide) / 2, y * s, high * s, wide + 2 * s);
@@ -43,7 +55,7 @@ namespace OpenSmash.Launcher
             using var small = Theme.Body(16.5f * s, true);
             bool two = extra.Length == 0 && FriendWords.Width(g, says, small) > w;
             Middle(who, 23, true, Look.Ink, extra.Length > 0 || two ? 12 : 18, 32);
-            if (two) FriendWords.Wrapped(g, says, small, Look.Soft, tx, 43 * s, 22 * s, w, 2);   // (a longer message)
+            if (two) FriendWords.Wrapped(g, says, small, Look.Soft, tx, (43 + down) * s, 22 * s, w, 2);   // (a longer message)
             else Middle(says, 17.5f, true, Look.Soft, extra.Length > 0 ? 43 : 53, 26);
             if (extra.Length > 0) Middle(extra, 13.5f, false, Look.Soft, 68, 20);
 
@@ -56,8 +68,10 @@ namespace OpenSmash.Launcher
                 using var f = Theme.Body(17 * s, true);
                 Theme.DrawText(g, label, f, main ? Color.White : Look.Ink, r.X, r.Y, r.Width, r.Height, StringAlignment.Center);
             }
-            Button(Yes(s), yes, true, hotYes, press == 1);
-            Button(No(s), no, false, hotNo, press == 2);
+            var first = Yes(s);
+            if (no.Length == 0) first.Width = No(s).Right - first.X;   // (one button: as wide as two)
+            if (yes.Length > 0) Button(first, yes, true, hotYes, press == 1);
+            if (no.Length > 0) Button(No(s), no, false, hotNo, press == 2);
         }
     }
 

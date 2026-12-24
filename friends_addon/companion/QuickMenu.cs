@@ -21,6 +21,9 @@ namespace OpenSmash.Launcher
         public int Level { get; init; } = -1;
         /// <summary>Discord hears this player; null: it is not open</summary>
         public bool? Discord { get; init; }
+        /// <summary>an invite that waits for an answer, and whose ("": none)</summary>
+        public string Invite { get; init; } = "";
+        public string InviteFrom { get; init; } = "";
         /// <summary>the friends this player does not want to hear now</summary>
         public IReadOnlyCollection<string> Silent { get; init; } = Array.Empty<string>();
     }
@@ -40,6 +43,8 @@ namespace OpenSmash.Launcher
         void QuickLook();
         /// <summary>true: their PC has it</summary>
         Task<bool> QuickInvite(string friend);
+        /// <summary>that invite: come, or not now</summary>
+        void QuickAnswer(string invite, bool yes);
         /// <summary>what is on the Start button of the controller that plays</summary>
         string QuickButton { get; }
         /// <summary>the game takes the letters of the buttons, not their places</summary>
@@ -79,7 +84,10 @@ namespace OpenSmash.Launcher
         }
 
         public QuickRows(IQuickHost host) { _host = host; }
-        public void Open() { Tick(true); (At, Person, First, InPeople) = (0, 0, 0, false); _sent.Clear(); _failed.Clear(); }
+        /// <summary>the menu was opened while an invite waits: it asks about that one first, and a press on A is a yes</summary>
+        public string Asked { get; private set; } = "";
+        public bool Declines { get; private set; }
+        public void Open() { Tick(true); (At, Person, First, InPeople, Declines) = (0, 0, 0, false, false); Asked = Match ? "" : _host.Quick.Invite; _sent.Clear(); _failed.Clear(); }
         public bool Failed(string friend) => _failed.Contains(friend);
         /// <summary>null: not invited; false: on its way; true: it arrived</summary>
         public bool? Sent(string friend) => _sent.TryGetValue(friend, out var there) ? there : null;
@@ -110,6 +118,13 @@ namespace OpenSmash.Launcher
         public bool Press(QuickKey key)
         {
             var now = _host.Quick;
+            if (Asked.Length > 0 && (Match || now.Invite != Asked)) { Asked = ""; return true; }   // (it ended meanwhile: the press was for it, and does nothing else)
+            if (Asked.Length > 0)
+            {
+                if (key is QuickKey.Up or QuickKey.Down) Declines = key == QuickKey.Down;
+                else if (key == QuickKey.Yes) { _host.QuickAnswer(Asked, !Declines); return false; }
+                return key != QuickKey.Back;
+            }
             if (InPeople)
             {
                 int n = now.Friends.Count;
@@ -259,7 +274,13 @@ namespace OpenSmash.Launcher
             Need(On, "on", () => Switch(true));
             Need(Off, "off", () => Switch(false));
             Need(Foot, "b" + button, () => Words("", button + " closes this", "", 26));
-            Need(People, "who", () => Words("", "Play Together", "", 44, true));
+            if (s.Invite.Length == 0) Need(People, "who", () => Words("", "Play Together", "", 44, true));
+            else if (!match)
+            {
+                Need(People, "from" + s.InviteFrom, () => Words("", s.InviteFrom + " Invites You", "", 44, true));
+                Need(Name, "join", () => Words("\uE73E", "Join", ""));
+                Need(Name + 1, "notnow", () => Words("\uE711", "Not Now", ""));
+            }
         }
 
         int Microphone(QuickState s, int i)
@@ -291,12 +312,12 @@ namespace OpenSmash.Launcher
             to.Add(HudSprite.Still(Hint, 0, 396, 400, 100, alpha: alpha));
         }
 
-        public void Begin() { _host.QuickLook(); _rows.Open(); _at = (uint)Environment.TickCount | 1; _open = true; }
+        public void Begin(bool match = false) { _host.QuickLook(); _rows.Match = match; _rows.Open(); _at = (uint)Environment.TickCount | 1; _open = true; }
         public bool Press(QuickKey key) => _rows.Press(key);
 
         public void Show(List<HudSprite> to, bool match)
         {
-            if (!_open) Begin();
+            if (!_open) Begin(match);
             _host.QuickLook();
             var s = _host.Quick;
             Pictures(s, match);
@@ -311,8 +332,15 @@ namespace OpenSmash.Launcher
             void Chosen(float y) => Put(-1, X + 4, y, Wide - 8, RowHigh, 0xff1200e6);
             void Picture(int image, float y) => Put(image, X + 14, y, Wide - 28, RowHigh);
             void Turn(bool on, float y) => Put(on ? On : Off, 960 - 92, y, 112, 56);
-            if (_rows.InPeople)
+            if (_rows.Asked.Length > 0 && s.Invite == _rows.Asked && !match)
             {
+                Picture(People, Top + 25);
+                Chosen(_rows.Declines ? Top - 70 - Step : Top - 70);
+                Picture(Name, Top - 70); Picture(Name + 1, Top - 70 - Step);
+            }
+            else if (_rows.InPeople)
+            {
+                Need(People, "who", () => Words("", "Play Together", "", 44, true));
                 Picture(People, Top + 25);
                 float y = Top - 70;
                 for (int i = _rows.First; i < Math.Min(s.Friends.Count, _rows.First + QuickRows.Seen); i++, y -= Step)

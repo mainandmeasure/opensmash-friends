@@ -195,8 +195,8 @@ namespace OpenSmash.Launcher
             if (!smash) { _smashSince = default; return; }
             if (_smashSince == default) _smashSince = DateTime.UtcNow;
             if (_engine.Data.LogsTold || DateTime.UtcNow - _smashSince < TimeSpan.FromSeconds(25) || _near.Fights(GameKeys.Process(GameChat.Smash()))) return;
-            Over.Line("", "Play with friends: Battle Arenas. They find yours under Join Arena, Friends' Arenas");
-            Over.Line("", "A short log of each game goes to the maker of Friends: Online, Friends, Settings turns it off");
+            Notice("Friends", "Play together in Battle Arenas", "Your friends find yours under Join Arena");
+            Notice("Friends", "A short log goes to the maker of Friends", "Online, Friends, Settings turns it off");
             Send(new FriendsCommand { Op = "logstold" });
         }
 
@@ -233,6 +233,7 @@ namespace OpenSmash.Launcher
                     Mics = mics.Count == 0 ? Array.Empty<string>() : mics.Select(d => SoundDevice.Short(d.Name)).Prepend("Automatic: " + _autoMic).ToArray(),
                     MicAt = chosen + 1,
                     Discord = !_discord?.Muted,
+                    Invite = View.InviteId, InviteFrom = View.InviteFrom,
                     MicWrong = _micBlocked ? "blocked in Windows' settings" : _voice is { MicrophoneLost: true } ? "it was unplugged" : "",
                     Level = _voice is { HasMicrophone: true } live ? Loud(live.Level) : -1,
                     Silent = _engine.Silent
@@ -275,6 +276,7 @@ namespace OpenSmash.Launcher
         void IQuickHost.QuickDiscord(bool hears) => _discord?.Set(!hears);
         void IQuickHost.QuickLook() { if (Environment.TickCount64 >= _discordAt) { _discordAt = Environment.TickCount64 + 3000; _discord?.Look(); } }
         void IQuickHost.QuickFunny(bool on) => Tuned(Voice.Tuned with { Funny = on ? VoiceFx.All : VoiceFx.Off });
+        void IQuickHost.QuickAnswer(string invite, bool yes) => Send(new FriendsCommand { Op = yes ? "accept" : "notnow", Id = invite });
         Task<bool> IQuickHost.QuickInvite(string friend) => Invite(friend);
         public async Task<bool> Invite(string friend)
         {
@@ -410,7 +412,7 @@ namespace OpenSmash.Launcher
         {
             if (_gameMenu is { Open: true } menu) return menu.Ask(ask);
             if (Quiet || GameChat.Smash() is not (not 0 and var game)) return Task.FromResult(FriendsQuestion.Show(_window, ask));
-            if (_near.Fights(GameKeys.Process(game))) { Over.Line("", "Not during a fight: do that again when it is over"); return Task.FromResult((false, false)); }
+            if (_near.Fights(GameKeys.Process(game))) { Notice("Friends", "Not during a fight", "Do that again when it is over"); return Task.FromResult((false, false)); }
             var answer = new TaskCompletionSource<(bool, bool)>();   // (from a shortcut: a card at the side, which leaves the game its keys)
             Card("question", "Friends", ask.Text, "", ask.Yes.ToUpperInvariant(), ask.No.ToUpperInvariant(), Sounds.Request, 30, word => answer.TrySetResult((word == "yes", false)), open: false);
             Task.Delay(31000).ContinueWith(_ => answer.TrySetResult((false, false)));
@@ -532,23 +534,31 @@ namespace OpenSmash.Launcher
         void Home(Action what) => _home.Post(_ => what(), null);
         /// <summary>also while Smash runs: what is for its player in this moment</summary>
         void SoundInGame(string what) { if (_engine.Data.Sound && !Quiet && what is not (Sounds.Online or Sounds.Info) && !_near.Fights(GameKeys.Process(GameChat.Smash()))) Chime.Play(what); }   // (none in a match, none for mere news)
-        // A line over the game with its sound; false: the player is not in the game.
-        bool Tell(string who, string text, string sound)
+        /// <summary>a notice that the game draws, at the top right. When its drawing cannot be reached: a line of the chat</summary>
+        void Notice(string who, string says, string extra = "", string button = "", string sound = "", Func<bool>? still = null)
+        {
+            string picture = Face(who), root = View.Root;
+            if (_hud?.Notice(() => Banner.Picture(who, says, extra, button, picture, root), still ?? (() => true), () => { if (sound.Length > 0) SoundInGame(sound); }) == true) return;
+            if (sound.Length > 0) SoundInGame(sound);
+            Over.Line(who == "Friends" ? "" : who, says + (extra.Length > 0 ? ". " + extra : ""));
+        }
+        // A notice in the game with its sound; false: the player is not in the game.
+        bool Tell(string who, string text, string sound, string extra = "", string button = "", Func<bool>? still = null)
         {
             if (Quiet || GameChat.Smash() == 0) return false;
-            SoundInGame(sound);
-            if (!_engine.Data.GameChat) return true;
-            Over.Line(who, text);
+            if (!_engine.Data.GameChat) SoundInGame(sound); else Notice(who, text, extra, button, sound, still);
             return true;
         }
-        public void Told(string who, string what) => Tell("", who + " " + what + (what.StartsWith("invites you to their lobby") ? ". Online, Friends: JOIN" : ""), what.StartsWith("invites") ? Sounds.Invite : Sounds.Request);
+        public void Told(string who, string what) => _ = what.StartsWith("invites you to their lobby") && View.InviteId is { Length: > 0 } id
+            ? Tell(who, "Come play Smash!", Sounds.Invite, "", "Hold " + GameHud.PlusOf(Pad()) + " to Answer", () => View.InviteId == id)
+            : Tell(who, what, what.StartsWith("invites") ? Sounds.Invite : Sounds.Request);
         public void Added(string friend, string code)
         {
-            if (Quiet || Tell("", friend + " added you: you are on each other's list", Sounds.Request)) return;
+            if (Quiet || Tell(friend, "added you", Sounds.Request, "You are on each other's friends list now")) return;
             Card("added " + friend, friend, "added you", "You are on each other's friends list now", "OK", "REMOVE", Sounds.Request, 12,
                 word => { if (word == "open") ShowFriends(); else if (word == "no" && _engine.Data.Find(friend)?.Code == code) Send(new FriendsCommand { Op = "remove", Name = friend }); }, Face(friend));
         }
-        public void VoiceOn(bool arena) { if (GameChat.Smash() != 0) Over.Line("", (arena ? "🎤 Voice chat with your friends in this arena" : "🎤 Voice chat with your friends in this lobby")); }
+        public void VoiceOn(bool arena) { if (GameChat.Smash() != 0) Notice("Friends", "Voice chat is on", arena ? "With your friends in this arena" : "With your friends in this lobby", still: () => _engine.Group != null); }
         BugForm? _bugForm;
         public void WriteBug(string crash)
         {
@@ -623,7 +633,7 @@ namespace OpenSmash.Launcher
 
         public void Asks(string slot, string id, string name, string code, string title, string text, string yes)
         {
-            if (Quiet || Tell("", title + " Online, Friends answers", Sounds.Request)) return;
+            if (Quiet || Tell(name, yes == "ACCEPT" ? "wants to be your friend" : title, Sounds.Request, "Answer under Online, Friends")) return;
             // (a friend request is answered on the card; whether an address or an account is really theirs, where all of it is to be read)
             bool plain = yes == "ACCEPT";
             Card("ask " + slot, name, plain ? "wants to be your friend" : title, plain ? "You are then on each other's friends list" : "", plain ? yes : "LOOK", plain ? "NO" : "LATER", Sounds.Request, 20,
@@ -696,7 +706,7 @@ namespace OpenSmash.Launcher
             var now = _engine.OpenPort();
             if (now == _portTold || now.Game != 0 && (!_engine.Data.GameChat || GameChat.Smash() == 0 || _near.Fights(now.Game))) return;
             _portTold = now;
-            if (now.Game != 0) Over.Line("", now.Mark switch { 1 => "Open Port ✅", 2 => "Open Port ❌", _ => "Open Port: not known" });
+            if (now.Game != 0) Notice("Friends", now.Mark switch { 1 => "Open Port", 2 => "Port Closed", _ => "Port not known" }, "Your opponent's connection");
         }
         readonly System.Windows.Forms.Timer _nearby = new() { Interval = 50 };   // (only during a call)
         volatile bool _hearMe;
@@ -862,15 +872,15 @@ namespace OpenSmash.Launcher
                 bool game = GameChat.Smash() != 0;
                 if (state == CallState.Ringing)
                 {
-                    if (game) { Over.Line("", "📞 " + friend + " is calling: Online, Friends answers"); SoundInGame(Sounds.Call); }
+                    if (game) { string call = _engine.Talk.Number; Notice(friend, "is calling you", "Answer under Online, Friends", "", Sounds.Call, () => _engine.Talk.State == CallState.Ringing && _engine.Talk.Number == call); }
                     else
                     {
                         Card("call", friend, "is calling you", "Voice chat. A headset is best", "ANSWER", "NO", Sounds.Call, 0,
                             word => { if (word is "yes" or "no") Call(friend, word == "yes" ? "answercall" : "hang", number); else OpenChat(friend); }, Face(friend));
                     }
                 }
-                else if (game && state == CallState.On) Over.Line("", "📞 Voice chat with " + friend);
-                else if (game && state == CallState.None) Over.Line("", _engine.Talk.Message.Length > 0 ? _engine.Talk.Message : "The call ended.");
+                else if (game && state == CallState.On) Notice(friend, "is on the line", "Voice chat is on", still: () => _engine.Talk.State == CallState.On);
+                else if (game && state == CallState.None) Notice(friend.Length > 0 ? friend : "Friends", _engine.Talk.Message.Length > 0 ? _engine.Talk.Message : "The call ended");
             }
             if (state == CallState.None && _engine.Talk.Message.Length > 0) _engine.Message = _engine.Talk.Message;
             ChatChanged();

@@ -18,6 +18,7 @@ public static class QuickChecks
         public bool Mic = true, Funny = true;
         public bool Arrives = true;
         public bool? Discord = true;
+        public string Invite = "", Answer = "";
         public int Volume = 100, Asked, MicAt, Picked;
         public string[] Mics = { "Automatic: Shure MV6", "Shure MV6", "Parsec Virtual Audio", "NVIDIA Broadcast" };
         public string Wrong = "";
@@ -30,13 +31,14 @@ public static class QuickChecks
             {
                 case "get_Quick":
                     var s = Activator.CreateInstance(_state, Mic, Volume, Funny, Friends)!;
-                    foreach (var (what, value) in new (string, object)[] { ("Mics", Mics), ("MicAt", MicAt), ("MicWrong", Wrong), ("Level", 3), ("Discord", Discord!), ("Silent", Silent.ToArray()) }) _state.GetProperty(what)!.SetValue(s, value);
+                    foreach (var (what, value) in new (string, object)[] { ("Mics", Mics), ("MicAt", MicAt), ("MicWrong", Wrong), ("Level", 3), ("Discord", Discord!), ("Invite", Invite), ("InviteFrom", "Kim"), ("Silent", Silent.ToArray()) }) _state.GetProperty(what)!.SetValue(s, value);
                     return s;
                 case "QuickMicrophone": MicAt = (int)a![0]!; Picked++; break;
                 case "QuickSilence": if ((bool)a![1]!) Silent.Add((string)a[0]!); else Silent.Remove((string)a[0]!); break;
                 case "QuickMic": Mic = (bool)a![0]!; Asked++; break;
                 case "QuickVolume": Volume = (int)a![0]!; Asked++; break;
                 case "QuickFunny": Funny = (bool)a![0]!; Asked++; break;
+                case "QuickAnswer": Answer += a![0] + ":" + a[1] + " "; break;
                 case "QuickDiscord": Discord = (bool)a![0]!; Asked++; break;
                 case "QuickInvite": Invited.Add((string)a![0]!); return System.Threading.Tasks.Task.FromResult(Arrives);
                 case "get_QuickButton": return "+";
@@ -91,6 +93,12 @@ public static class QuickChecks
         Press("Left"); check(!People(), "Left goes back");
         host.Friends.Clear(); Press("Yes Down Yes"); check(!People(), "Nobody online: a press goes back");
         check(!Press("Back"), "Back closes it");
+        void Open() => type.GetMethod("Open", All)!.Invoke(rows, null);
+        bool mic = host.Mic; host.Invite = "i1"; Open(); check(!Press("Yes") && host.Answer == "i1:True " && host.Mic == mic, "Opened while an invite waits: one press joins, and the menu closes");
+        host.Answer = ""; Open(); check(!Press("Down Yes") && host.Answer == "i1:False ", "One down is Not Now");
+        host.Answer = ""; Open(); host.Invite = "i2"; check(Press("Yes") && host.Answer == "" && host.Mic == mic, "Another invite came meanwhile: that press answers neither");
+        Open(); host.Invite = ""; check(Press("Yes") && host.Answer == "" && host.Mic == mic, "The invite ended meanwhile: the press does nothing else");
+        host.Invite = "i3"; type.GetProperty("Match", All)!.SetValue(rows, true); Open(); check(Press("Yes") && host.Answer == "" && host.Mic != mic, "In a match nobody is pulled out: the usual menu"); type.GetProperty("Match", All)!.SetValue(rows, false); host.Invite = "";
         var device = app.GetType("OpenSmash.Launcher.SoundDevice", true)!;
         var auto = device.GetMethods(All).Single(m => m.Name == "Auto" && m.GetParameters().Length == 2);
         string Best(int own, params string[] names)

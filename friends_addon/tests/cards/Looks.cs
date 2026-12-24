@@ -155,6 +155,13 @@ static class Looks
             using (var g = Graphics.FromImage(bmp)) { g.Clear(Color.FromArgb(60, 90, 120)); g.TranslateTransform(20 * s, 20 * s); T("Banner").GetMethod("Draw", All)!.Invoke(null, new object[] { g, s, who, says, extra, yes, no, "", folder, name == "call" ? 1f : 0f, 0f, 1f, 0 }); }
             bmp.Save(Path.Combine(folder, $"notice-{name}-s{(int)(s * 100)}.png"), ImageFormat.Png);
         }
+        // as the game shows them
+        foreach (var (name, says, extra, button) in new[] { ("invite", "Come play Smash!", "", "Hold + to Answer"), ("plain", "Voice chat is on", "With your friends in this arena", ""), ("message", "one more? I will take my time and write a long line so that it has to go on 😂", "", "") })
+        {
+            using var b = (Bitmap)T("Banner").GetMethod("Picture", All)!.Invoke(null, new object[] { "Alex", says, extra, button, "", folder })!;
+            using var on = new Bitmap(b.Width, b.Height); using (var g = Graphics.FromImage(on)) { g.Clear(Color.FromArgb(60, 90, 120)); g.DrawImage(b, 0, 0); }
+            on.Save(Path.Combine(folder, "game-" + name + ".png"), ImageFormat.Png);
+        }
         // a question of our own, with a switch
         {
             using var ask = (Form)Activator.CreateInstance(T("Sheet"), "This lobby has mods off", 420, 1f)!;

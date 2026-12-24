@@ -54,6 +54,11 @@ namespace OpenSmash.FriendsCore
         public volatile int Funny = VoiceFx.Some;
 
         static bool Active(Peer p) => p.Heard != 0 && Environment.TickCount64 - p.Heard < Life;
+        public void Speakers(List<(string Name, int Level)> rows)
+        {
+            lock (_gate) foreach (var p in _peers.Values)
+                if (Active(p) && !Scene.Muted(p.Slot) && p.Audio.Speaking is > 0 and var level) rows.Add((p.Name, level));
+        }
         public string Names { get { lock (_gate) return string.Join(", ", _peers.Values.Where(Active).Select(p => p.Name).OrderBy(s => s)); } }
 
         /// <summary>who was here and says nothing any more, and who never came: their PC is gone, or no way leads there</summary>
@@ -163,6 +168,7 @@ namespace OpenSmash.FriendsCore
                     // An ambiguous position can center a voice, but never restore speech from a silent slot.
                     if (scene.Muted(slot)) continue;
                     if (!sure) slot = -1;
+                    p.Audio.Measure(pcm);
                     p.Fx.Apply(pcm);
                     var (gain, pan) = ears.Mix(slot);
                     p.Balance.Add(pcm, mix, gain, pan);
@@ -197,6 +203,9 @@ namespace OpenSmash.FriendsCore
         readonly Near _doorway = new();
         /// <summary>(tests: which arena a game is in)</summary>
         public Func<int, uint>? ArenaOf { get; set; }
+        public bool ArenaVoice(int game) => Group != null && _game is { HasExited: false } current && current.Id == game &&
+            (_inArena || _private && _ours?.Pid == game && Friends.Arena(_voiceRoom));
+
         bool _inArena;   // the running voice is an arena's
 
         void SetVoiceRoom(string room)

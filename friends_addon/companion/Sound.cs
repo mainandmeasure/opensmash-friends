@@ -97,6 +97,7 @@ namespace OpenSmash.Launcher
         public volatile LobbyVoice? Group;
         bool SceneMuted { get { var scene = Scene; return scene.Muted(scene.Local); } }
         /// <summary>it is being sent right now</summary>
+        public int OtherLevel => _queue.Speaking;
         public bool Speaking => _speaking;
         volatile bool _speaking;
         /// <summary>how loud the microphone is right now (0 to 32767)</summary>
@@ -252,6 +253,7 @@ namespace OpenSmash.Launcher
                     if (group != null) group.Mix(mix, scene);
                     else if (_queue.Take() is { } sound)
                     {
+                        _queue.Measure(sound);
                         if (volume != 100)
                         {
                             sound.CopyTo(adjusted, 0);

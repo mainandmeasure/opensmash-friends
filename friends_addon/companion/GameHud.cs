@@ -115,13 +115,17 @@ namespace OpenSmash.Launcher
         readonly Func<string> _mode;
         readonly Action<string> _keep;
         readonly Func<bool> _talks;
+        readonly Func<int, bool, List<(string Name, int Level)>> _rows;
+        readonly string?[] _labels = new string?[HudLink.Images];
+        int _process;
         MutePanel _shown;
         List<HudSprite> _panel = new();
         bool _changed = true;
 
         /// <param name="talks">this player is in the friends' voice chat</param>
-        public GameHud(string folder, bool quiet, Func<int> game, Func<string> mode, Action<string> keep, Func<bool> talks)
+        public GameHud(string folder, bool quiet, Func<int> game, Func<string> mode, Action<string> keep, Func<bool> talks, Func<int, bool, List<(string Name, int Level)>> rows)
         {
+            _rows = rows;
             (_game, _mode, _keep, _talks) = (game, mode, keep, talks);
             if (!quiet || Stand.Length > 0) _mute = new DiscordMute(Stand.Length == 0 ? new DiscordMic() : new DiscordMic(id => { try { using var p = System.Diagnostics.Process.GetProcessById(id); return p.ProcessName == Stand; } catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; } }), Path.Combine(folder, "discord-muted.txt"));
             _timer.Tick += (_, _) => Tick();
@@ -131,6 +135,14 @@ namespace OpenSmash.Launcher
         void Tick()
         {
             int game = _game();
+            if (_process != game)
+            {
+                _process = game;
+                Array.Clear(_labels);
+                _shown = MutePanel.None;
+                _panel.Clear();
+                _changed = true;
+            }
             bool on = _link.Attach(game);
             _timer.Interval = on || _mute?.Holds == true ? 60 : 1000;
             if (on) _link.Beat();
@@ -142,7 +154,96 @@ namespace OpenSmash.Launcher
             }
             if (!on) { _shown = MutePanel.None; _panel.Clear(); _changed = true; return; }
             if (_panel.RemoveAll(s => s.Gone != 0 && unchecked((int)((uint)Environment.TickCount - s.Gone)) > 0) > 0) _changed = true;
-            if (_changed) { _changed = false; _link.Show(_panel); }
+            int phase = _link.Phase;
+            if (phase is 0 or 2 && _rows(game, phase == 0) is { Count: > 0 } rows)
+            {
+                var sprites = new List<HudSprite>(_panel);
+                int line = 0;
+                const int Speaking = 14, Muted = 15;
+                foreach (var (name, level) in rows)
+                {
+                    if (name.Length == 0 || phase == 0 && level == 0) continue;
+                    // Keep each speaker's picture when the order changes. hud.c throttles texture replacements.
+                    int slot = Array.IndexOf(_labels, name, 1, Speaking - 1);
+                    if (slot < 0) slot = Array.IndexOf(_labels, null, 1, Speaking - 1);
+                    if (slot < 0)
+                        for (int i = 1; i < Speaking; i++)
+                            if (!rows.Any(r => r.Name == _labels[i])) { slot = i; break; }
+                    if (slot < 0) break;
+                    float y = 490 - 42 * line++;
+                    if (_labels[slot] != name)
+                    {
+                        using var b = Label(name);
+                        _link.Picture(slot, b);
+                        _labels[slot] = name;
+                    }
+                    sprites.Add(HudSprite.Still(slot, -795, y, 300, 40));
+                    if (phase == 0)
+                    {
+                        int icon = level < 0 ? Muted : Speaking;
+                        if (_labels[icon] == null)
+                        {
+                            using var mic = Microphone(level < 0);
+                            _link.Picture(icon, mic);
+                            _labels[icon] = "";
+                        }
+                        sprites.Add(HudSprite.Still(icon, -698, y, 34, 34));
+                    }
+                    else if (level > 0)
+                    {
+                        float width = Math.Clamp(MathF.Sqrt(level), 6, 68);
+                        sprites.Add(HudSprite.Still(-1, -735 + width / 2, y, width, 6, 0xff78ef40));
+                    }
+                }
+                _link.Show(sprites);
+                _changed = true;
+            }
+            else if (_changed) { _changed = false; _link.Show(_panel); }
+        }
+
+        internal static string Connection(int ping, int port)
+        {
+            string mark = port switch { 1 => "Open Port", 2 => "Port closed", _ => "" };
+            return ping < 0 ? mark : ping + " ms" + (mark.Length > 0 ? "   " + mark : "");
+        }
+
+        static Bitmap Microphone(bool muted)
+        {
+            var b = new Bitmap(64, 64, PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(b);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var pen = new Pen(muted ? Color.White : Color.FromArgb(64, 239, 120), 5)
+                { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawArc(pen, 13, 10, 38, 36, 0, 180);
+            g.DrawLine(pen, 32, 46, 32, 56);
+            g.DrawLine(pen, 22, 56, 42, 56);
+            pen.Width = 18;
+            g.DrawLine(pen, 32, 14, 32, 28);
+            if (muted)
+            {
+                pen.Color = Color.Black;
+                pen.Width = 11;
+                g.DrawLine(pen, 8, 8, 56, 56);
+                pen.Color = Color.FromArgb(255, 52, 60);
+                pen.Width = 6;
+                g.DrawLine(pen, 8, 8, 56, 56);
+            }
+            return b;
+        }
+
+        static Bitmap Label(string name)
+        {
+            var b = new Bitmap(450, 60, PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(b);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAlias;
+            using var back = new SolidBrush(Color.FromArgb(224, 22, 22, 26));
+            g.FillPolygon(back, new Point[] { new(0, 2), new(450, 2), new(430, 58), new(0, 58) });
+            g.FillRectangle(Brushes.Red, 0, 2, 9, 56);
+            using var font = Theme.Body(27, true);
+            using var fit = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            g.DrawString(name, font, Brushes.White, new RectangleF(17, 0, 295, 60), fit);
+            return b;
         }
 
         // In from the right edge, and out there again. What it says can change while it stays.

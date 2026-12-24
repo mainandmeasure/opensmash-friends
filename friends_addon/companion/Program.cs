@@ -129,7 +129,7 @@ namespace OpenSmash.Launcher
             _timer.Tick += (s, e) => Tick();
             _timer.Start();
             _gameMenu = new NativeMenu(this, FriendsPlace.Folder);
-            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, () => _engine.Data.DiscordMic, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false });
+            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, () => _engine.Data.DiscordMic, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows);
             _front.Tick += (s, e) => Front();
             if (!Quiet) { _front.Start(); _switched = (_, _, _, _, _, _, _) => Front(); _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
@@ -584,6 +584,33 @@ namespace OpenSmash.Launcher
         VoiceForm? _voiceForm;
         readonly Near _near = new();   // proximity voice
         (int Game, int Mark) _portTold;
+        List<(string Name, int Level)> HudRows(int game, bool arena)
+        {
+            var rows = new List<(string, int)>();
+            if (arena)
+            {
+                if (_gameMenu?.Open != true && _engine.ArenaVoice(game) && _engine.Group is { } room)
+                {
+                    if (room.Muted || _voice is { Muted: true }) rows.Add(("You", -1));
+                    else if (_voice is { Speaking: true, MicrophoneLost: false } mic) rows.Add(("You", Math.Max(1, mic.Level)));
+                    room.Speakers(rows);
+                }
+                return rows;
+            }
+            var (ping, port, name) = _engine.MatchInfo(game);
+            string link = GameHud.Connection(ping, port);
+            if (link.Length > 0) rows.Add((link, 0));
+            if (_voice is { } voice)
+            {
+                if (voice.Speaking && !voice.Muted && !voice.MicrophoneLost) rows.Add(("You", Math.Max(1, voice.Level)));
+                if (_engine.Group is { } group) group.Speakers(rows);
+                else if (_engine.Talk.State == CallState.On && voice.OtherLevel is > 0 and var level)
+                    rows.Add((_engine.Talk.With, level));
+            }
+            if (name.Length > 0 && !rows.Any(r => r.Item1 == name)) rows.Add((name, 0));
+            return rows;
+        }
+
         // (once per opponent and answer, as a message of the chat over the game; nothing new appears when a fight is on)
         void TellPort()
         {

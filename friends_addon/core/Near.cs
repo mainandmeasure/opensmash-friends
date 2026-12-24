@@ -142,8 +142,11 @@ namespace OpenSmash.FriendsCore
         public int Local { get; private set; } = -1;
         public int Players { get; private set; }
         public bool Stocks { get; private set; }
+        int _ping;
+        long _until;
+        public int Ping => Environment.TickCount64 < _until ? _ping : -1;
         bool _netMode;
-        void ResetFight() { Local = -1; Players = 0; Stocks = _netMode = false; }
+        void ResetFight() { _until = 0; Local = -1; Players = 0; Stocks = _netMode = false; }
         long _to, _next;
         bool _read;   // the last look at the log worked
         /// <summary>how often somebody came or left</summary>
@@ -189,6 +192,10 @@ namespace OpenSmash.FriendsCore
                     if (line.StartsWith("[rb] mastery: a match's first fight:", StringComparison.Ordinal))
                         Stocks = Regex.IsMatch(line, @", [1-9][0-9]? stocks each,");
                     if (!line.StartsWith("[net] ", StringComparison.Ordinal)) continue;
+                    if (line.StartsWith("[net] ping overlay:", StringComparison.Ordinal) &&
+                        Regex.Match(line, @"pings P\d (\d+)\b") is { Success: true } ping &&
+                        int.TryParse(ping.Groups[1].Value, out int ms) && ms < 10000)
+                    { _ping = ms; _until = Environment.TickCount64 + 5000; }
                     if (Regex.IsMatch(line, @"^\[net\] relay: .+ joined room \S+ as ")) { _in++; Changes++; }
                     else if (Regex.IsMatch(line, @"^\[net\] relay: .+ left room \S+\s*$")) { _in--; Changes++; }
                     else if (Regex.Match(line, @"^\[net\] joined room .+ \((\d+) players\)") is { Success: true } m) { ResetFight(); _in = int.Parse(m.Groups[1].Value); Changes++; }
@@ -247,6 +254,16 @@ namespace OpenSmash.FriendsCore
             bool mine = Hosts(out _), outside = PrivatePlay.Reachable(_beside);   // (who is inside a lobby came through its host's port: better than any router's word. Not so in one home)
             if (mine && outside) _cameIn = DateTime.UtcNow;
             return (game.Pid, PortMark.Of(PortSays(), !mine && outside ? "open" : _presence?.PortOf(ip) ?? "-"));
+        }
+
+        public (int Ping, int Port, string Name) MatchInfo(int game)
+        {
+            if (_game is not { HasExited: false } current || current.Id != game ||
+                !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game, arena: _inArena || Friends.Arena(_voiceRoom)))
+                return (-1, 0, "");
+            var port = OpenPort();
+            var peer = port.Game == game ? Data.List.FirstOrDefault(f => f.By.Length == 0 && PlaysWith(f.Name) == game) : null;
+            return (_lobbyLog.Ping, port.Game == game ? port.Mark : 0, peer?.Name ?? "");
         }
 
         /// <summary>the game in which that friend plays with this PC, 0: none that is known of</summary>

@@ -336,7 +336,7 @@ namespace OpenSmash.Launcher
             {
                 "listen" => "Listen Through", "cheers" => "Choose a Friend",
                 "cheer" => "React or Award",
-                "friends" => "Friends", "friend" or "quick" or "player" => Page[(Page.IndexOf(':') + 1)..], "lobby" => "Lobby", "voice" => "Voice Chat", "chat" => "Chat on Screen", "settings" => "Settings",
+                "arenas" => "Friends' Arenas", "friends" => "Friends", "friend" or "quick" or "player" => Page[(Page.IndexOf(':') + 1)..], "lobby" => "Lobby", "voice" => "Voice Chat", "chat" => "Chat on Screen", "settings" => "Settings",
                 "recent" => "Recent Players", "steam" => "Steam Friends", "blocked" => "Blocked", "setup" => "Best Setup", "help" => "How It Works", "hangout" => "Hang Out", "tourney" => "Tourney", "add" => "Add a Friend", _ => "Friends",
             };
             static string One(string s) => FriendWords.Plain(s.Replace('\x1f', ' ').Replace('\n', ' ').Replace('\r', ' '));
@@ -408,7 +408,7 @@ namespace OpenSmash.Launcher
             return matches.Length == 1 &&
                 matches[0].Name == name &&
                 matches[0].Code == code &&
-                (watching ? matches[0].State.StartsWith("HOST", StringComparison.Ordinal)
+                (watching ? !matches[0].Pending && matches[0].State.StartsWith("HOST", StringComparison.Ordinal)
                     : matches[0].Up && !matches[0].Away && matches[0].Place is 0 or 1);
         }
 
@@ -458,8 +458,8 @@ namespace OpenSmash.Launcher
         async void LetIn(string name, string id) { var a = await Ask(new FriendsAsk { Text = "Let " + name + " from Discord into your lobby?", Yes = "Let In", No = "No" }); _host.Do(new FriendsCommand { Op = a.Yes ? "discordyes" : "discordno", Id = id }); Show(); }
         async void Sure(string text, Action yes) { if ((await Ask(new FriendsAsk { Text = text })).Yes) { yes(); Show(); } }
 
-        static string Short(FriendRow f) => f.Unread > 0 ? f.Unread + (f.Unread == 1 ? " new message" : " new messages")
-            : f.Pending ? "Request sent" : f.State.StartsWith("HOST") ? "In a lobby" : f.Game.Length > 0 ? f.Game : f.Place == 3 ? "Offline" : f.Place == 2 ? "Away" : "Online";
+        static string Short(FriendRow f) => f.Pending ? "Request sent" : f.Unread > 0 ? f.Unread + (f.Unread == 1 ? " new message" : " new messages")
+            : f.State.StartsWith("HOST") ? "In a lobby" : f.Game.Length > 0 ? f.Game : f.Place == 3 ? "Offline" : f.Place == 2 ? "Away" : "Online";
 
         List<Tile> Tiles()
         {
@@ -684,7 +684,7 @@ namespace OpenSmash.Launcher
                         Add("no", "No", "", "", "\uE711", () => { _host.Do(new FriendsCommand { Op = "refuse", Name = who, Code = p.Code, Id = p.Ask }); Back(); });
                     }
                     else if (Stranger(who)) Add("add", "Add Friend", "", p.Code.Length > 0 ? "You are on their list too, by itself" : "It fills in when you play together again", "\uE8FA", () => { Take(who, p.Code, p.SteamId, true); Back(); });
-                    else _sub = "is your friend";
+                    else _sub = Pending(who) ? "Request sent" : "is your friend";
                     Add("forget", "Forget", "", "Off this list", "\uE74D", () => { _host.Do(new FriendsCommand { Op = "forget", Name = who }); Back(); });
                     Add("block", "Block", "", "", "\uE8F8", () => Sure("Block " + who + "?", () => { _host.Do(new FriendsCommand { Op = "block", Name = who, Code = p.Code }); Back(); }));
                     break;
@@ -692,7 +692,7 @@ namespace OpenSmash.Launcher
 
                 case "steam":
                     Switch("steamfind", "Add by Itself", "Steam friends who have Friends too, once a friend of both of you is online", v.SteamFind, "\uE895");
-                    foreach (var f in v.Steam) Add("s" + f.SteamId, f.Name, Stranger(f.Name) ? f.State.Length > 0 ? f.State : "Add" : "Friend ✓", f.Detail, "\uE8FA", f.State.Length > 0 || !Stranger(f.Name) ? null : () => _host.Do(new FriendsCommand { Op = "save", Name = f.Name, SteamId = f.SteamId }));
+                    foreach (var f in v.Steam) Add("s" + f.SteamId, f.Name, Pending(f.Name) ? "Request sent" : Stranger(f.Name) ? f.State.Length > 0 ? f.State : "Add" : "Friend ✓", f.Detail, "\uE8FA", f.State.Length > 0 || !Stranger(f.Name) ? null : () => _host.Do(new FriendsCommand { Op = "save", Name = f.Name, SteamId = f.SteamId }));
                     break;
 
                 case "blocked":
@@ -899,7 +899,8 @@ namespace OpenSmash.Launcher
                         if (!copy.Undo()) { _said = "No result to undo."; return; }
                         KeepCup(copy);
                     });
-                    Add("lobby", "My Lobby", "", "Open or invite from your lobby", "\uE7F6", () => Go("lobby"));
+                    Add("arenas", "Friends' Arenas", "", "Join a friend to play or watch", "\uE7B3", () => Go("arenas"));
+                Add("lobby", "My Lobby", "", "Open or invite from your lobby", "\uE7F6", () => Go("lobby"));
                     Add("reset", "New Tourney", "", "Clear the local bracket", "\uE74D", () => Sure("Clear this bracket and all its scores?", () => KeepCup(null)));
                     foreach (var player in cup.Players) Add("place" + tiles.Count, player, cup.Places.TryGetValue(player, out int place) ? "#" + place : cup.Eliminated(player) ? "Out" : "In play", cup.Next(player));
                     break;
@@ -916,6 +917,10 @@ namespace OpenSmash.Launcher
                             () => { ListenSlot = slot; Back(); });
                     }
                     break;
+                case "arenas":
+                    Arenas(true);
+                    if (tiles.Count == 0) Add("empty", "No open arenas", "Back", "Friends hosting a lobby appear here.", "\uE72B", Back);
+                    break;
                 case "hangout":
                 {
                     _sub = "watch, talk and cheer";
@@ -928,34 +933,7 @@ namespace OpenSmash.Launcher
                         "Choose an online friend and a message",
                         "\uE735", () => Go("cheers"));
 
-                    foreach (var f in v.Friends.Where(f =>
-                        EligibleFriend(v, f.Name, f.Code, watching: true)))
-                    {
-                        string name = f.Name;
-                        string code = f.Code;
-                        string state = f.State;
-
-                        var watch = Person("", f, "Join to watch",
-                            "In a Battle Arena, move your token to the green Spectator Stands.",
-                            () =>
-                            {
-                                var now = _host.View;
-
-                                if (!EligibleFriend(now, name, code, watching: true) ||
-                                    !now.Friends.Any(x =>
-                                        x.Name == name &&
-                                        x.Code == code &&
-                                        x.State == state))
-                                {
-                                    _said = "That lobby changed. Check it again.";
-                                    return;
-                                }
-
-                                Friend("join", name, "watch");
-                            });
-
-                        Bind(watch, ("watch", name, code, state));
-                    }
+                    Arenas(false);
 
                     Add("watch", "How to Watch", "Spectator Stands",
                         "Press A on your token. Move it to the green stands and press A again. Move back to the ring to play.",
@@ -963,7 +941,8 @@ namespace OpenSmash.Launcher
                         () => _said =
                             "Pick up your token with A, move it to the green stands and press A again.");
 
-                    Add("lobby", "My Lobby", "",
+                    Add("arenas", "Friends' Arenas", "", "Join a friend to play or watch", "\uE7B3", () => Go("arenas"));
+                Add("lobby", "My Lobby", "",
                         "Create a Battle Arena or invite friends",
                         "\uE7F6", () => Go("lobby"));
 
@@ -1043,6 +1022,7 @@ namespace OpenSmash.Launcher
             }
             return tiles;
 
+            bool Pending(string name) => v.Friends.Any(f => f.Pending && f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             bool Stranger(string name) => v.Friends.All(f => !f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
             void Player(FriendRow r)
             {
@@ -1079,9 +1059,43 @@ namespace OpenSmash.Launcher
                 var card = Friends.ReadCard(text);
                 if (card.Code.Length == 0) _said = "That is no friend code. Your friend finds theirs on this page: My Code."; else Take(card.Name, card.Code, card.Steam);
             }
+            void Arenas(bool play)
+            {
+                foreach (var f in v.Friends.Where(f =>
+                    EligibleFriend(v, f.Name, f.Code, watching: true)))
+                {
+                    string name = f.Name;
+                    string code = f.Code;
+                    string state = f.State;
+
+                    void Join(string mode)
+                    {
+                        var now = _host.View;
+
+                        if (!EligibleFriend(now, name, code, watching: true) ||
+                            !now.Friends.Any(x =>
+                                x.Name == name &&
+                                x.Code == code &&
+                                x.State == state))
+                        {
+                            _said = "That lobby changed. Check it again.";
+                            return;
+                        }
+
+                        Friend("join", name, mode);
+                    }
+                    var watch = Person("", f, play ? "A: Play   Y: Watch" : "Join to watch",
+                        "To watch, move your token to the green Spectator Stands.",
+                        () => Join(play ? "" : "watch"));
+                    if (play) watch.More = () => Join("watch");
+
+                    Bind(watch, ("watch", play, name, code, state));
+                }
+            }
             void AddPages()
             {
                 Add("add", "Add a Friend", "", "From who you just played with, Steam, or by their code", "\uE8FA", () => Go("add"));
+                Add("arenas", "Friends' Arenas", "", "Join a friend to play or watch", "\uE7B3", () => Go("arenas"));
                 Add("lobby", "My Lobby", v.Running.Length > 0 ? "is open" : "", "A private one, with the good connection", "\uE7F6", () => Go("lobby"));
                 Add("voice", "Voice Chat", _host.Muted is { } m ? m ? "Muted" : "On" : "", "Microphone, volume, proximity, funny voices", "\uE720", () => Go("voice"));
                 Add("hangout", "Hang Out", "", "Watch your friends play, and talk", "\uE7B3", () => Go("hangout"));

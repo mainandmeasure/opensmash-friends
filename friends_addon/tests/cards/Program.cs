@@ -113,6 +113,63 @@ static class P
         AssemblyLoadContext.Default.Resolving += (c, n) => File.Exists(Path.Combine(app, n.Name + ".dll")) ? c.LoadFromAssemblyPath(Path.Combine(app, n.Name + ".dll")) : null;
         var type = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(app, "OpenSmash.Friends.dll")).GetType("OpenSmash.Launcher.InviteCard", true)!;
         var before = GetForegroundWindow();
+        if (args.Length > 2 && args[2] == "hud")
+        {
+            const BindingFlags All = BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+            var log = new LobbyLog();
+            string file = Path.Combine(args[1], Path.GetRandomFileName());
+            try
+            {
+                File.WriteAllText(file, "[net] ping overlay: test pings P2 45\n");
+                Check(log.Read(file, 1, true) && log.Ping == 45, "Read match ping");
+                File.AppendAllText(file, "[rb] results: done\n");
+                Check(log.Read(file, 1, true) && log.Ping < 0, "Clear ping after results");
+            }
+            finally { File.Delete(file); }
+            var meter = new VoiceQueue();
+            meter.Measure(new short[320]);
+            Check(meter.Speaking == 0, "Silent samples");
+            meter.Measure(Enumerable.Repeat((short)-900, 320).ToArray());
+            Check(meter.Speaking == 900, "Speech level");
+            Thread.Sleep(300);
+            Check(meter.Speaking == 0, "Speech expires");
+            var hud = type.Assembly.GetType("OpenSmash.Launcher.GameHud", true)!;
+            string Link(int ping, int port) => (string)hud.GetMethod("Connection", All)!.Invoke(null, [ping, port])!;
+            Check(Link(-1, 0) == "" && Link(45, 1) == "45 ms   Open Port" && Link(-1, 2) == "Port closed", "Connection labels");
+            int pid = Environment.ProcessId;
+            using var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(@"Local\osf_hud_" + pid, 64 + 64 * 56 + 16 * (16 + 768 * 240 * 4));
+            using var view = map.CreateViewAccessor();
+            view.Write(0, 0x3248534F);
+            var rows = new List<(string, int)> { ("45 ms", 0), ("P2", 900) };
+            using var display = (IDisposable)Activator.CreateInstance(hud, args[1], true, (Func<int>)(() => pid),
+                (Func<string>)(() => "off"), (Action<string>)(_ => { }), (Func<bool>)(() => false),
+                (Func<int, bool, List<(string, int)>>)((_, _) => rows))!;
+            int Frame(int phase)
+            {
+                view.Write(20, phase);
+                hud.GetMethod("Tick", All)!.Invoke(display, null);
+                return view.ReadInt32(8);
+            }
+            Check(Frame(1) == 0 && Frame(2) == 3 && view.ReadSingle(64 + 112 + 16) == 30, "Fight only, two labels and level");
+            rows.Clear();
+            Check(Frame(2) == 0, "Clear empty frame");
+            rows.Add(("P2", 120));
+            Check(Frame(2) == 2 && Frame(3) == 0, "Clear at match end");
+            rows.Clear();
+            rows.Add(("You", -1));
+            rows.Add(("P2", 900));
+            int Image(int index) => view.ReadInt32(64 + index * 56 + 44);
+            Check(Frame(0) == 4 && Image(1) == 15 && Image(3) == 14, "Arena mute and speaking mic beside names");
+            int speaker = Image(2);
+            rows.RemoveAt(0);
+            Check(Frame(0) == 2 && Image(0) == speaker && Image(1) == 14, "Stable speaker after unmute");
+            rows[0] = ("P2", 0);
+            Check(Frame(0) == 0, "Silence is not mute");
+            rows.Clear();
+            Check(Frame(0) == 0, "Leave arena");
+            return bad;
+        }
+        if (args.Length > 2 && args[2] == "native") { NativeChecks.Run(type.Assembly, args[1], Check); return bad; }
         if (args.Length > 2 && args[2] == "looks") return Looks.Draw(type.Assembly, args[1], args.Length > 3 && args[3] == "bugs");
         if (args.Length > 2) return Pictures(type.Assembly, args[1], Check);
         int joined = 0;

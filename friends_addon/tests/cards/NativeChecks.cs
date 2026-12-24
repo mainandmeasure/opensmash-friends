@@ -381,8 +381,28 @@ public static class NativeChecks
                     var saved = new FriendRow { Name = "P2", Code = row.Code, Pending = true };
                     v.Friends.Add(saved);
                     Record(Row(ActionFor("P2"))[3] == "Request sent", "Show outgoing request");
+                    Select("P2");
+                    Record(Header()[3] == "Request sent", "Pending player details");
+                    Back();
                     saved.Pending = false;
                     Record(Row(ActionFor("P2"))[3] == "Friend", "Show friend after acceptance");
+                    bool online = v.Online;
+                    v.Online = true;
+                    saved.State = "HOST";
+                    Open();
+                    Choose("more");
+                    Choose("arenas");
+                    Title("Friends' Arenas");
+                    string play = ActionFor("P2");
+                    saved.Pending = true;
+                    NoCommand(() => Choose(play), "Reject changed arena");
+                    Record(HasAction("No open arenas"), "Hide pending hosts");
+                    saved.Pending = false;
+                    Command(ActionFor("P2"), "join");
+                    Press("key", "Y", ActionFor("P2"));
+                    Record(host.Commands[^1].Note == "watch" && host.Commands[^1].Code == row.Code, "Watch selected arena");
+                    v.Message = "";
+                    v.Online = online;
                     v.Friends.Clear();
                     v.Recent.Clear();
                 }

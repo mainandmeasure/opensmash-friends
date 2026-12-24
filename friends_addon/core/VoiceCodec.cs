@@ -77,6 +77,17 @@ namespace OpenSmash.FriendsCore
         bool _plays;
         short[]? _before;
 
+        int _level, _at;
+        public int Speaking => unchecked((uint)(Environment.TickCount - System.Threading.Volatile.Read(ref _at))) < 260 ? _level : 0;
+        public void Measure(short[] pcm)
+        {
+            int sum = 0;
+            foreach (short sample in pcm) sum += Math.Abs((int)sample);
+            if (sum < 80 * pcm.Length || pcm.Length == 0) return;
+            _level = sum / pcm.Length;
+            System.Threading.Volatile.Write(ref _at, Environment.TickCount);
+        }
+
         public void Put(ushort number, short[] pcm)
         {
             lock (_waiting)

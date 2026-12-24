@@ -16,6 +16,16 @@ namespace OpenSmash.Launcher
         int _guide;   // the page of the guide that is open: 1 to 4, 0 none
         const int Pages = 4;
 
+        static string RouterStatus(FriendsView v) => !v.Ports ? "Automatic port forwarding is off" : v.Router switch
+        {
+            "Open" => "Both router ports are open",
+            "ByHand" => "Check that your router forwards both ports to this PC",
+            "Taken" => "Another device has a port. Let a friend host.",
+            "Shared" => "Your internet address is shared. Let a friend host.",
+            "None" => "Could not open ports. Turn on UPnP or let a friend host.",
+            _ => "Checking your router..."
+        };
+
         /// <summary>BACK and ESC: out of the guide to the list, and from the list out of the page</summary>
         void Leave()
         {
@@ -68,7 +78,7 @@ namespace OpenSmash.Launcher
                 var all = new List<Switch>
                 {
                     new("fr:voiceauto:" + (v.AutoVoice ? "off" : "on"), "VOICE CHAT", "Starts with friends, ends when you leave", v.AutoVoice),
-                    new("fr:ports", "CONNECTION", v.Router == "Open" || v.Router == "ByHand" ? "Your ports are open: friends can reach you" : "Opens your router's ports by itself", v.Ports),
+                    new("fr:ports", "CONNECTION", RouterStatus(v), v.Ports),
                     new("fr:clip", "COPIED INVITES", "Copy one, and JOIN shows. Looked at on this PC only", v.Clip),
                     new("fr:autoupdate", "UPDATES", "Looked for every hour, never during a match", v.AutoUpdate),
                     new("fr:logs", "SESSION LOGS", "A short log of each game goes to the maker of Friends, to repair what goes wrong. Never messages, voice, names or addresses", v.Logs),
@@ -216,7 +226,7 @@ namespace OpenSmash.Launcher
                 new("fr:gamechat", "MESSAGES IN THE GAME", "They show over the match. ENTER writes one", v.GameChat),
                 new("fr:sound", "SOUNDS", "For messages, invites and calls", v.Sound),
                 new("fr:onlinenotes", "WHO COMES ONLINE", "A notification when a friend comes online", v.OnlineNotes),
-                new("fr:ports", "ROUTER PORTS", v.Router == "Open" || v.Router == "ByHand" ? "Open: friends can reach you" : "Opened by themselves, for the best connection", v.Ports),
+                new("fr:ports", "ROUTER PORTS", RouterStatus(v), v.Ports),
                 new("fr:tray", "KEEP RUNNING", "Friends stays by the clock when the launcher closes", v.Tray),
                 new("fr:mods", "MOD FIGHTERS", "HewDraw Remix in the private lobbies you host", v.Mods),
                 new("fr:autoupdate", "UPDATE BY ITSELF", "Looked for every hour, never during a match", v.AutoUpdate),

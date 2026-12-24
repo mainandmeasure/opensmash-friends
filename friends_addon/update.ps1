@@ -15,11 +15,12 @@
 #   -Shortcut the desktop shortcut for this folder (Install.cmd); one that starts another folder stays, ours then gets a number
 #   -List    writes files.txt for the package in this folder (whoever makes a ZIP of it)
 # Exit code: 0 done; 1 not done, nothing was changed; 3 another setup is running; 10 this folder is in its place already.
-param([string]$To, [switch]$Close, [switch]$Quiet, [switch]$NoSetup, [switch]$Keep, [switch]$List, [switch]$Auto, [switch]$Reopen, [switch]$Recover, [switch]$Back, [switch]$Shortcut)
+param([string]$To, [switch]$Close, [switch]$Quiet, [switch]$NoSetup, [switch]$Keep, [switch]$List, [switch]$Auto, [switch]$Reopen, [switch]$Recover, [switch]$Back, [switch]$Shortcut, $Panel)
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\system32\WindowsPowerShell\v1.0\Modules"
 $here = $PSScriptRoot
 if ($Auto) { $Quiet = $true }
+if ($Panel) { $script:SetupSession = $Panel }
 $data = if ($env:OPENSMASH_FRIENDS_DIR) { $env:OPENSMASH_FRIENDS_DIR } else { Join-Path $env:LOCALAPPDATA 'OpenSmashFriends' }
 $sources = 'core', 'ui', 'companion', 'integration', 'patcher', 'route', 'tests'   # (all in them is the package's)
 $bins = '\\(bin|obj|__pycache__)(\\|$)'
@@ -43,6 +44,11 @@ function Find-Addon {
     if (Test-Path -LiteralPath $official) { $places += (New-Object -ComObject WScript.Shell).CreateShortcut($official).TargetPath }
     foreach ($p in $places | Where-Object { $_ }) { $a = Get-Addon $p; if ($a) { return $a } }
     if ($Quiet) { return '' }
+    if ($Panel) {
+        $file = Select-SetupFile -Title 'Choose OpenSmash.exe' -Filter 'OpenSmash|OpenSmash.exe'
+        if ($file) { return Get-Addon $file }
+        return ''
+    }
     'Where is OpenSmash? Pick its OpenSmash.exe in the window that opens.' | Out-Host
     Add-Type -AssemblyName System.Windows.Forms
     $pick = New-Object Windows.Forms.OpenFileDialog -Property @{ Title = 'Pick OpenSmash.exe in your OpenSmash folder'; Filter = 'OpenSmash|OpenSmash.exe' }
@@ -64,7 +70,9 @@ function Get-Launchers($root) {
 # A match is never closed: this waits for its end.
 function Close-Launcher($root) {
     $said = ''
+    $asked = $false
     for ($i = 0; ; $i++) {
+        if ($Panel -and (Test-SetupClosed)) { return $false }
         $launchers = @(Get-Launchers $root)
         $why = ''
         if (Get-Process ssbu -ErrorAction SilentlyContinue) { $why = 'Smash is running: this goes on by itself when you have closed the game.' }
@@ -73,12 +81,17 @@ function Close-Launcher($root) {
             $busy = @($launchers | ForEach-Object { Get-CimInstance Win32_Process -Filter "ParentProcessId=$($_.Id)" } | Where-Object Name -NotIn 'msedgewebview2.exe', 'OpenSmash.Friends.exe', 'conhost.exe')
             if ($busy) { $why = 'OpenSmash is busy (an update or a build): this goes on by itself when that is done.' }
             else {
+                if ($Panel -and !$asked) {
+                    if ((Ask-Setup -Question 'Close the OpenSmash launcher to set up Friends?' -Buttons @('CLOSE LAUNCHER','CANCEL')) -ne 0) { return $false }
+                    $asked = $true
+                    continue
+                }
                 if ($i -lt 3) { foreach ($l in $launchers) { [void]$l.CloseMainWindow(); [void]$l.WaitForExit(8000) } ; if (-not (Get-Launchers $root)) { continue } }
                 $why = 'OpenSmash is still open: close it, and this goes on by itself.'
             }
         }
         if ($Quiet) { $why | Out-Host; return $false }
-        if ($why -ne $said) { $why | Out-Host; $said = $why }
+        if ($why -ne $said) { if ($Panel) { Set-SetupText 'Waiting for OpenSmash' $why } else { $why | Out-Host }; $said = $why }
         Start-Sleep 2
     }
 }
@@ -265,9 +278,14 @@ if ($place.TrimEnd('\') -eq $here.TrimEnd('\')) {
         if (-not $package['update.ps1'] -or $bad) { "This folder is not whole$(if ($bad) { ' (' + $bad[0] + ' is missing)' }). Extract the entire ZIP again, then run Install.cmd in the extracted folder. Nothing was changed."; exit 1 }
     }
     if ($NoSetup) { $all.ReleaseMutex(); exit 10 }
+    if ($Panel -and !(Close-Launcher (Get-Root $here))) { exit 1 }
     # (the lock is held until the end, like beside a new version. As a part of this setup friends.ps1 does not go back by itself)
     $env:OSF_SETUP = $here
     if (Get-Safe $here) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$here\update.ps1" -Recover; if ($LASTEXITCODE -ne 0) { exit 7 } }
+    if ($Panel) {
+        try { exit (Build-Friends $here) }
+        finally { $env:OSF_SETUP = $null; $all.ReleaseMutex() }
+    }
     & "$here\Install.cmd" placed
     exit $LASTEXITCODE
 }
@@ -373,7 +391,10 @@ if ($Auto) {
     exit $(if ($why) { 1 } else { 0 })
 }
 $env:OSF_SETUP = $place   # (its calls of friends.ps1 are a part of this setup: they do not wait for its end)
-& "$place\Install.cmd" placed
-$code = $LASTEXITCODE; $env:OSF_SETUP = $null
+if ($Panel) {
+    try { $code = Build-Friends $place } catch { $code = 1 }
+} else { & "$place\Install.cmd" placed; $code = $LASTEXITCODE }
+$env:OSF_SETUP = $null
 if ($code -ne 0 -and (Test-Path -LiteralPath $safe)) { 'The new version could not be built, so it is taken back.'; [void](Undo $place $safe) }
+if ($Panel) { $all.ReleaseMutex() }
 exit $code

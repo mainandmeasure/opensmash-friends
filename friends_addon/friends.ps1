@@ -26,7 +26,13 @@ $kept = Join-Path $addon 'kept'
 $stateFile = Join-Path $addon 'state.json'
 $log = Join-Path $addon 'friends.log'
 function Write-Log($m) { try { Add-Content $log ("{0} {1}" -f (Get-Date -Format 's'), $m) } catch { } }
-function Say($m, $seconds) { if (-not $NoStart) { $null = (New-Object -ComObject WScript.Shell).Popup($m, $seconds, 'OpenSmash') } }
+function Say($m, $seconds) {
+    if ($NoStart -or $env:OPENSMASH_FRIENDS_QUIET -eq '1') { return }
+    . "$addon\window.ps1"
+    Open-SetupWindow -Title 'OpenSmash Friends' -Steps @()
+    try { $null = Ask-Setup -Question $m -Buttons @('OK') -After $seconds }
+    finally { Close-SetupWindow }
+}
 function Get-Hash($f) { if (Test-Path $f) { (Get-FileHash $f).Hash } else { '' } }
 
 # the add-on's own files, as files.txt names them; none: it has no such list

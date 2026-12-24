@@ -294,7 +294,7 @@ public static class NativeChecks
                     Record(Row("bug")[7] == "What went wrong?", "Offer native bug description input");
                     NoCommand(() => { Press("typed", "bug", "Audio cut out"); Choose("no"); }, "Cancel diagnostics");
                     Press("typed", "bug", "Audio cut out");
-                    Command("yes", "reportcopy", "Audio cut out");
+                    Command("yes", "bug", "Audio cut out");
                     Command("sound", "sound");
                     Record(Row("sound")[3] == "On", "Show updated sound setting");
                     Choose("chat");

@@ -49,13 +49,14 @@ namespace OpenSmash.Launcher
             _strip = Add(new FlowLayoutPanel
             {
                 Name = "attachments",
+                Visible = false,
                 Size = new Size(Wide, Px(78)),
                 Margin = new Padding(0, Px(10), 0, 0),
                 WrapContents = false,
                 BackColor = Color.Transparent
             });
             Row(("ADD FILES", false, Choose), ("PASTE PICTURE", false, () => Paste(true)));
-            Words("Logs of the last game go with it (no names, addresses or messages in them)",
+            Words("Last game logs are included without names, addresses or messages.",
                 13, Theme.Muted).Margin = new Padding(0, Px(14), 0, 0);
             Row(("SEND", true, SendBug), ("CANCEL", false, Close));
             _send = (Button)AcceptButton!;
@@ -327,6 +328,7 @@ namespace OpenSmash.Launcher
                 }
             }
             finally { _strip.ResumeLayout(); }
+            _strip.Visible = _files.Count != 0;
             Ready();
         }
 

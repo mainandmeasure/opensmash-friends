@@ -264,6 +264,7 @@ namespace OpenSmash.Launcher
                 : OtherRuns(v) ? "The lobby running now is " + v.Running.ToUpperInvariant() + ". Close the game to change it."
                 : doubt ? doubts.Trim()
                 : v.NetState == FriendsState.Checking ? v.NetState + "..."
+                : !v.Public && v.Ports && v.Router is "None" or "Taken" or "Shared" ? RouterStatus(v)
                 : v.Public ? "Public: anyone in the online lobby can see and join your room. Relayed by the server, so it can lag more."
                 : v.Mods ? "Private, with HewDraw Remix: every fighter is changed. Whoever joins gets the same mods by themselves."
                 : "Private: only people with your invite can join. " + (v.MyCode.Length > 0 ? "Code " + v.MyCode + " holds your IP address." : "");

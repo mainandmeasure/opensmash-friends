@@ -113,7 +113,7 @@ static class P
         AssemblyLoadContext.Default.Resolving += (c, n) => File.Exists(Path.Combine(app, n.Name + ".dll")) ? c.LoadFromAssemblyPath(Path.Combine(app, n.Name + ".dll")) : null;
         var type = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(app, "OpenSmash.Friends.dll")).GetType("OpenSmash.Launcher.InviteCard", true)!;
         var before = GetForegroundWindow();
-        if (args.Length > 2 && args[2] == "looks") return Looks.Draw(type.Assembly, args[1]);
+        if (args.Length > 2 && args[2] == "looks") return Looks.Draw(type.Assembly, args[1], args.Length > 3 && args[3] == "bugs");
         if (args.Length > 2) return Pictures(type.Assembly, args[1], Check);
         int joined = 0;
         Form Card(string who) { var f = (Form)Activator.CreateInstance(type, who, SystemIcons.Application, (Action)(() => joined++))!; f.FormClosed += (s, e) => f.Dispose(); f.Show(); Application.DoEvents(); return f; }

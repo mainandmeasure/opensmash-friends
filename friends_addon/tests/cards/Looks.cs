@@ -66,9 +66,15 @@ static class Looks
         (v.InviteId, v.InviteFrom) = ("i", "Alex"); Call(menu, "Snap", Path.Combine(folder, "panel-invited.png"), "friends", "", null);
     }
 
-    public static int Draw(Assembly app, string folder)
+    public static int Draw(Assembly app, string folder, bool bugsOnly = false)
     {
         Type T(string name) => app.GetType("OpenSmash.Launcher." + name, true)!;
+        foreach (float s in new[] { 1f, 1.5f, 2f, 3.5f })
+        {
+            using var bug = (Form)Activator.CreateInstance(T("BugForm"), null, s, s == 1 ? "" : "crash")!;
+            Window(bug, Path.Combine(folder, $"bug-s{(int)(s * 100)}.png"));
+        }
+        if (bugsOnly) return 0;
         var link = new Told { View = View(12) };
         var page = (Form)Activator.CreateInstance(T("FriendsWindow"), link, folder, SystemIcons.Application, (Action)(() => { }))!;
         var its = page.GetType().GetProperty("Page")!.GetValue(page)!;

@@ -18,6 +18,7 @@ $app = Join-Path $addon 'app\OpenSmash.Friends.exe'
 if (Test-Path $app) { try { $q = Start-Process $app "--quit --root `"$root`"" -PassThru; if (-not $q.WaitForExit(25000)) { $q.Kill() } } catch { } }
 foreach ($p in Get-Process OpenSmash.Friends -ErrorAction SilentlyContinue) { if ($p.Path -and $p.Path.StartsWith("$addon\app\", 'OrdinalIgnoreCase')) { try { $p.Kill(); if (-not $p.WaitForExit(5000)) { throw 'it goes on' } } catch { $left += 'Friends itself did not close: quit it from its icon near the clock.' } } }
 if (-not $KeepShortcut) {
+    if ((& "$addon\firewall.ps1" -Remove) -ne 'ready') { $left += 'Could not remove the Friends firewall rules. Check Windows Firewall.' }
     Set-Content (Join-Path $addon 'restored.txt') 'Restore.cmd was run: the Steam entry, if it is still there, opens the official launcher.'
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $addon 'steam.ps1') -Remove -Ask
     if ($LASTEXITCODE -ne 0) { $left += 'The Steam entry is still in your library (the reason is above). It opens the official launcher now.' }

@@ -1,0 +1,74 @@
+# Check first without elevation. Only our two inbound UDP rules can be added or removed.
+param([switch]$Apply, [switch]$Remove, [switch]$Elevated)
+$ErrorActionPreference = 'Stop'
+
+function Get-FriendsRules($folder) {
+    $root = Split-Path -Parent $folder
+    if (!(Test-Path -LiteralPath "$root\tools\install_opensmash.ps1")) { $root = "$root\downloads\OpenSmash" }
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $tag = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($folder.ToUpperInvariant())), 0, 8) }
+    finally { $hash.Dispose() }
+    @{ Name = "OpenSmash Friends - Smash ($tag)"; Path = "$root\build\ssbu.exe"; Port = '39420' }
+    @{ Name = "OpenSmash Friends - Friends ($tag)"; Path = "$folder\app\OpenSmash.Friends.exe"; Port = '39421' }
+}
+
+function Get-RulePlan($spec, $rules, $profiles, $remove) {
+    $ours = @($rules | Where-Object { $_.Name -eq $spec.Name })
+    $exact = @($rules | Where-Object {
+        $_.ApplicationName -eq $spec.Path -and $_.Direction -eq 1 -and $_.Protocol -eq 17 -and
+        $_.LocalPorts -eq $spec.Port -and $_.Action -eq 1
+    })
+    if ($remove) {
+        if (!$ours) { return 'ready' }
+        if ($ours.Count -eq 1 -and $ours[0] -in $exact -and $ours[0].Grouping -eq 'OpenSmash Friends') { return 'remove' }
+        return 'conflict'
+    }
+    foreach ($rule in $rules) {
+        if ($rule.ApplicationName -ne $spec.Path -or !$rule.Enabled -or $rule.Direction -ne 1 -or !($rule.Profiles -band $profiles)) { continue }
+        if ($rule.Action -eq 0 -and $rule.Protocol -in 17,256) { return 'blocked' }
+    }
+    foreach ($rule in $exact) {
+        if ($rule.Enabled -and ($rule.Profiles -band $profiles) -eq $profiles -and $rule.RemoteAddresses -eq '*') { return 'ready' }
+    }
+    if ($ours) { return 'conflict' }
+    'add'
+}
+
+function Sync-FriendsFirewall($policy, $specs, $remove, $write) {
+    $rules = @($policy.Rules | Where-Object { $_.Name -in $specs.Name -or $_.ApplicationName -in $specs.Path })
+    $result = 'ready'
+    foreach ($spec in $specs) {
+        $plan = Get-RulePlan $spec $rules $policy.CurrentProfileTypes $remove
+        if ($plan -eq 'ready') { continue }
+        if ($plan -in 'blocked','conflict') { return $plan }
+        if (!$write) { $result = 'change'; continue }
+        if ($plan -eq 'remove') { $policy.Rules.Remove($spec.Name); continue }
+        if (!(Test-Path -LiteralPath $spec.Path -PathType Leaf)) { return 'missing' }
+        $rule = New-Object -ComObject HNetCfg.FWRule
+        $rule.Name = $spec.Name
+        $rule.Grouping = 'OpenSmash Friends'
+        $rule.ApplicationName = $spec.Path
+        $rule.Protocol = 17
+        $rule.LocalPorts = $spec.Port
+        $rule.Direction = 1
+        $rule.Profiles = 2147483647
+        $rule.Action = 1
+        $rule.Enabled = $true
+        $policy.Rules.Add($rule)
+    }
+    $result
+}
+
+try {
+    $specs = @(Get-FriendsRules $PSScriptRoot)
+    if (!$Remove -and ($specs | Where-Object { !(Test-Path -LiteralPath $_.Path -PathType Leaf) })) { return 'missing' }
+    $policy = New-Object -ComObject HNetCfg.FwPolicy2
+    $state = Sync-FriendsFirewall $policy $specs $Remove $Elevated
+    if ($Elevated) { exit [int]($state -ne 'ready') }
+    if ($state -ne 'change' -or !($Apply -or $Remove)) { return $state }
+    $argsLine = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Elevated"
+    if ($Remove) { $argsLine += ' -Remove' }
+    $p = Start-Process "$PSHOME\powershell.exe" $argsLine -Verb RunAs -WindowStyle Hidden -PassThru -Wait
+    if ($p.ExitCode) { return 'failed' }
+    Sync-FriendsFirewall (New-Object -ComObject HNetCfg.FwPolicy2) $specs $Remove $false
+} catch { if ($Elevated) { exit 1 }; 'failed' }

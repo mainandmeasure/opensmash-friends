@@ -37,6 +37,7 @@ string real = args[0], app = args[1], fake = args[2];
 int bad = 0;
 void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) bad++; }
 if (GameStart.Running()) { Console.WriteLine("a game is running: not tested"); return 3; }
+if (args[^1] == "compat") { var (no, odd2) = Compat.Read(real); foreach (var w in no) Console.WriteLine("FAIL " + w); foreach (var w in odd2) Console.WriteLine("note: " + w); return no.Count; }
 if (args.Contains("ota")) return await Otas.Run(real, app, fake);
 if (args.Contains("steam")) return await Steams.Run(app, fake);
 if (args.Contains("reports")) return ReportTests.Run();

@@ -267,6 +267,7 @@ static size_t cut_answer(const unsigned char *d, size_t n, const Known *who, int
     return end;
 }
 
+static void osf_shown(int kept);
 /* The game's message: +0x08 broken, +0x10 its bytes {+0x10 where, +0x18 end, +0x28 begin}, +0x18 read so far */
 static void read_arenas(Ctx *c, void *user) {
     (void)user;
@@ -295,8 +296,16 @@ static void read_arenas(Ctx *c, void *user) {
     b[2] = where; b[3] = end; b[5] = begin; m[3] = end;
     free(to);
     free(who);
+    osf_shown(kept);
     char t[40]; snprintf(t, sizeof t, "%d", kept); say("friends' arenas shown: ", t);
 }
+
+/* for the walk to a friend's arena (menu.c): how many arenas the friends share now, how many the last answer showed, and how many
+ * answers there were */
+static volatile LONG shown, answers;
+__declspec(dllexport) void osf_arenas(long *now, long *last, long *times) { *now = arenas(); *last = shown; *times = answers; }
+
+static void osf_shown(int kept) { InterlockedExchange(&shown, kept); InterlockedIncrement(&answers); }
 
 static int same_code(uint64_t a, const uint32_t code[4]) { uint32_t now[4]; return peek(a, now, sizeof now) && !memcmp(now, code, sizeof now); }
 

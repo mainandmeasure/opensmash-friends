@@ -120,7 +120,8 @@ namespace OpenSmash.FriendsCore
             public bool CanPublic { get; set; }
             internal bool Ended;   // (its line is over, also for what it had already sent)
             TaskCompletionSource<int>? _public;
-            public int Show, ShowFriends, PublicStart;
+            public int Show, ShowFriends, PublicStart, ArenaStart;
+            public bool StartArena() { if (!CanPublic || Gone) return false; ArenaStart++; Push(); return true; }
 
             public async Task<(bool Yes, bool Silence)> Ask(FriendsAsk ask)
             {

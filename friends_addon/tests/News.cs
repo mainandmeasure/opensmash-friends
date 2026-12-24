@@ -31,7 +31,7 @@ static class NewsTests
         public void Offer(string v, string h, string n, bool a) { } public bool InUse() => false; public bool Away() => false;
         public void Said(string f, ChatLine l) { } public void ChatChanged() { } public void CallChanged(string f, CallState s) { } public Action<byte[]> OpenSound(Action<byte[]> send) => null; public void CloseSound() { }
     }
-    sealed class Front : IFriendsFront { public Task<(bool, bool)> Ask(FriendsAsk ask) => Task.FromResult((true, false)); public bool CanPublic => false; public Task<int> StartPublic() => Task.FromResult(0); }
+    sealed class Front : IFriendsFront { public Task<(bool, bool)> Ask(FriendsAsk ask) => Task.FromResult((true, false)); public bool CanPublic => false; public Task<int> StartPublic() => Task.FromResult(0); public bool Can; public int Arenas; public bool StartArena() { if (Can) Arenas++; return Can; } }
 
     static int _bad;
     static void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) _bad++; }
@@ -171,7 +171,7 @@ static class NewsTests
             var u = peers[n] = new UdpClient(new IPEndPoint(IPAddress.Parse("127.0.0." + n), port));
             Task.Run(async () => { while (true) try { var r = await u.ReceiveAsync(); string raw = Encoding.UTF8.GetString(r.Buffer); var t = raw.Split(' '); if (t[0] != "OSF3" || t.Length < 4) continue;
                 if (t[1] == "got") { lock (said) answers[t[2]] = t[3]; continue; }
-                lock (said) said.Add((n, t[1], Encoding.UTF8.GetString(Convert.FromBase64String(t[3])))); if (t[1] == "ses") u.Send(Encoding.UTF8.GetBytes("OSF3 got " + t[2] + " ok"), r.RemoteEndPoint); } catch (SocketException) { } catch (ObjectDisposedException) { return; } });
+                lock (said) said.Add((n, t[1], Encoding.UTF8.GetString(Convert.FromBase64String(t[3])))); if (t[1] is "ses" or "knock") u.Send(Encoding.UTF8.GetBytes("OSF3 got " + t[2] + (t[1] == "ses" ? " ok" : " none")), r.RemoteEndPoint); } catch (SocketException) { } catch (ObjectDisposedException) { return; } });
             return u;
         }
         string Tell(int n, string kind, string what)
@@ -211,6 +211,10 @@ static class NewsTests
 
         // asking to come in while no lobby is open
         Check(Tell(2, "knock", "1") == "none" && Tell(9, "knock", "1") == "", "JOIN LOBBY without a lobby says so; a stranger learns nothing");
+        // a friend in a Battle Arena, and no game here: one press
+        Tell(2, "room", "65536|" + SmashList.LobbyOf(one)); Check(Until(() => home.Get(() => e1.InArena(Code(2)))), "a friend's arena is known");
+        Do(new() { Op = "join", Name = "Maker" }); Check(Until(() => View().Message.Contains("press PLAY")) && front.Arenas == 0, "a window that cannot start PLAY's game says the way: " + View().Message);
+        front.Can = true; Do(new() { Op = "join", Name = "Maker" }); Check(Until(() => front.Arenas == 1) && View().Message.Contains("goes there by itself"), "from the launcher the game starts and goes there: " + View().Message);
         Do(new() { Op = "voiceauto", Yes = true }); Do(new() { Op = "funny" }); var set = View();
         Check(set.AutoVoice && set.Funny == VoiceFx.All, "voice chat is on for good, and FUNNY VOICES goes on to ALL");
         Do(new() { Op = "guide" }); home.Get(() => { e1.Dispose(); return 0; });

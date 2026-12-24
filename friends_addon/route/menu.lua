@@ -60,6 +60,77 @@ osf.patch["menu/main/main_menu_footer"] = function(m)
   end
 end
 
+-- ---- into the arena by itself: the host's is created, a friend's is joined
+-- Which screen it is on comes from the game's own layouts (the one that takes the buttons), read again before every press. One
+-- button at a time; whatever is not expected here ends it, and the screen is the player's.
+
+local PANELS = {"online_room_subwindow", "online_room_detail", "online_room_search_list", "online_room_search", "online_room_make", "online_room_top"}
+local w = {panel = "", since = 0, pressed = 0, count = 0}
+
+local function finish(why) osf.set("walk", "") osf.log("the way into the arena: " .. why) end
+
+function osf.walk()
+  local way = osf.get("walk")
+  if way == "" or not LayoutRootList or not LayoutRootList.online_room_top then return end
+  local now, ended, open, shown, answers = osf.do_("walk"):match("(%d+) (%d+) (%d+) (%d+) (%d+)")
+  now, open, shown, answers = tonumber(now), tonumber(open), tonumber(shown), tonumber(answers)
+  if ended ~= "0" then return finish("the player goes on") end
+  local panel = ""
+  for _, n in ipairs(PANELS) do
+    local r = LayoutRootList[n]
+    if r and r:is_enable_input() then panel = n:sub(13) break end
+  end
+  if panel ~= w.panel then w.panel, w.since, w.step = panel, now, 0 osf.log("arena screen: " .. panel) end
+  if not w.began then   -- (once in a game: who comes back from an arena wants to choose)
+    if osf.get("walked") ~= "" then return finish("it was walked already") end
+    osf.set("walked", "1")
+    w.began = now
+  end
+  local waits = way == "join" and panel == "top" and open == 0
+  if waits then   -- (the friend's arena is not there yet; the player may do something else)
+    if now - w.began > 300000 then finish("no friend's arena in five minutes") end
+    w.waited = true
+    return
+  end
+  if w.waited then w.waited = nil w.began = now end
+  if now - w.began > 60000 then return finish("it took too long") end
+  if panel == "" then return end   -- (between two screens, or a message of the game's: the player answers it)
+  osf.do_("walk", "-")   -- (the player's buttons wait, B ends it)
+  if now - w.since < 500 or now - w.pressed < 500 then return end
+  local function press(b)
+    w.count, w.pressed, w.step = w.count + 1, now, w.step + 1
+    if w.count > 30 then return finish("too many presses") end
+    osf.do_("walk", b)
+  end
+  if panel == "detail" then press(w.step % 2 == 0 and "RIGHT" or "A")   -- (Cancel is chosen first)
+  elseif way == "host" then
+    if panel == "top" then press("A")
+    elseif panel == "make" then press("PLUS")
+    else finish("another screen: " .. panel) end
+  elseif panel == "top" then press(w.step == 0 and "DOWN" or "A")
+  elseif panel == "make" then press("B")   -- (the first press down was not taken)
+  elseif panel == "search" then w.answers = answers press("A")
+  elseif panel == "search_list" then
+    if answers == w.answers then return end
+    if shown == 1 then if now - w.since > 1000 then press("A") end
+    elseif shown > 1 then finish("the player picks one of " .. shown)
+    elseif now - w.pressed > 4000 then w.answers = answers press("X") end
+  else finish("another screen: " .. panel) end
+end
+
+osf.patch["common/state_function"] = function(m)
+  local update = m.update
+  if not update then return end
+  m.update = function(...)
+    if LayoutRootList and LayoutRootList.online_room_top then
+      osf.tick()
+      local ok, e = pcall(osf.walk)
+      if not ok then finish(tostring(e)) end
+    end
+    return update(...)
+  end
+end
+
 osf.patch["menu/main/main_menu_layer_online"] = function(m)
   local initialize = m.initialize
   m.initialize = function(self, ...)

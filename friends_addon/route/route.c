@@ -11,7 +11,8 @@
  *            host   ... and a room of one's own is opened
  *            join   ... and the one room there is entered, when it is this private lobby's host's
  *            watch  only looks and logs: no button is added or left out (for tests)
- *            near   nothing of the above: only the places for the voice, and which Battle Arena it is (a public game)
+ *            near   nothing of the above: only the places for the voice, and which Battle Arena it is (a public game).
+ *                   With OSF_TITLE the title screen is walked past as above, and nothing after it
  * It is taken out of the environment before anything else, so a game that starts itself again (settings) walks nothing.
  *
  * No button is pressed blindly. Each press needs the screen it is meant for, read from the game's own state in that very
@@ -154,6 +155,7 @@ static uint64_t walk(int ldn, ULONGLONG now) {
     char w[120];
     if (is("MeleeScene")) { end("a fight: stopped"); return 0; }
     if (!walking) {   /* up to the main menu only the title screen gets a press; all else there is the game's or the player's */
+        if (is("MainMenuScene") && way == PLAYED) { end("past the title screen: done"); return 0; }
         if (is("MainMenuScene")) walking = 1;
         else return is("TitleScene") ? press(TITLE, ZR, 1000, now) : 0;
     }
@@ -391,6 +393,8 @@ __declspec(dllexport) void mod_init(const HookApi *a) {
     char text[16] = "";
     DWORD n = GetEnvironmentVariableA("OSF_ROUTE", text, sizeof text);
     SetEnvironmentVariableA("OSF_ROUTE", NULL);   /* (first of all, also when it is no use: once is once) */
+    int title = GetEnvironmentVariableA("OSF_TITLE", NULL, 0) != 0;
+    SetEnvironmentVariableA("OSF_TITLE", NULL);
     if (!n) return;
     char mods[1100] = "";
     if (GetEnvironmentVariableA("SSBU_MODS", mods, sizeof mods) >= sizeof mods) mods[0] = 0;
@@ -415,7 +419,8 @@ __declspec(dllexport) void mod_init(const HookApi *a) {
                      && api->install(JOIN_ANSWER[1], arena_answer, &answer_orig[1], &answer_orig[1])) api->install(ARENA_JOIN, arena_join, NULL, &join_orig);
         }
         friends_start(api);
-        InterlockedExchange(&over, 1);
+        if (title && (pad_id = api->install(PAD_SET, pad_set, NULL, &pad_orig)) != 0) InterlockedExchange(&on, 1);
+        else InterlockedExchange(&over, 1);
         say("on: ", text);
         return;
     }

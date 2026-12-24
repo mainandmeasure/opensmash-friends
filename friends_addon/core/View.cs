@@ -150,6 +150,7 @@ namespace OpenSmash.FriendsCore
         public int Started { get; set; }      // goes up with each game started: the launcher gets out of the way
         public int Show { get; set; }         // goes up when the launcher's window is wanted
         public int ShowFriends { get; set; }  // ... at its FRIENDS tab
+        public int ArenaStart { get; set; }   // goes up when this launcher is to start the game as PLAY does, for a friend's Battle Arena
         public int PublicStart { get; set; }  // goes up when this launcher is to start its public lobby
         public FriendsAsk? Ask { get; set; }
     }
@@ -201,5 +202,7 @@ namespace OpenSmash.FriendsCore
         bool CanPublic { get; }
         /// <summary>the process id of the game the launcher started for it, once it runs; 0: none came of it</summary>
         Task<int> StartPublic();
+        /// <summary>the launcher starts the game as its PLAY does, and it goes to the friend's Battle Arena by itself; false: this window cannot</summary>
+        bool StartArena() => false;
     }
 }

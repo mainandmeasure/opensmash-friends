@@ -14,6 +14,12 @@ function Stop-With($m) { "NOT DONE: $m"; exit 1 }
 function Sign { & dotnet run --project (Join-Path $here 'Sign') -c Release -v q -- @args; if ($LASTEXITCODE) { exit 1 } }
 function Ask-Git { $ErrorActionPreference = 'Continue'; $o = @(& git.exe -C $repoRoot @args 2>$null); if ($LASTEXITCODE) { Stop-With "git $args" }; $o }
 function Write-Inventory { $o = @(& $powershell -NoProfile -ExecutionPolicy Bypass -File "$addon\update.ps1" -List); if ($LASTEXITCODE -or -not (Test-Path "$addon\files.txt")) { Stop-With "files.txt was not written: $o" }; $o }
+# (tests\foundation.py wrote down which files passed it: these very ones have to be)
+function Test-Foundation {
+    $lines = [string[]]@([IO.File]::ReadAllLines("$addon\files.txt") | Where-Object { $_ -and -not $_.EndsWith('version.txt') }); [Array]::Sort($lines, [StringComparer]::Ordinal)
+    $sha = [Security.Cryptography.SHA256]::Create(); $is = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n"))).Replace('-', '').ToLowerInvariant()
+    if (-not (Test-Path "$here\out\foundation.txt") -or (Get-Content "$here\out\foundation.txt" -Raw).Trim() -ne $is) { Stop-With 'these files have not passed the foundation test: python friends_addon\tests\foundation.py <OpenSmash folder>' }
+}
 $change = @(if ($ChangeKey) { 'changekey' })
 function Set-Source($repo, $keys) { [IO.File]::WriteAllText($source, "{`n  `"repo`": `"$repo`",`n  `"keys`": [" + (($keys | ForEach-Object { "`"$_`"" }) -join ', ') + "]`n}`n") }
 
@@ -45,6 +51,7 @@ if (-not $Publish) {
     [IO.File]::WriteAllText("$addon\version.txt", "$Version`r`n")
     Remove-Item "$addon\files.txt" -Force -ErrorAction SilentlyContinue   # (an old list never passes for this one)
     Write-Inventory
+    Test-Foundation
     Sign 'make' $addon $out $Key (Resolve-Path -LiteralPath $Notes).Path @change
     "Ready in $out. Try it on your own PC, commit and push to main, then: release.ps1 -Version $Version -Publish"
     exit 0

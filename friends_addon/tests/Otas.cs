@@ -178,6 +178,9 @@ static class Otas
                 peer.Send(Text("OSF3 call 00000000000000C2 " + Convert.ToBase64String(Text("00000000000000AC"))), me); await Task.Delay(500); tab.Send(new FriendsCommand { Op = "host" });
                 Check(await Until(() => tab.View.Message.Contains("being updated"), 3) && tab.View.Call == "" && !GameStart.Running(), "while it is installed no call and no game begins"); await Until(() => tab.View.Update == "" && tab.View.Message.Contains("waits"));
             }
+            web.Hold = 1500; await Begin(true); Put(answer, "done|3.1.0|"); web.Hold = 0; Check(await Until(() => Ran() == 1, 60), "AUTO UPDATE on, OpenSmash was opened just now: it goes in by itself"); await Task.Delay(2500);
+            // (from here on: OpenSmash is open for longer, and the player is at the PC)
+            Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_JUSTOPENED", "0"); Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_AWAY", Path.Combine(box, "away"));
             await Begin(true); await Until(() => tab.View.UpdateTo == "3.1.0" && File.Exists(Path.Combine(data, "update", "3.1.0.zip")) && tab.View.Update == "");
             await Task.Delay(4000); Check(Ran() == 0, "AUTO UPDATE on: it is loaded by itself, and waits while OpenSmash is open");
             Put(answer, "done|3.1.0|"); await Until(() => tab.View.NetState != FriendsState.Checking, 60); tab.Send(new FriendsCommand { Op = "host" }); await Until(() => GameStart.Running() && tab.View.Playing, 25); tab.Send(new FriendsCommand { Op = "updatenow" });

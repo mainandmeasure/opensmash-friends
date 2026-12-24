@@ -316,10 +316,24 @@ static int hud_phase(int was) {
     return there < 2 ? 0 : go ? 2 : was >= 2 ? 3 : 1;
 }
 
+/* The walk into the arena (menu.lua, osf.walk): it knows the screen from the game's own layouts, and asks for one button at a time.
+ * While it walks, player 1's other buttons wait; B ends it. */
+static volatile LONG walk_press, walk_from, walk_at, walk_ended;
+static int walk_since(LONG at) { int32_t ms = (int32_t)((uint32_t)GetTickCount64() - (uint32_t)at); return ms < 0 ? 0 : ms; }
+static int walk_holds(void) { return walk_at && walk_since(walk_at) < 400; }
+static void walk_pad(Ctx *c) {
+    uint32_t slot = 1;
+    if (!walk_holds() || !peek(c->x[0] + 8, &slot, 4) || slot) return;
+    if (c->x[1] & 2) { InterlockedExchange(&walk_ended, 1); InterlockedExchange(&walk_at, 0); InterlockedExchange(&walk_press, 0); return; }
+    c->x[1] = walk_press && walk_since(walk_from) < 60 ? (uint64_t)walk_press : 0;   /* (a few readings: held longer, a menu moves more than one row) */
+    c->x[2] = c->x[3] = c->x[4] = c->x[5] = 0;
+}
+
 static HookOrig hud_pad_o;
 static int hud_pad_id;
 static void hud_pad(Ctx *c, void *user) {   /* (only while something is asked, before GO, when the game does nothing with it) */
     static uint64_t from;
+    walk_pad(c);
     LONG bit = hud ? hud->asks : 0;
     if (bit && c->x[1] & (uint32_t)bit) {
         if (hud->held_since ? from == c->x[0] : hud->phase == 1) InterlockedExchange(&hud->held_at, (LONG)(uint32_t)GetTickCount64());
@@ -341,7 +355,7 @@ static DWORD WINAPI hud_watch(void *user) {
         if (phase != hud->phase) { hud->phase_at = (LONG)((uint32_t)GetTickCount64() | 1); InterlockedExchange(&hud->phase, phase); }
         if (hud->held_since && (int32_t)((uint32_t)GetTickCount64() - (uint32_t)hud->held_at) > 200) hud->held_since = 0;   /* (its controller is gone) */
         LONG asks = hud->asks && hud_there();
-        if (hud_pad_id && asks != padding) { padding = asks; hud->held_since = 0; if (asks) api->enable(hud_pad_id); else api->remove(hud_pad_id); }
+        if (hud_pad_id && (asks | (walk_holds() ? 1L << 30 : 0)) != padding) { padding = asks | (walk_holds() ? 1L << 30 : 0); if (!asks) hud->held_since = 0; if (padding) api->enable(hud_pad_id); else api->remove(hud_pad_id); }
         LONG want = hud_wanted();
         if (InterlockedExchange(&show_on, want) != want) { if (want) { memset(hud_filled, 0, sizeof hud_filled); hud_began = hud_frame; api->enable(unmap_id); api->enable(frame_id); api->enable(show_id); } else { api->remove(show_id); api->remove(frame_id); api->remove(unmap_id); } }
     }

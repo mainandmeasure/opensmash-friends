@@ -388,7 +388,7 @@ namespace OpenSmash.Launcher
             view.Ask = client.Asking;
             view.Show = client.Show;
             view.ShowFriends = client.ShowFriends;
-            view.PublicStart = client.PublicStart;
+            view.PublicStart = client.PublicStart; view.ArenaStart = client.ArenaStart;
             view.Root = _root;
             view.Free = false;
             _server.Send(client, view);
@@ -816,10 +816,11 @@ namespace OpenSmash.Launcher
                 word => { if (word == "open") ShowFriends(); else Send(new FriendsCommand { Op = word == "yes" ? "updatenow" : "updatelater", Id = hash }); });
         }
         long _launcherAt = long.MinValue / 2;
+        static readonly long JustOpened = long.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_JUSTOPENED"), out long ms) ? ms : 90000;   // (tests: another time)
         public bool Spare()
         {
             if (LauncherRuns() && !LauncherOpen() || _voiceForm != null || Application.OpenForms.OfType<Sheet>().Any() || _chats.Values.Any(c => c.Writing) || GameChat.Smash() != 0) return false;
-            return AtPc.Away() || LauncherOpen() && Environment.TickCount64 - _launcherAt < 90000 && _chats.Count == 0;
+            return AtPc.Away() || LauncherOpen() && Environment.TickCount64 - _launcherAt < JustOpened && _chats.Count == 0;
         }
         public void Updating(string version)
         {

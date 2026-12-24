@@ -41,6 +41,20 @@ namespace OpenSmash.FriendsCore
             : _lobby.Length > 0 && !ArenaListed(code) ? name + " is in a Battle Arena on another server region: choose the same one in Settings > Online."
             : name + " is in a Battle Arena: in the game, Online > Smash > Battle Arenas > Join Arena > Friends' Arenas.";
 
+        string _toArena = "";   // the friend whose arena the game that starts now goes to
+        DateTime _toArenaAt;
+        /// <summary>once the game says which lobby server it is on: another one than the friend's never lists their arena, so the player is told</summary>
+        void LookToArena()
+        {
+            if (_toArena.Length == 0) return;
+            if (DateTime.UtcNow - _toArenaAt > TimeSpan.FromMinutes(5) || ArenaListed(_toArena) || !InArena(_toArena)) { _toArena = ""; return; }
+            if (_lobby.Length == 0 || Data.List.FirstOrDefault(f => f.Code == _toArena) is not { } friend) return;
+            _toArena = "";
+            Message = ArenaWay(friend.Name, friend.Code);
+            _shell.Told(friend.Name, "is on another server region: Settings > Online");
+            Changed();
+        }
+
         /// <summary>JOIN LOBBY on a friend's row</summary>
         async Task JoinFriend(Friend friend, IFriendsFront front, bool watch, bool arena)
         {
@@ -81,6 +95,13 @@ namespace OpenSmash.FriendsCore
                         return Current() && Regex.IsMatch(reply, @"^in\." + Regex.Escape(room) + @"\.[0-9]{1,11}\z");
                     }
                     await StartRoom(false, code, friend.Name, room, front, until, Still, Instead("Close your game and join " + friend.Name + "'s lobby?"), confirm: arena ? Confirm : null);
+                    return;
+                }
+                if (said == "none" && !Playing() && !_starting && _updating != "installing" && InArena(code) && front.StartArena())
+                {
+                    _toArena = code; _toArenaAt = DateTime.UtcNow;
+                    Message = "Joining " + friend.Name + "'s arena: the game goes there by itself.";
+                    Changed();
                     return;
                 }
                 if (said.Length > 0)

@@ -166,6 +166,7 @@ namespace OpenSmash.Launcher
             _friendsTimer.Tick += (s, e) =>
             {
                 bool busy = FriendsBusyNow();
+                if (_friendsWay != 0 && Environment.TickCount64 - _friendsWay > 5000 && (!busy || FriendsGameUp())) FriendsArenaWay(false);   // (only that one game walks)
                 if (busy != _friendsBusy) { _friendsBusy = busy; _friendsLink.Send(new FriendsCommand { Op = "busy", Yes = busy }); }
             };
             _friendsTimer.Start();
@@ -224,7 +225,33 @@ namespace OpenSmash.Launcher
             _friendsStarted = v.Started + 1;
             if (v.PublicStart > _friendsPublic) { _friendsPublic = v.PublicStart; _ = FriendsPublicLobby(v.PublicStart); }
             else _friendsPublic = v.PublicStart;
+            if (v.ArenaStart > _friendsArena) { _friendsArena = v.ArenaStart; FriendsToArena(); }
+            else _friendsArena = v.ArenaStart;
             _friendsPage.Changed(_view == "friends");
+        }
+
+        // A friend's Battle Arena: the game started as PLAY does, on the player's own server region. route\ goes past the title screen
+        // and through the menus to Friends' Arenas (route\menu.lua, osf.walk).
+        int _friendsArena;
+        long _friendsWay;
+        void FriendsToArena()
+        {
+            if (FriendsGameRuns() || FriendsBusyNow()) return;
+            FriendsArenaWay(true);
+            ((IFriendsHost)this).PlaySmash();
+        }
+        void FriendsArenaWay(bool on)
+        {
+            _friendsWay = on ? Environment.TickCount64 : 0;
+            Environment.SetEnvironmentVariable("OSF_TITLE", on ? "1" : null);
+            Environment.SetEnvironmentVariable("OSF_ARENA_MENU", on ? "join" : null);
+        }
+        bool FriendsGameUp()
+        {
+#if FRIENDS_HAS__gameProcess
+            try { return _gameProcess is { HasExited: false }; } catch (InvalidOperationException) { }
+#endif
+            return false;
         }
 
         void FriendsFront()

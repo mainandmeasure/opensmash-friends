@@ -104,7 +104,7 @@ static char *env(const char *n) { static char b[64]; return GetEnvironmentVariab
 
 
 int main(void) {
-    first_thread = GetCurrentThreadId(); inside = CreateEventA(NULL, 0, 0, NULL); go_on = CreateEventA(NULL, 0, 0, NULL);
+    int before; first_thread = GetCurrentThreadId(); inside = CreateEventA(NULL, 0, 0, NULL); go_on = CreateEventA(NULL, 0, 0, NULL);
     clock_now = 100000; pad = HEAP + 0x20000; local = HEAP + 0x20100;
     room(HEAP); room(HEAP + 0x20000); room(PAD_SET); room(ROOM_SCAN); room(SCENE_ROOT); room(DASH_ROOT); room(LIST_ROOT);
     for (int i = 0; i < 6; i++) { room(CODE[i].at); memcpy((void *)(uintptr_t)CODE[i].at, CODE[i].code, 16); }
@@ -122,10 +122,17 @@ int main(void) {
     begin("watch", "TitleScene"); run(20);
     Check(!g.presses && read1(0x41) == 0x41 && read1(B) == B && !over, "watch: nothing is added or left out");
 
+    /* a game that goes to the Battle Arenas: only the title screen is walked past */
+    room(ARENA_ID); room(ARENA_LEFT);
+    SetEnvironmentVariableA("OSF_TITLE", "1"); begin("near", "MovieScene"); run(5); Check(pad_fn && !g.presses && !over, "to the arenas: the title's film gets no press");
+    strcpy(g.scene, "TitleScene"); run(40); Check(over && !strcmp(g.scene, "MainMenuScene") && SAID("past the title") && !g.blind, "to the arenas: past the title screen");
+    before = g.presses; for (int i = 0; i < 500; i++) read1(0); Check(g.presses == before && read1(0x41) == 0x41 && !env("OSF_TITLE"), "and there the controller is the player's");
+    begin("near", "TitleScene"); run(20); Check(!pad_fn && !g.presses, "the launcher's PLAY: nothing is pressed");
+
     /* cancelling */
     begin("join", "SystemLoadSaveScene"); read1(B);
     Check(over && SAID("B button") && !g.blind, "B at the very first reading ends it");
-    begin("join", "TitleScene"); read1(0); read1(B); strcpy(g.scene, "TitleScene"); int before = g.presses; run(10); for (int i = 0; i < 500; i++) read1(0);
+    begin("join", "TitleScene"); read1(0); read1(B); strcpy(g.scene, "TitleScene"); before = g.presses; run(10); for (int i = 0; i < 500; i++) read1(0);
     Check(over && g.presses == before, "B on the title screen ends it, and no press comes after");
     for (int stage = 0; stage < 4; stage++) {
         begin("join", "TitleScene"); found(stage == 3, HOST_ADDRESS, 5);

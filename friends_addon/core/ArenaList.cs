@@ -107,6 +107,7 @@ namespace OpenSmash.FriendsCore
             if (game != 0)
             {
                 ReadLobby();
+                LookToArena();
                 _room = ArenaOf?.Invoke(game) ?? (OperatingSystem.IsWindows() ? _doorway.Arena(game) : 0);
             }
             foreach (string old in _rooms.Where(a => DateTime.UtcNow - a.Value.At > ArenaFor || !Data.List.Any(f => f.Code == a.Key)).Select(a => a.Key).ToList()) _rooms.Remove(old);

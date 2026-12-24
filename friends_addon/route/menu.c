@@ -286,6 +286,48 @@ static const char *keyboard(Ctx *c, const char *title, const char *before) {
     return ok ? typed : "";
 }
 
+/* The arena's name, when the walk creates it: the game asks for it with the console's keyboard. Asked once, answered once. */
+static HookOrig show_keys_o;
+static volatile LONG name_it;
+static char arena_name[80];
+static void show_keys(Ctx *c, void *user) {
+    uint64_t out = c->x[0], ask = c->x[1], to[2] = {0, 0};
+    uint32_t most = 0;
+    uint8_t utf8 = 0;
+    (void)user;
+    if (!InterlockedExchange(&name_it, 0) || !walk_holds() || !peek(out, to, 16) || !peek(ask + 0x3AC, &most, 4) || !peek(ask + 0x3BD, &utf8, 1) || !to[0]) { show_keys_o(c); return; }
+    wchar_t w[80] = L"";
+    MultiByteToWideChar(CP_UTF8, 0, arena_name, -1, w, 60);
+    size_t n = wcslen(w);
+    if (most && most < 80 && n > most) n = most;
+    if (n && w[n - 1] >= 0xD800 && w[n - 1] < 0xDC00) n--;   /* (no half letter) */
+    if (n < 80 && n && (utf8 ? 3 * n + 1 : 2 * n + 2) <= to[1]) {
+        w[n] = 0;
+        if (utf8) WideCharToMultiByte(CP_UTF8, 0, w, -1, (char *)to[0], (int)to[1], NULL, NULL);
+        else memcpy((void *)to[0], w, 2 * n + 2);
+        c->x[0] = 0;
+        api->log("friends menu: the arena has its name");
+        return;
+    }
+    show_keys_o(c);
+}
+
+/* the buttons the walk may ask for, and what it has to know: "<ms> <ended by the player> <friends' arenas now> <shown> <answers>" */
+static const char *walk(const char *button) {
+    static const struct { const char *name; LONG bit; } B[] = {{"A", 1}, {"B", 2}, {"X", 4}, {"PLUS", 1 << 10}, {"RIGHT", 1 << 14}, {"DOWN", 1 << 15}};
+    static char out[96];
+    static void (*about)(long *, long *, long *);
+    long now = 0, last = 0, times = 0;
+    if (!about) { HMODULE r = GetModuleHandleA("osf_route.dll"); if (r) about = (void (*)(long *, long *, long *))(void *)GetProcAddress(r, "osf_arenas"); }
+    if (about) about(&now, &last, &times);
+    if (button[0]) {
+        if (!walk_ended && hud_pad_id > 0) InterlockedExchange(&walk_at, (LONG)((uint32_t)GetTickCount64() | 1));
+        for (int i = 0; i < (int)(sizeof B / sizeof *B); i++) if (!strcmp(button, B[i].name)) { if (B[i].bit == 1 << 10) InterlockedExchange(&name_it, 1); InterlockedExchange(&walk_from, (LONG)(uint32_t)GetTickCount64()); InterlockedExchange(&walk_press, B[i].bit); }
+    }
+    snprintf(out, sizeof out, "%llu %d %ld %ld %ld", (unsigned long long)GetTickCount64(), walk_ended || hud_pad_id <= 0, now, last, times);
+    return out;
+}
+
 /* ---- what menu.lua asks: UiScriptPlayer.require2("osf", what, a, b) */
 
 static struct { char name[24], value[256]; } kept[32];   /* (each scene has a Lua state of its own) */
@@ -330,6 +372,7 @@ static void require2(Ctx *c, void *user) {
     else if (!strcmp(op, "set")) snprintf(kept_at(a, 1), sizeof kept[0].value, "%s", b);
     else if (!strcmp(op, "label")) r = say_as_label(a);
     else if (!strcmp(op, "event")) event(a);
+    else if (!strcmp(op, "walk")) r = walk(a);
     else if (!strcmp(op, "page")) { InterlockedExchange(&shared->open_at, (LONG)(GetTickCount64() | 1)); r = page(a); }
     else if (!strcmp(op, "there")) r = shared->there_at && (uint32_t)GetTickCount64() - (uint32_t)shared->there_at < 5000 ? "1" : "";
     else if (!strcmp(op, "scene")) {
@@ -479,7 +522,10 @@ __declspec(dllexport) void mod_init(const HookApi *a) {
     if (!shared) return;
     memcpy(shared->mark, "OSP1", 4);
     if (getenv("OSF_ARENA_MENU")) {
+        const char *way = getenv("OSF_ARENA_MENU"), *me = getenv("SSBU_NET_NAME");
         strcpy(kept_at("arena", 1), "1");
+        if (!strcmp(way, "host") || !strcmp(way, "join")) strcpy(kept_at("walk", 1), way);
+        snprintf(arena_name, sizeof arena_name, "%.60s", me && *me ? me : "Friends");
         SetEnvironmentVariableA("OSF_ARENA_MENU", NULL);
     }
     wanted = CreateEventA(NULL, FALSE, FALSE, NULL);
@@ -489,6 +535,7 @@ __declspec(dllexport) void mod_init(const HookApi *a) {
     draw_id = a->install(DRAW, draw, NULL, &draw_o);
     if (draw_id) a->remove(draw_id);
     hud_start();
+    if (*kept_at("walk", 0)) a->install_name("_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE", show_keys, NULL, &show_keys_o);
     quick_start();
 #ifdef OSF_DEV
     CreateThread(NULL, 0, quick_try, NULL, 0, NULL);

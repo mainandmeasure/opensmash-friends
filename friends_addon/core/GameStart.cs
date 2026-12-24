@@ -19,7 +19,7 @@ namespace OpenSmash.FriendsCore
         public static readonly string[] Cleared =
         {
             "SSBU_NET_BACKEND", "SSBU_DATA_ROOT", "SSBU_INPUT", "SSBU_NET_HOST", "SSBU_NET_RELAY", "SSBU_NET_BIND",
-            "SSBU_PRIVATE_PLAY", "SSBU_NET_PORT", "SSBU_NET_LAN", "SSBU_NET_DIRECT", "SSBU_RB", "SSBU_RB_NET", "OSF_ROUTE", "OSF_LOBBY", "OSF_MAPPED_ADDRESS", "OSF_ARENA_MENU",
+            "SSBU_PRIVATE_PLAY", "SSBU_NET_PORT", "SSBU_NET_LAN", "SSBU_NET_DIRECT", "SSBU_RB", "SSBU_RB_NET", "OSF_ROUTE", "OSF_LOBBY", "OSF_MAPPED_ADDRESS", "OSF_ARENA_MENU", "OSF_TITLE",
         };
 
         // How far the add-in (route\route.c) goes through the game's own menus: to an open room of one's own; into the one room
@@ -111,7 +111,8 @@ namespace OpenSmash.FriendsCore
                 psi.Environment["SSBU_MODS"] = route;
                 psi.Environment["OSF_ROUTE"] = "near";
                 psi.Environment["OSF_LOBBY"] = host ? "host" : "join";
-                psi.Environment["OSF_ARENA_MENU"] = "1";
+                psi.Environment["OSF_ARENA_MENU"] = host ? "host" : "join";   // (menu.lua: the arena is created, or the friend's joined, by itself)
+                psi.Environment["OSF_TITLE"] = "1";
             }
             else if (Walks(route))
             {

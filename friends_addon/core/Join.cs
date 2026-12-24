@@ -37,20 +37,20 @@ namespace OpenSmash.FriendsCore
         }
 
         /// <summary>JOIN LOBBY on a friend's row</summary>
-        async Task JoinFriend(Friend friend, IFriendsFront front, bool watch)
+        async Task JoinFriend(Friend friend, IFriendsFront front, bool watch, bool arena)
         {
             if (friend.Code.Length == 0) { Message = friend.Name + "'s address is not known yet. It fills in by itself when they add you, or join your lobby."; return; }
             bool CanJoin(string room)
             {
-                if (!watch || Friends.Arena(room)) return true;
+                if (!(watch || arena) || Friends.Arena(room)) return true;
                 Message = "Spectating needs a Battle Arena. Ask the host to open one.";
                 return false;
             }
             string code = friend.Code;
-            bool Still() => Data.List.Contains(friend) && friend.Code == code;
+            bool Still() => Data.List.Contains(friend) && friend.Code == code && (!arena || StateOf(code).StartsWith("HOST", StringComparison.Ordinal));
             // Only the newest invitation can be current. Ask the host again if it was for Classic.
             var invite = _invites.LastOrDefault(i => i.Code == code && i.Expires > DateTime.UtcNow);
-            if (invite != null && (!watch || Friends.Arena(invite.Room))) { await Join(invite, front); return; }
+            if (!arena && invite != null && (!watch || Friends.Arena(invite.Room))) { await Join(invite, front); return; }
             if (_presence is { } line && AddressOf(code, _port) is { } to && (line.Online(to.Address) || friend.Seen != null))
             {
                 Message = "Asking " + friend.Name + "'s PC...";
@@ -68,7 +68,14 @@ namespace OpenSmash.FriendsCore
                     if (Friends.TooLate(until)) until = most;
                     friend.Came = false;
                     Note("joining by asking");
-                    await StartRoom(false, code, friend.Name, m.Groups[1].Value, front, until, Still, Instead("Close your game and join " + friend.Name + "'s lobby?"));
+                    string room = m.Groups[1].Value;
+                    async Task<bool> Confirm()
+                    {
+                        bool Current() => _presence == line && Still() && !Data.BlockedAddress(code);
+                        string reply = await line.TellAsync(to, "knock", "1", Current, 4);
+                        return Current() && Regex.IsMatch(reply, @"^in\." + Regex.Escape(room) + @"\.[0-9]{1,11}\z");
+                    }
+                    await StartRoom(false, code, friend.Name, room, front, until, Still, Instead("Close your game and join " + friend.Name + "'s lobby?"), confirm: arena ? Confirm : null);
                     return;
                 }
                 if (said.Length > 0)
@@ -93,7 +100,7 @@ namespace OpenSmash.FriendsCore
                     }
                 }
             }
-            if (watch) { Message = "No active Battle Arena was confirmed. Ask for an arena invite."; return; }
+            if (watch || arena) { Message = "No active Battle Arena was confirmed. Ask for an arena invite."; return; }
             if (!Data.LastHost && Data.LastCode == code && Friends.IsSecret(Data.LastRoom) && !Data.LastEnded) await StartRoom(false, code, friend.Name, Data.LastRoom, front, Data.LastUntil, Still, Instead("Close your game and go back to " + friend.Name + "'s lobby?"));   // (back into the lobby left before)
             else await StartRoom(false, code, friend.Name, RoomFor(friend), front, null, Still, Instead("Close your game and join " + friend.Name + "?"));   // (someone without this add-on: the .bat files' room)
         }

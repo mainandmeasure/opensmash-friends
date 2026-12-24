@@ -630,7 +630,7 @@ namespace OpenSmash.FriendsCore
         /// <summary>true once the game runs. until: the invite's end, needed for a private lobby's secret. still: false when
         /// what was asked for no longer holds (a friend removed or changed). over: the lobby running now, which this one takes
         /// the place of. It is closed last, when nothing is left to ask and nothing is known to stand in the way.</summary>
-        async Task<bool> StartRoom(bool host, string code, string name, string room, IFriendsFront front, DateTime? until = null, Func<bool>? still = null, Replaced? over = null, bool classic = false)
+        async Task<bool> StartRoom(bool host, string code, string name, string room, IFriendsFront front, DateTime? until = null, Func<bool>? still = null, Replaced? over = null, bool classic = false, Func<Task<bool>>? confirm = null)
         {
             if (_starting) return false;
             bool Say(string why) { Message = why; Changed(); return false; }
@@ -728,6 +728,7 @@ namespace OpenSmash.FriendsCore
                 bool? newer = null;
                 if (!mods && await AskModsOff(host, front) is { Length: > 0 } kept) return Say(kept);
                 if (!mods && Stop() is { } late5) return Say(late5);
+                if (confirm != null && (!await confirm() || Stop() != null)) return Say("That arena changed or did not answer. Check it again.");
                 if (over != null)
                 {   // (first what can fail or be answered with no: that leaves the open lobby as it is)
                     (string not, newer) = await ReadyMods(mods, front);
@@ -1124,7 +1125,7 @@ namespace OpenSmash.FriendsCore
                     await StartRoom(true, "", "", "", front, over: Instead("Close this game and open a Classic Lobby for 3.3? Everyone in this lobby will disconnect."), classic: true);
                     break;
                 case "host": await StartRoom(true, "", "", "", front, over: _running == "private" ? null : Instead("Close this game and open a private lobby?")); break;
-                case "join": if (friend != null) await JoinFriend(friend, front, c.Note == "watch"); break;
+                case "join": if (friend != null) await JoinFriend(friend, front, c.Note is "watch" or "arenawatch", c.Note is "arena" or "arenawatch"); break;
                 case "again":
                     if (Data.LastRoom.Length == 0) break;
                     if (Data.LastEnded) { Data.ForgetLast(); Save(); Save(); Message = "That lobby's invite expired: ask for a new one."; break; }

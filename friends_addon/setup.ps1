@@ -20,12 +20,13 @@ function Build-Friends($folder) {
     Set-SetupText 'Setting up Friends' 'This can take a few minutes.'
     $setup.Why = 'Check build.log in the Friends folder and run setup again.'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $run -NoStart | Out-Null
+    if (Test-SetupClosed) { return 1 }
     if ($LASTEXITCODE -eq 2) { $setup.Notes += 'Some features will be tried again next time.' }
     elseif ($LASTEXITCODE) {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$folder\report.ps1" | Out-Null
         return 1
     }
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$folder\update.ps1" -Keep | Out-Null
+    & "$folder\update.ps1" -Keep -Panel $SetupSession -MissingTab:($LASTEXITCODE -eq 2) | Out-Null
     if ($LASTEXITCODE) { return 1 }
     $setup.Folder = $folder
     return 0
@@ -37,9 +38,10 @@ function Finish-Friends($folder) {
     if ($LASTEXITCODE) { $setup.Notes += 'Could not make the desktop shortcut.' }
     Set-SetupStep 2 -State doing
     Set-SetupText 'Checking Windows Firewall' 'Friends asks your router to open the ports when you start it.'
-    $status = & "$folder\firewall.ps1"
+    $helper = Get-FirewallHelper $folder
+    $status = if ($helper) { & $helper -Folder $folder } else { 'failed' }
     if ($status -eq 'change' -and (Ask-Setup -Question 'Let friends connect to this PC?' -Small 'Windows needs permission for Smash and Friends only, on UDP ports 39420 and 39421.' -Buttons @('ALLOW','SKIP')) -eq 0) {
-        $status = & "$folder\firewall.ps1" -Apply
+        $status = & $helper -Folder $folder -Apply
     }
     if ($status -ne 'ready') {
         $setup.Notes += switch ($status) {
@@ -49,6 +51,9 @@ function Finish-Friends($folder) {
         }
         Set-SetupStep 2 -State skipped
     } else { Set-SetupStep 2 -State done }
+}
+
+function Offer-Shortcuts($folder) {
     $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
     if ($steam -and (Test-Path -LiteralPath "$steam\steam.exe") -and (Ask-Setup -Question 'Play from your Steam library?' -Small 'Steam may close and reopen once. Finish any game first.' -Buttons @('ADD TO STEAM','SKIP')) -eq 0) {
         Set-SetupText 'Adding Friends to Steam'
@@ -72,16 +77,17 @@ try {
         & "$PSScriptRoot\update.ps1" -Panel $SetupSession -Close | Out-Null
         if ($LASTEXITCODE) { throw 'close' }
         $code = Build-Friends $PSScriptRoot
+        if (!$code) { Finish-Friends $PSScriptRoot }
     } else {
         & "$PSScriptRoot\update.ps1" -Panel $SetupSession | Out-Null
         $code = $LASTEXITCODE
     }
     if ($code -ne 0 -or !$setup.Folder) { throw 'setup' }
-    Finish-Friends $setup.Folder
+    Offer-Shortcuts $setup.Folder
     exit 0
 } catch {
     foreach ($i in 0..2) { Set-SetupStep $i -State skipped }
-    if ($setup.Folder) { $null = Show-SetupEnd -Good $false -Text 'Friends is installed' -Small 'Could not finish the last step. Try the desktop shortcut.'; exit 0 }
+    if ($setup.Folder) { $null = Show-SetupEnd -Good $false -Text 'Friends is installed' -Small 'Could not finish the last step. Try the desktop shortcut.'; exit 1 }
     $null = Show-SetupEnd -Good $false -Text 'Setup stopped' -Small $setup.Why
     exit 1
 } finally { Close-SetupWindow }

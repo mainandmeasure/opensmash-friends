@@ -1,5 +1,5 @@
 # Check first without elevation. Only our two inbound UDP rules can be added or removed.
-param([switch]$Apply, [switch]$Remove, [switch]$Elevated)
+param([string]$Folder, [switch]$Apply, [switch]$Remove, [switch]$Elevated)
 $ErrorActionPreference = 'Stop'
 
 function Get-FriendsRules($folder) {
@@ -10,6 +10,19 @@ function Get-FriendsRules($folder) {
     finally { $hash.Dispose() }
     @{ Name = "OpenSmash Friends - Smash ($tag)"; Path = "$root\build\ssbu.exe"; Port = '39420' }
     @{ Name = "OpenSmash Friends - Friends ($tag)"; Path = "$folder\app\OpenSmash.Friends.exe"; Port = '39421' }
+}
+
+function Test-LocalPort([string]$ports, [int]$port) {
+    if (!$ports) { return $true }
+    foreach ($part in $ports.Split(',')) {
+        if ($part.Trim() -in '*','Any') { return $true }
+        if ($part -match '^\s*(\d{1,5})\s*(?:-\s*(\d{1,5}))?\s*$') {
+            $first = [int]$Matches[1]
+            $last = if ($Matches[2]) { [int]$Matches[2] } else { $first }
+            if ($first -le $port -and $port -le $last) { return $true }
+        }
+    }
+    $false
 }
 
 function Get-RulePlan($spec, $rules, $profiles, $remove) {
@@ -25,7 +38,7 @@ function Get-RulePlan($spec, $rules, $profiles, $remove) {
     }
     foreach ($rule in $rules) {
         if ($rule.ApplicationName -ne $spec.Path -or !$rule.Enabled -or $rule.Direction -ne 1 -or !($rule.Profiles -band $profiles)) { continue }
-        if ($rule.Action -eq 0 -and $rule.Protocol -in 17,256) { return 'blocked' }
+        if ($rule.Action -eq 0 -and ($rule.Protocol -eq 256 -or ($rule.Protocol -eq 17 -and (Test-LocalPort $rule.LocalPorts $spec.Port)))) { return 'blocked' }
     }
     foreach ($rule in $exact) {
         if ($rule.Enabled -and ($rule.Profiles -band $profiles) -eq $profiles -and $rule.RemoteAddresses -eq '*') { return 'ready' }
@@ -60,14 +73,18 @@ function Sync-FriendsFirewall($policy, $specs, $remove, $write) {
 }
 
 try {
-    $specs = @(Get-FriendsRules $PSScriptRoot)
+    if (!$Folder) { return 'failed' }
+    $specs = @(Get-FriendsRules $Folder)
     if (!$Remove -and ($specs | Where-Object { !(Test-Path -LiteralPath $_.Path -PathType Leaf) })) { return 'missing' }
     $policy = New-Object -ComObject HNetCfg.FwPolicy2
     $state = Sync-FriendsFirewall $policy $specs $Remove $Elevated
     if ($Elevated) { exit [int]($state -ne 'ready') }
-    if ($state -ne 'change' -or !($Apply -or $Remove)) { return $state }
-    $argsLine = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Elevated"
-    if ($Remove) { $argsLine += ' -Remove' }
+    if ($state -ne 'change' -or !$Apply) { return $state }
+    if ($MyInvocation.MyCommand.CommandType -ne 'Script') { return 'failed' }
+    $source = $MyInvocation.MyCommand.Definition
+    $command = "& { $Source`n} -Elevated -Folder '" + $Folder.Replace("'","''") + "'"
+    if ($Remove) { $command += ' -Remove' }
+    $argsLine = '-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
     $p = Start-Process "$PSHOME\powershell.exe" $argsLine -Verb RunAs -WindowStyle Hidden -PassThru -Wait
     if ($p.ExitCode) { return 'failed' }
     Sync-FriendsFirewall (New-Object -ComObject HNetCfg.FwPolicy2) $specs $Remove $false

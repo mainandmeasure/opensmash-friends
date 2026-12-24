@@ -1066,30 +1066,25 @@ namespace OpenSmash.Launcher
                 {
                     string name = f.Name;
                     string code = f.Code;
-                    string state = f.State;
 
                     void Join(string mode)
                     {
                         var now = _host.View;
 
-                        if (!EligibleFriend(now, name, code, watching: true) ||
-                            !now.Friends.Any(x =>
-                                x.Name == name &&
-                                x.Code == code &&
-                                x.State == state))
+                        if (!EligibleFriend(now, name, code, watching: true))
                         {
                             _said = "That lobby changed. Check it again.";
                             return;
                         }
 
-                        Friend("join", name, mode);
+                        _host.Do(new FriendsCommand { Op = "join", Name = name, Code = code, Note = play ? "arena" + mode : mode });
                     }
                     var watch = Person("", f, play ? "A: Play   Y: Watch" : "Join to watch",
                         "To watch, move your token to the green Spectator Stands.",
                         () => Join(play ? "" : "watch"));
                     if (play) watch.More = () => Join("watch");
 
-                    Bind(watch, ("watch", play, name, code, state));
+                    Bind(watch, ("watch", play, name, code));
                 }
             }
             void AddPages()

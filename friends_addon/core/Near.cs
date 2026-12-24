@@ -149,6 +149,7 @@ namespace OpenSmash.FriendsCore
         void ResetFight() { _until = 0; Local = -1; Players = 0; Stocks = _netMode = false; }
         long _to, _next;
         bool _read;   // the last look at the log worked
+        internal (int Port, string Name)? Match;
         /// <summary>how often somebody came or left</summary>
         public int Changes { get; private set; }
         /// <summary>as far as the log says, there are two in it (who joined a lobby knows only how many were there then)</summary>
@@ -159,6 +160,7 @@ namespace OpenSmash.FriendsCore
             if (game != _game) { ResetFight(); (_game, _in, _to, _next, Changes) = (game, 0, 0, 0, 0); }
             if (!now && Environment.TickCount64 < _next) return _read;
             _next = Environment.TickCount64 + 1000;
+            Match = null;
             _read = true;
             try
             {
@@ -261,9 +263,25 @@ namespace OpenSmash.FriendsCore
             if (_game is not { HasExited: false } current || current.Id != game ||
                 !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game, arena: _inArena || Friends.Arena(_voiceRoom)))
                 return (-1, 0, "");
-            var port = OpenPort();
-            var peer = port.Game == game ? Data.List.FirstOrDefault(f => f.By.Length == 0 && PlaysWith(f.Name) == game) : null;
-            return (_lobbyLog.Ping, port.Game == game ? port.Mark : 0, peer?.Name ?? "");
+            if (_lobbyLog.Match == null)
+            {
+                var port = OpenPort();
+                _lobbyLog.Match = port.Game == game ? (port.Mark, Opponent(Data.List, _beside)) : (0, "");
+            }
+            var match = _lobbyLog.Match.Value;
+            return (_lobbyLog.Ping, match.Port, match.Name);
+        }
+
+        static string Opponent(IEnumerable<Friend> friends, string address)
+        {
+            Friend? peer = null;
+            foreach (var f in friends)
+            {
+                if (f.By.Length != 0 || !PrivatePlay.ReadRoomCode(f.Code, out var ip, out _) || ip.ToString() != address) continue;
+                if (peer != null) return "";
+                peer = f;
+            }
+            return peer?.Name ?? "";
         }
 
         /// <summary>the game in which that friend plays with this PC, 0: none that is known of</summary>

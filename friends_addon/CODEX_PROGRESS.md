@@ -23,3 +23,33 @@ Open: game rendering, live ping cadence, peer identification and real audio. No 
 Files: companion/GameHud.cs, Program.cs, core/LobbyVoice.cs, tests/cards/Program.cs and files.txt for all three steps.
 Release built (4 warnings). Hidden updated HUD checks 13/13 passed, including 4 arena checks.
 Open: real rendering and two PCs. No player-token coordinates or remote mute flag exposed, so placement is a named list and only local mute is shown.
+QA 1 done - setup.ps1, update.ps1, tests/test_panel.ps1. Verify startup before keeping a replacement with a saved app. Finish errors return failure.
+Hidden -Copy passed 9 checks including failed startup undo and successful marker.
+Open - real companion startup and automatic update.
+QA 2 done - window.ps1 and tests/test_panel.ps1. Show and check fallback console, cancel unavailable or empty input.
+Hidden -Flow passed 3 checks with throwing and empty input stand-ins.
+Open - actual WPF failure and console visibility.
+QA 3 done - setup/update/window/firewall/restore.ps1 and tests/test_panel.ps1. Keep mutex through firewall, pin SHA256 in window.ps1 and encode the checked copy for elevation.
+Hidden -Finish passed 12 checks including decoded elevation after a file swap.
+Open - actual UAC and concurrent setup. Refresh the pin whenever firewall.ps1 changes.
+QA 4 done - setup.ps1, update.ps1, tests/test_panel.ps1. Check the saved working tab on exit 2 with the automatic update predicate.
+Hidden -Tab -Flow passed including restoration of the previous script.
+Open - real launcher tab.
+QA 5 done - setup.ps1, update.ps1 and tests/test_panel.ps1. Check Stop after build and again before Keep-Before.
+Hidden -Copy passed 10 checks including cancellation during startup and rollback.
+Open - physical Stop button during a real build.
+QA 6 done - companion/NativeMenu.cs, core/Engine.cs, core/Join.cs and tests/cards/NativeChecks.cs. Arena play/watch skip old invites and fallback, confirm the same room twice.
+Release built with 4 warnings. Native first failed the old empty-note expectation, then passed 161/161 after updating it.
+Open - live peers. The tile has no room identity until the first host response.
+QA 7 done - core/Near.cs and tests/cards/Program.cs. Only one direct address match can supply the opponent name. One pass also removes repeated Data.Find calls.
+Fixed test variable collisions. Release Cards built and 3/3 hidden peer checks passed.
+Open - real match identification.
+QA 8 done - restore/firewall/window.ps1 and tests/test_panel.ps1. Removal first checks without writing, then requires explicit YES for -Apply.
+Hidden -Rules passed 23 checks including failed, blank, negative and positive consent.
+Open - actual restore and UAC.
+QA 9 done - firewall.ps1, window.ps1 and tests/test_panel.ps1. Match local UDP ports, lists, inclusive ranges and unrestricted rules.
+Hidden -Rules passed 29 checks including adjacent unrelated ports and both range boundaries.
+Open - live Windows Firewall policy.
+QA 10 done - core/Near.cs and tests/cards/Program.cs. Cache port and unique opponent until the log refreshes, leaving voice on the fast timer.
+Release built with 4 warnings. Hidden HUD 15/15 passed, including cache retention, invalidation and speaker levels.
+Open - live performance and in-game rendering. Main suite left to owner.

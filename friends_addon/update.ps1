@@ -15,7 +15,7 @@
 #   -Shortcut the desktop shortcut for this folder (Install.cmd); one that starts another folder stays, ours then gets a number
 #   -List    writes files.txt for the package in this folder (whoever makes a ZIP of it)
 # Exit code: 0 done; 1 not done, nothing was changed; 3 another setup is running; 10 this folder is in its place already.
-param([string]$To, [switch]$Close, [switch]$Quiet, [switch]$NoSetup, [switch]$Keep, [switch]$List, [switch]$Auto, [switch]$Reopen, [switch]$Recover, [switch]$Back, [switch]$Shortcut, $Panel)
+param([string]$To, [switch]$Close, [switch]$Quiet, [switch]$NoSetup, [switch]$Keep, [switch]$List, [switch]$Auto, [switch]$Reopen, [switch]$Recover, [switch]$Back, [switch]$Shortcut, $Panel, [switch]$MissingTab)
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\system32\WindowsPowerShell\v1.0\Modules"
 $here = $PSScriptRoot
@@ -213,9 +213,42 @@ function Build-Placed($folder) {
 }
 function Enter($name, $ms) { $m = New-Object Threading.Mutex($false, ("Local\$name" + ($place -replace '\W', '_'))); try { $ok = $m.WaitOne($ms) } catch [Threading.AbandonedMutexException] { $ok = $true }; if ($ok) { $m } }
 
+function Test-Startup($place, $root, $mark) {
+    $why = ''; $started = $null
+    try {
+        Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue
+        Close-Friends $place   # (it still runs when the new version has the same companion: an update of a script or a text)
+        $started = $null
+        try { $started = Start-Process "$place\app\OpenSmash.Friends.exe" "--root `"$root`" --addon `"$place`"" -PassThru } catch { $why = "it did not start: $_" }
+        $ok = $false
+        for ($i = 0; $started -and $i -lt 90 -and -not $ok; $i++) {
+            Start-Sleep -Milliseconds 500
+            if ((Test-Path -LiteralPath $mark) -and (Get-Content -LiteralPath $mark -TotalCount 1 -ErrorAction SilentlyContinue) -eq (Get-Stamp "$place\app")) { Start-Sleep 3; $ok = -not $started.HasExited; break }
+            if ($started.HasExited) { break }
+        }
+        if (-not $why -and -not $ok) { $why = 'it was built, but did not start' }
+    } catch { $why = "it did not start: $_" }
+    if ($why -and $started -and -not $started.HasExited) { try { $started.Kill(); [void]$started.WaitForExit(5000) } catch { } }
+    $why
+}
+
+function Test-HadTab($folder) {
+    try { $s = [IO.File]::ReadAllText("$folder\state.json") | ConvertFrom-Json; $s.key -and !$s.failedKey }
+    catch { $false }
+}
+
 if ($Keep) {
     # (the setup that put a version aside holds the lock and says so. Any other has put nothing aside: what lies there is not its own)
-    if ($env:OSF_SETUP -and $env:OSF_SETUP.TrimEnd('\') -eq $here.TrimEnd('\')) { Keep-Before $here }
+    if ($env:OSF_SETUP -and $env:OSF_SETUP.TrimEnd('\') -eq $here.TrimEnd('\')) {
+        if ($MissingTab -and (Get-Safe $here | Where-Object { Test-HadTab $_.FullName })) { exit 1 }
+        if ($Panel -and (Get-Safe $here | Where-Object { Test-Path -LiteralPath "$($_.FullName)\app" })) {
+            $mark = "$data\started.txt"
+            if (Test-Startup $here (Get-Root $here) $mark) { exit 1 }
+            Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue
+        }
+        if ($Panel -and (Test-SetupClosed)) { exit 1 }
+        Keep-Before $here
+    }
     elseif (Get-Safe $here) { 'Another setup is at work in this folder, or was stopped half way: run Install.cmd again when it is done.'; exit 3 }
     exit 0
 }
@@ -283,7 +316,11 @@ if ($place.TrimEnd('\') -eq $here.TrimEnd('\')) {
     $env:OSF_SETUP = $here
     if (Get-Safe $here) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$here\update.ps1" -Recover; if ($LASTEXITCODE -ne 0) { exit 7 } }
     if ($Panel) {
-        try { exit (Build-Friends $here) }
+        try {
+            $code = Build-Friends $here
+            if (!$code) { Finish-Friends $here }
+            exit $code
+        }
         finally { $env:OSF_SETUP = $null; $all.ReleaseMutex() }
     }
     & "$here\Install.cmd" placed
@@ -333,7 +370,7 @@ try {
     foreach ($f in $app) { Copy-Whole $f.FullName ("$safe\app" + $f.FullName.Substring("$place\app".Length)) }
     [IO.File]::WriteAllLines("$safe\none.txt", [string[]]@(if (-not $app) { 'app' }; if (-not (Test-Path -LiteralPath "$place\state.json")) { 'state.json' }))   # (going back takes away what the new version made of these)
     $hadTab = $false
-    if (Test-Path -LiteralPath "$place\state.json") { Copy-Whole "$place\state.json" "$safe\state.json"; try { $s = [IO.File]::ReadAllText("$place\state.json") | ConvertFrom-Json; $hadTab = $s.key -and -not $s.failedKey } catch { } }
+    if (Test-Path -LiteralPath "$place\state.json") { Copy-Whole "$place\state.json" "$safe\state.json"; $hadTab = Test-HadTab $safe }
     if (Test-Path -LiteralPath "$place\files.txt") { Copy-Whole "$place\files.txt" "$safe\was.txt" }
     Copy-Whole "$here\files.txt" "$safe\new.txt"
     [IO.File]::WriteAllLines("$safe\undo.txt", [string[]]@($undo))
@@ -357,20 +394,7 @@ if ($Auto) {
     $line = "$($said | Select-Object -Last 1)"
     if ($code -notin 0, 2 -or $said -match '^(the companion before is kept|no companion)' -or ($hadTab -and $said -match '^no tab')) { $why = "it did not build here: $line"; $again = $line -match 'did not finish|a game|still running|not whole|is put in place' }
     $mark = "$data\started.txt"
-    if (-not $why) {
-        Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue
-        Close-Friends $place   # (it still runs when the new version has the same companion: an update of a script or a text)
-        $started = $null
-        try { $started = Start-Process "$place\app\OpenSmash.Friends.exe" "--root `"$root`" --addon `"$place`"" -PassThru } catch { $why = "it did not start: $_" }
-        $ok = $false
-        for ($i = 0; $started -and $i -lt 90 -and -not $ok; $i++) {
-            Start-Sleep -Milliseconds 500
-            if ((Test-Path -LiteralPath $mark) -and (Get-Content -LiteralPath $mark -TotalCount 1 -ErrorAction SilentlyContinue) -eq (Get-Stamp "$place\app")) { Start-Sleep 3; $ok = -not $started.HasExited; break }
-            if ($started.HasExited) { break }
-        }
-        if (-not $why -and -not $ok) { $why = 'it was built, but did not start' }
-        if ($why -and $started -and -not $started.HasExited) { try { $started.Kill(); [void]$started.WaitForExit(5000) } catch { } }
-    }
+    if (-not $why) { $why = Test-Startup $place $root $mark }
     if ($why) {
         $why
         $back = Undo $place $safe
@@ -396,5 +420,8 @@ if ($Panel) {
 } else { & "$place\Install.cmd" placed; $code = $LASTEXITCODE }
 $env:OSF_SETUP = $null
 if ($code -ne 0 -and (Test-Path -LiteralPath $safe)) { 'The new version could not be built, so it is taken back.'; [void](Undo $place $safe) }
-if ($Panel) { $all.ReleaseMutex() }
+if ($Panel) {
+    try { if (!$code) { Finish-Friends $place } }
+    finally { $all.ReleaseMutex() }
+}
 exit $code

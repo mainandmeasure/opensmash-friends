@@ -398,9 +398,9 @@ public static class NativeChecks
                     NoCommand(() => Choose(play), "Reject changed arena");
                     Record(HasAction("No open arenas"), "Hide pending hosts");
                     saved.Pending = false;
-                    Command(ActionFor("P2"), "join");
+                    Command(ActionFor("P2"), "join", "arena");
                     Press("key", "Y", ActionFor("P2"));
-                    Record(host.Commands[^1].Note == "watch" && host.Commands[^1].Code == row.Code, "Watch selected arena");
+                    Record(host.Commands[^1].Note == "arenawatch" && host.Commands[^1].Code == row.Code, "Watch selected arena");
                     v.Message = "";
                     v.Online = online;
                     v.Friends.Clear();

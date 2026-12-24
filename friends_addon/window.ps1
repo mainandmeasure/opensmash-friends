@@ -1,5 +1,18 @@
 $script:SetupSession = $null
 
+# Pin the helper before asking. The installed script and its file list can both change.
+function Get-FirewallHelper($folder) {
+    try {
+        $bytes = [IO.File]::ReadAllBytes("$folder\firewall.ps1")
+        $hash = [Security.Cryptography.SHA256]::Create()
+        try { $sum = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','') }
+        finally { $hash.Dispose() }
+        if ($sum -ne '8116FC4999D140DA2447389F44B542285A1D70BB15616ADF474B1D625BA84146') { return }
+        $source = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff)
+        [scriptblock]::Create($source)
+    } catch { return }
+}
+
 $script:SetupWorker = {
     param($session, $title, [string[]]$steps)
 
@@ -601,6 +614,19 @@ function Open-SetupWindow {
 
     Remove-SetupWorker $session
     $session.Closed.Reset()
+    try {
+        if (!('Friends.SetupConsole' -as [type])) {
+            Add-Type -Name SetupConsole -Namespace Friends -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr window, int how);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);
+'@
+        }
+        $handle = [Friends.SetupConsole]::GetConsoleWindow()
+        if (!$handle.ToInt64() -or [Console]::IsInputRedirected) { throw 'No console' }
+        [void][Friends.SetupConsole]::ShowWindow($handle, 8)
+        if (![Friends.SetupConsole]::IsWindowVisible($handle)) { throw 'Hidden console' }
+    } catch { $session.Closed.Set(); return }
     Write-Host $Title
     foreach ($step in $Steps) { Write-Host ('  ' + $step) }
 }
@@ -691,8 +717,8 @@ function Read-SetupChoice($message) {
     if ($message.After -lt 0) {
         while ($true) {
             try { $answer = Read-Host -Prompt ('Choose [{0}]' -f ($message.Default + 1)) -ErrorAction Stop }
-            catch { return $message.Default }
-            if ([string]::IsNullOrWhiteSpace($answer)) { return $message.Default }
+            catch { return -1 }
+            if ([string]::IsNullOrWhiteSpace($answer)) { return -1 }
             $number = 0
             if ([int]::TryParse($answer, [ref]$number) -and $number -ge 1 -and $number -le $message.Buttons.Count) {
                 return ($number - 1)
@@ -726,7 +752,7 @@ function Read-SetupChoice($message) {
                     $digits += $key.KeyChar
                 }
             }
-        } catch { return $message.Default }
+        } catch { return -1 }
         Start-Sleep -Milliseconds 40
     }
     return $message.Default

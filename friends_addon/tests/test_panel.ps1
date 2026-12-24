@@ -1,10 +1,17 @@
 # Run through tests/apart.py on its own desktop. No firewall, Steam or router access.
-param([switch]$Window, [switch]$Flow, [switch]$Copy, [switch]$Finish, [switch]$Rules)
+param([switch]$Window, [switch]$Flow, [switch]$Copy, [switch]$Finish, [switch]$Rules, [switch]$Tab)
 $ErrorActionPreference = 'Stop'
 $src = Split-Path $PSScriptRoot
 $checks = 0
 function Check($ok, $what) { if (!$ok) { throw $what }; $script:checks++; "PASS $what" }
 . "$src\window.ps1"
+if ($Flow) {
+    $choice = @{ Text='Test'; Buttons=@('ALLOW','SKIP'); Default=0; After=-1 }
+    function Read-Host { throw 'no input' }
+    Check ((Read-SetupChoice $choice) -eq -1) 'failed input cancels'
+    function Read-Host { '' }
+    Check ((Read-SetupChoice $choice) -eq -1) 'empty input cancels'
+}
 if ($Window) {
     Open-SetupWindow -Title 'OpenSmash Friends' -Steps @('Finding OpenSmash','Setting up Friends','Checking your connection')
     Check ($SetupSession.Mode -eq 'Window') 'WPF window on isolated desktop'
@@ -18,7 +25,7 @@ foreach ($file in 'setup','firewall','update','restore','window','friends') {
     $errors = $null
     $tree = [Management.Automation.Language.Parser]::ParseFile("$src\$file.ps1",[ref]$null,[ref]$errors)
     if (!$Flow -or $errors) { Check (!$errors) "$file parses" }
-    if ($file -in 'setup','firewall') {
+    if ($file -in 'setup','firewall','restore') {
         foreach ($fn in $tree.EndBlock.Statements | Where-Object { $_ -is [Management.Automation.Language.FunctionDefinitionAst] }) {
             . ([scriptblock]::Create($fn.Extent.Text))
         }
@@ -43,6 +50,12 @@ try {
         Check ((Get-RulePlan $s @($r) 2 $true) -eq 'ready') 'keep other rules'
         $r.Action = 0
         Check ((Get-RulePlan $s @($r) 2 $false) -eq 'blocked') 'do not override blocks'
+        $r.LocalPorts = '80, 39410-39420, 39422'
+        Check ((Get-RulePlan $s @($r) 2 $false) -eq 'add') 'unrelated UDP block'
+        foreach ($ports in '*', '', '80,39420-39421', '39421-39430', '80, 39421') {
+            $r.LocalPorts = $ports
+            Check ((Get-RulePlan $s @($r) 2 $false) -eq 'blocked') 'matching UDP block'
+        }
         $r.ApplicationName = "$box\other.exe"
         Check ((Get-RulePlan $s @($r) 2 $false) -eq 'add') 'ignore other programs'
         $r.Name = $s.Name
@@ -52,7 +65,22 @@ try {
     [IO.File]::WriteAllText("$folder\friends.ps1",'param([switch]$Check,[switch]$NoStart); if ($env:OSF_SETUP -eq $PSScriptRoot -and ($Check -or $NoStart)) { exit 0 }; exit 1')
     $setup = @{ Folder=''; Notes=@() }
     Open-SetupWindow -Title 'Test' -Steps @('Find','Build') -Hidden
+    if (!$Finish) { function Finish-Friends {} }
     if ($Rules) {
+        function Get-FirewallHelper {
+            { param($Folder,[switch]$Remove,[switch]$Apply)
+                if (!$Remove) { throw 'wrong operation' }
+                if ($Apply) { $setup.Applied = $true; 'ready' } else { 'change' }
+            }
+        }
+        function Read-Host { throw 'no input' }
+        Check ((Remove-FriendsRules $folder) -eq 'skipped' -and !$setup.Applied) 'input failure keeps rules'
+        function Read-Host { $choice }
+        foreach ($choice in '', 'no', 'y') {
+            Check ((Remove-FriendsRules $folder) -eq 'skipped' -and !$setup.Applied) 'no explicit consent keeps rules'
+        }
+        $choice = 'YES'
+        Check ((Remove-FriendsRules $folder) -eq 'ready' -and $setup.Applied) 'explicit removal consent'
         $specs = @(Get-FriendsRules $folder)
         foreach ($spec in $specs) {
             if (![IO.Path]::GetFullPath($spec.Path).StartsWith("$box\", 'OrdinalIgnoreCase')) { throw 'outside test folder' }
@@ -75,23 +103,65 @@ try {
         [IO.File]::WriteAllText("$folder\update.ps1",'exit 0')
         [IO.File]::WriteAllText("$folder\friends.ps1",'exit 0')
         [IO.File]::WriteAllText("$folder\steam.ps1",'exit 0')
-        [IO.File]::WriteAllText("$folder\firewall.ps1",'param([switch]$Apply); if ($Apply) { "failed" } else { "change" }')
+        Copy-Item -LiteralPath "$src\firewall.ps1" -Destination $folder
+        $saved = Get-FirewallHelper $folder
+        [IO.File]::WriteAllText("$folder\firewall.ps1",'throw "swapped"')
+        Check ($saved -and !(Get-FirewallHelper $folder)) 'reject replaced firewall script'
+        & {
+            $spec = @(Get-FriendsRules $folder)[0]
+            $rule = @{ Name=$spec.Name; Grouping='OpenSmash Friends'; ApplicationName=$spec.Path; Direction=1; Protocol=17; LocalPorts=$spec.Port; Action=1 }
+            function New-Object { @{ Rules=@($rule); CurrentProfileTypes=2 } }
+            function Start-Process($exe,$line) {
+                $setup.Command = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String(($line -split ' ')[-1]))
+                @{ ExitCode=1 }
+            }
+            Check ((& $saved -Folder $folder -Remove) -eq 'change' -and !$setup.Command) 'removal preflight never elevates'
+            $null = & $saved -Folder $folder -Remove -Apply
+            Check ($setup.Command.Contains($saved.ToString()) -and !$setup.Command.Contains('swapped')) 'elevate only the checked copy'
+        }
+        function Get-FirewallHelper { { param($Folder,[switch]$Apply); if ($Apply) { 'failed' } else { 'change' } } }
         Finish-Friends $folder
+        Offer-Shortcuts $folder
         $log = Get-SetupLog
         Check ($log -contains 'ALLOW' -and $setup.Notes -match 'Firewall access') 'declined elevation is explained'
         Check ($log -contains 'ADD TO STEAM' -and $setup.Notes -contains 'Added to Steam.') 'Steam still offered after firewall failure'
         Check ($log -contains 'OPEN' -and $log -contains 'CLOSE') 'setup still finishes'
-    } elseif ($Copy) {
+    } elseif ($Copy -or $Tab) {
         $zip = "$box\package"
         [void][IO.Directory]::CreateDirectory($zip)
         Copy-Item -LiteralPath "$folder\update.ps1" -Destination $zip
         [IO.File]::WriteAllText("$zip\report.ps1",'exit 0')
         $before = [IO.File]::ReadAllText("$folder\friends.ps1")
+        if ($Tab) {
+            [IO.File]::WriteAllText("$folder\state.json",'{"key":"test"}')
+            [IO.File]::WriteAllText("$zip\friends.ps1",'param([switch]$Check,[switch]$NoStart); if ($Check) { exit 0 }; exit 2')
+            & "$zip\update.ps1" -List | Out-Null
+            & "$zip\update.ps1" -Panel $SetupSession -To $box | Out-Null
+            Check ($LASTEXITCODE -eq 1 -and !$setup.Folder -and [IO.File]::ReadAllText("$folder\friends.ps1") -eq $before) 'missing previous tab rolls back'
+            return
+        }
         [IO.File]::WriteAllText("$zip\friends.ps1",'param([switch]$Check,[switch]$NoStart); if ($Check) { exit 0 }; exit 6')
         & "$zip\update.ps1" -List | Out-Null
         & "$zip\update.ps1" -Panel $SetupSession -To $box | Out-Null
         Check ($LASTEXITCODE -eq 1 -and !$setup.Folder -and [IO.File]::ReadAllText("$folder\friends.ps1") -eq $before) 'failed stand-in build rolls back'
         [IO.File]::WriteAllText("$zip\friends.ps1",$before + ' ')
+        $env:OPENSMASH_FRIENDS_DIR = $box
+        [void][IO.Directory]::CreateDirectory("$folder\app")
+        [IO.File]::WriteAllText("$folder\app\built.txt",'test')
+        function Start-Process { [pscustomobject]@{ HasExited=$true } }
+        & "$zip\update.ps1" -List | Out-Null
+        & "$zip\update.ps1" -Panel $SetupSession -To $box | Out-Null
+        Check ($LASTEXITCODE -eq 1 -and !$setup.Folder -and [IO.File]::ReadAllText("$folder\friends.ps1") -eq $before) 'failed startup rolls back'
+        function Start-Process {
+            [IO.File]::WriteAllText("$box\started.txt",'test')
+            if ($stopBuild) { $SetupSession.Closed.Set() }
+            [pscustomobject]@{ HasExited=$false }
+        }
+        $stopBuild = $true
+        & "$zip\update.ps1" -Panel $SetupSession -To $box | Out-Null
+        Check ($LASTEXITCODE -eq 1 -and !$setup.Folder -and [IO.File]::ReadAllText("$folder\friends.ps1") -eq $before) 'stop before commit rolls back'
+        $stopBuild = $false
+        $SetupSession.Closed.Reset()
         & "$zip\update.ps1" -List | Out-Null
         & "$zip\update.ps1" -Panel $SetupSession -To $box | Out-Null
         Check ($LASTEXITCODE -eq 0 -and $setup.Folder -eq $folder -and !$env:OSF_SETUP -and [IO.File]::ReadAllText("$folder\friends.ps1") -eq ($before + ' ')) 'stand-in build from another folder'

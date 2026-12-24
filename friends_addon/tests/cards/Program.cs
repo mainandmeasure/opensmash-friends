@@ -113,6 +113,19 @@ static class P
         AssemblyLoadContext.Default.Resolving += (c, n) => File.Exists(Path.Combine(app, n.Name + ".dll")) ? c.LoadFromAssemblyPath(Path.Combine(app, n.Name + ".dll")) : null;
         var type = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(app, "OpenSmash.Friends.dll")).GetType("OpenSmash.Launcher.InviteCard", true)!;
         var before = GetForegroundWindow();
+        if (args.Length > 2 && args[2] == "peer")
+        {
+            var match = typeof(Engine).GetMethod("Opponent", BindingFlags.NonPublic | BindingFlags.Static)!;
+            var peerOne = new Friend { Name = "P1", Code = new string('0', 9) + "1" };
+            var peerTwo = new Friend { Name = "P2", Code = new string('0', 9) + "2" };
+            string Peer() => (string)match.Invoke(null, [new[] { peerOne, peerTwo }, System.Net.IPAddress.Any.ToString()])!;
+            Check(Peer() == "", "Shared address hides opponent");
+            peerTwo.By = "test";
+            Check(Peer() == peerOne.Name, "Only one direct match");
+            peerOne.Code = "";
+            Check(Peer() == "", "No direct match");
+            return bad;
+        }
         if (args.Length > 2 && args[2] == "hud")
         {
             const BindingFlags All = BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
@@ -122,8 +135,12 @@ static class P
             {
                 File.WriteAllText(file, "[net] ping overlay: test pings P2 45\n");
                 Check(log.Read(file, 1, true) && log.Ping == 45, "Read match ping");
+                var cached = typeof(LobbyLog).GetField("Match", All)!;
+                cached.SetValue(log, (1, "P2"));
+                Check(log.Read(file, 1) && cached.GetValue(log) != null, "Keep opponent between log reads");
                 File.AppendAllText(file, "[rb] results: done\n");
                 Check(log.Read(file, 1, true) && log.Ping < 0, "Clear ping after results");
+                Check(cached.GetValue(log) == null, "Refresh opponent with log");
             }
             finally { File.Delete(file); }
             var meter = new VoiceQueue();

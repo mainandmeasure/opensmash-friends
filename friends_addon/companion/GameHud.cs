@@ -286,6 +286,7 @@ namespace OpenSmash.Launcher
             _inArena = arena && _link.Phase == 0;
             _dropped.Zl(arena);
             menu.AtMenu = main || scene == ArenaDoor;
+            menu.CanWalk ??= () => menu.Game == _process && _process != 0 && _link.Phase == 0 && !_quick.Open && _dropped.Scene is MainMenu or ArenaDoor;
             _dropped.Beat(may, menu.Typing);
             _dropped.Rematch(menu.ArenaTick(game, _link.Phase, arena && may));
             _drop ??= new DropPanel(_link, menu, Face);

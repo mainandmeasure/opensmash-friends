@@ -145,7 +145,8 @@ namespace OpenSmash.Launcher
                 _ = Task.Run(() => Sounds.MakeKart(_root, _addon, FriendsPlace.Folder, exe));
             };
             _kartTimer.Start();
-            _gameMenu = new NativeMenu(this);
+            _gameMenu = new NativeMenu(this) { ArenaEngine = _engine };
+            _engine.ArenaCard = text => _hud?.Notice(() => Banner.Picture("Friends", text, "B to cancel in Friends", "", "", _root), () => _engine.Keeper.Pending, () => { });
             _gameMenu.Tv = new Tv(Quiet, _engine.TellTv, ReadClipboard, () => (_engine.ArenaNow, _voice?.Scene ?? Near.Scene.None, TvSeats()), TvPage.Open) { Changed = () => _gameMenu.News() };
             _engine.TvHeard = _gameMenu.Tv.Heard;
             foreach (var c in _share.Channels) _gameMenu.Tv.Add(c);

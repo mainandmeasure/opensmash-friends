@@ -37,6 +37,7 @@ namespace OpenSmash.FriendsCore
 
     public sealed class Talk
     {
+        public ArenaMessages Messages { get; } = new();
         const int Kept = 200;
         static readonly TimeSpan RingFor = TimeSpan.FromSeconds(35), Lost = TimeSpan.FromSeconds(15);
         readonly ITalkShell _shell;
@@ -126,6 +127,7 @@ namespace OpenSmash.FriendsCore
 
         public void Rename(string before, string name)
         {
+            Messages.Rename(before, name);
             if (_chats.Remove(before, out var chat)) _chats[name] = chat;
             if (_unread.Remove(before, out int unread)) _unread[name] = unread;
             if (LastFrom == before) LastFrom = name;
@@ -134,6 +136,7 @@ namespace OpenSmash.FriendsCore
 
         public void Forget(string friend)
         {
+            Messages.Forget(friend);
             _chats.Remove(friend);
             _unread.Remove(friend);
             if (LastFrom.Equals(friend, StringComparison.OrdinalIgnoreCase)) LastFrom = "";
@@ -155,7 +158,7 @@ namespace OpenSmash.FriendsCore
             {
                 case "msg":
                     string text = Clean(w.Text);
-                    if (text.Length == 0) break;
+                    if (text.Length == 0 || !Messages.Allow(friend, Environment.TickCount64)) break;
                     var line = new ChatLine { Text = text };
                     Add(friend, line);
                     _writes.Remove(friend);

@@ -1,6 +1,15 @@
 # Features
 
-What OpenSmash Friends 3.6.0 can do. Everyone needs their own OpenSmash; some features need the same Friends version on both PCs.
+What OpenSmash Friends 3.7.0 can do. Everyone needs their own OpenSmash; some features need the same Friends version on both PCs.
+
+## New in 3.7.0
+- A new launcher home: your friends, your games and one big button. Press a friend to play.
+- Into a friend's arena by itself: the game starts, goes past its title screen and opens or finds the arena. New, tested on one PC only.
+- Friends inside the game: press - in the main menu or in an arena. Join, Invite, messages, recent players and settings, with the game's own keyboard and sounds. Not in a match.
+- First start on one page, and Steam friends with one Add and one Approve.
+- Updates of Friends and of your games on one screen. A new OpenSmash version goes in only when it was tried with Friends, and goes back when it does not start. Go Back does it by hand.
+- Notices are drawn by the game itself, and only outside matches.
+- Discord Hears Me in the quick menu presses Discord's own Mute button.
 
 ## New in 3.6.0
 - Hold + (Start) for two seconds, anywhere in the game: a small menu with My Mic, Microphone (choose which one), Friends' Volume, Funny Voices and Play Together.
@@ -43,7 +52,7 @@ What OpenSmash Friends 3.6.0 can do. Everyone needs their own OpenSmash; some fe
 
 ## Inside the game
 - Hold + (Start) for two seconds: the quick menu. A short press is the game's own.
-- Online, then Friends: who is there, messages, calls, Add a Friend and Settings.
+- Press - in the main menu or in an arena: friends, recent players, inbox, Add Friend and Settings.
 - An on-screen keyboard for the controller. ENTER writes a message from a real keyboard.
 - While the quick menu is open, your fighter stands still: the controller is the menu's until you close it.
 - The quick menu needs a controller that the game reads itself: not yet for GameCube adapters or a keyboard.

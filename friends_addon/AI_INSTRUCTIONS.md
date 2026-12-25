@@ -210,3 +210,7 @@ Build `companion` (publish), `tests\fakegame` (publish), `tests` and `patcher` t
 ## Limits
 Room names, messages and calls travel unencrypted, straight between the two PCs. Anyone holding an invite can join that lobby; there is no per-person revocation, and a sender is known by address only (people behind one router look the same, and an address can be faked).
 Block works in Friends only, not in the game. See `QA_REPORT.md` for what is not tested.
+
+The friends in the game are a drop-down (3.7.0): - opens it in the main menu, at the arena door and in an arena, never in a match. `route\drop.c` takes the controller and shares `Local\osf_drop_<pid>`; `companion\NativeMenu.cs` is what is in it, `companion\DropMenu.cs` draws it, `GameHud.Drop()` ties them together; `route\menu.lua` plays the game's sounds, opens its keyboard and walks into an arena. The game's keyboard only answers in its menus (`osf.tick` runs there), so in an arena there are quick answers instead. The pictures share one graphics queue (`route\hud.c`, queue): made anew for each picture it cost 200 ms.
+
+A game's own new version (`core\Keep.cs`, `companion\KeepNow.cs`, `versions.json`): it goes in only when this Friends was tried with it. The working files are kept in `friends_good`, and come back when the new one does not start or by Settings > Updates > Go Back. Saves, settings and mods are never part of that. Another game joins with its own `KeepRules`.

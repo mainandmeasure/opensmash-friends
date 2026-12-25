@@ -40,7 +40,7 @@ void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + 
 if (GameStart.Running()) { Console.WriteLine("a game is running: not tested"); return 3; }
 if (args[^1] == "compat") { var (no, odd2) = Compat.Read(real); foreach (var w in no) Console.WriteLine("FAIL " + w); foreach (var w in odd2) Console.WriteLine("note: " + w); return no.Count; }
 if (args.Contains("ota")) return await Otas.Run(real, app, fake);
-if (args.Contains("steam")) return await Steams.Run(app, fake);
+if (args.Contains("steam")) return await Steams.Run(app, fake, args.Contains("accounts"));   // ("accounts": without the modded fighters)
 if (args.Contains("reports")) return ReportTests.Run();
 if (args.Contains("sounds")) return SoundTests.Run(args[0], app);   // (a real OpenSmash folder, the add-on's folder)
 if (args.Contains("tune")) return await Tunes.Run(app, args[0]);

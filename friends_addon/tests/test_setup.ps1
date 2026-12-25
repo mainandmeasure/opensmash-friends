@@ -120,12 +120,12 @@ try {
         Check ((Test-Path "$a\app\OpenSmash.Friends.exe") -and -not (Test-Path $tab) -and (Hash "$r\OpenSmash.exe") -eq $off) 'the companion is there, the official launcher untouched'
         Run; Check ($said -match 'GoView' -and $t.Elapsed.TotalSeconds -lt 10) "the same version is not tried again ($([math]::Round($t.Elapsed.TotalSeconds, 1)) s)"
         Edit $form 'void OpenView(' 'void GoView('
-        Edit "$r\OpenSmash.Launcher\Theme.cs" 'ButtonAnimated(' 'ButtonDrawn('
-        Get-ChildItem "$r\OpenSmash.Launcher\*.cs" | Where-Object Name -ne 'Theme.cs' | ForEach-Object { $x = [IO.File]::ReadAllText($_.FullName); if ($x.Contains('ButtonAnimated(')) { [IO.File]::WriteAllText($_.FullName, $x.Replace('ButtonAnimated(', 'ButtonDrawn(')) } }
-        Run; Check ($said -match 'failed: .*ButtonAnimated') "the tab does not compile: $said"
+        Edit "$r\OpenSmash.Launcher\Theme.cs" 'RoundRect(' 'RoundShape('
+        Get-ChildItem "$r\OpenSmash.Launcher\*.cs" | Where-Object Name -ne 'Theme.cs' | ForEach-Object { $x = [IO.File]::ReadAllText($_.FullName); if ($x.Contains('RoundRect(')) { [IO.File]::WriteAllText($_.FullName, $x.Replace('RoundRect(', 'RoundShape(')) } }
+        Run; Check ($said -match 'failed: .*RoundRect') "the tab does not compile: $said"
         Check (-not (Test-Path $tab) -and (Hash "$r\OpenSmash.exe") -eq $off -and -not (Test-Path "$a\work\launcher")) 'nothing half-made is installed'
-        Get-ChildItem "$r\OpenSmash.Launcher\*.cs" | ForEach-Object { $x = [IO.File]::ReadAllText($_.FullName); if ($x.Contains('ButtonDrawn(')) { [IO.File]::WriteAllText($_.FullName, $x.Replace('ButtonDrawn(', 'ButtonAnimated(')) } }
-        Run; Check ($said -eq 'ready' -and (Test-Path $tab)) 'a later compatible version: the tab comes back by itself'
+        Get-ChildItem "$r\OpenSmash.Launcher\*.cs" | ForEach-Object { $x = [IO.File]::ReadAllText($_.FullName); if ($x.Contains('RoundShape(')) { [IO.File]::WriteAllText($_.FullName, $x.Replace('RoundShape(', 'RoundRect(')) } }
+        Run; Check ($said -eq 'ready' -and (Test-Path $tab)) "a later compatible version: the tab comes back by itself: $said"
         $k = (Get-ChildItem "$a\kept\*.exe")[0].FullName; $h = Hash $k
         [IO.File]::WriteAllText($k, 'half'); [IO.File]::WriteAllText($tab, 'half')
         Run; Check ($said -eq 'ready' -and (Get-Item $tab).Length -gt 1MB) 'kept and installed launcher both damaged: built again'

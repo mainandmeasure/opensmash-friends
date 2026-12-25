@@ -1,3 +1,16 @@
+# OpenSmash Friends 3.7.0 local checks, 2026-12-24
+
+One PC, no game of the player's running, no window over anything. The whole foundation test runs on these very files before a release is made (`owner\release.ps1` refuses otherwise).
+
+- Two hidden, muted copies of the real 13.0.5 game: Join in the drop-down led one into the other's arena; Invite opened an arena and the other came in; a match ran on both with clocks 0.02 to 0.04 s apart.
+- One hidden game: the drop-down in the main menu, a submenu and an arena; friends, recents, inbox, chat, settings, invite; writing with the game's keyboard (answered by the test); nothing pressed there reached the menu behind it.
+- OpenSmash's own update on a copy: to the new one, back by hand, and a deliberately bad one that was taken back by itself. The saves were the same afterwards.
+- Setup on a fresh folder, with a launcher that was rewritten, one that does not compile, and damaged files.
+- Suites: starts 71, clipboard 135, talk 96, Discord 80, reports 48, tune, sounds 27, group 21, bug reports 9, Mario Kart 61, cups, all cards and launcher pages.
+- The Steam suite failed now and then: it locked a file its own stand-in tool writes, and looked at the window before the window was told. Both are repaired; what friends were told was right each time.
+
+Not verified: two separate PCs; the drop-down with a real controller and by eye while playing; the launcher's Arena button and the walk into the arena as one chain (each half passed); the browser sign-in and sign-out with a real account; a friend request, Steam approval, voice and Discord between real people; Steam's real shortcut list; Discord's Mute button in this version; a public arena on the official servers; more than two in an arena.
+
 # OpenSmash Friends 3.4 local checks, 2026-12-23
 
 - Main suite passed 118 checks with a stand-in game. The launcher was open, so the tray-exit check was skipped.

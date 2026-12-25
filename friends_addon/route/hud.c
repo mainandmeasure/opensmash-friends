@@ -23,6 +23,7 @@
 static const uint32_t PAD_CODE[4] = {0xa9bf7bfd, 0x910003fd, 0x1e220044, 0x90007068};
 #define MAP 0x710007a0e0ull        /* (buffer, which): the frame's buffer can be written; UNMAP: no more */
 #define UNMAP 0x710007a160ull
+#define PANE_NAME 0xb0
 #define FRAME_END 0x71038701e0ull  /* a frame is whole */
 static const struct { uint64_t at; uint32_t code[4]; } HUD_CODE[] = {
     {FRAME_END, {0xf81b0ff9, 0xa9015ff8, 0xa90257f6, 0xa9034ff4}},
@@ -58,7 +59,9 @@ typedef struct Hud {
     volatile LONG presses;     /* ours: how often it was pressed, and since when it is held (0: it is not) */
     volatile LONG held_since;
     volatile LONG held_at;     /* ours: the last time its controller said so */
-    LONG spare[5];
+    LONG spare[3];
+    volatile LONG page_at;     /* ours: the last time a page of the game's own lay over its screen (Message in an arena, a question) */
+    LONG list;                 /* tests: one frame's panes into the log */
     HudSprite sprite[HUD_SPRITES];
     HudImage image[HUD_IMAGES];
 } Hud;
@@ -266,12 +269,12 @@ static int hud_wanted(void) { return hud && hud->count > 0 && hud_there(); }
 #ifdef OSF_DEV
 #define HUD_COUNT(i) InterlockedIncrement(&hud->spare[i])
 static LONG hud_listed;
-static void hud_list(const uint64_t a[4], uint64_t cb, int plain) {   /* spare[4]: one frame's panes into the log */
+static void hud_list(const uint64_t a[4], uint64_t cb, int plain) {   /* list: one frame's panes into the log */
     static uint64_t was;
     char name[25] = "", line[200];
-    if (hud->spare[4] == 1) { hud->spare[4] = 2; hud_listed = hud_frame + 1; }
-    if (hud->spare[4] != 2 || hud_frame < hud_listed) return;
-    if (hud_frame > hud_listed) { hud->spare[4] = 0; return; }
+    if (hud->list == 1) { hud->list = 2; hud_listed = hud_frame + 1; }
+    if (hud->list != 2 || hud_frame < hud_listed) return;
+    if (hud_frame > hud_listed) { hud->list = 0; return; }
     float v[16] = {0};
     for (int o = 0xb0; o < 0xd8; o += 4) if (peek(a[0] + o, name, 24) && name[0] > 32 && name[1] > 32 && name[2] > 32) break;
     peek(a[1] + 0x10, v, 64);
@@ -288,6 +291,8 @@ static void show(Ctx *c, void *user) {
     uint64_t slot = 0, cb = 0, size = 0;
     show_o(c);
     (void)user;
+    uint64_t name;
+    if (hud && hud_there() && peek(args[0] + PANE_NAME, &name, 8) && name == 0x5f706f705f636970ull) InterlockedExchange(&hud->page_at, (LONG)((uint32_t)GetTickCount64() | 1));   /* pic_pop_...: the dark behind it */
     if (!hud_wanted() || !peek(args[1] + 0xc8, &cb, 8) || !peek(cb + 0x18, &size, 8)) return;
     int plain = hud_plain(args[0], &slot);
     hud_list(args, cb, plain);
@@ -302,7 +307,6 @@ static void show(Ctx *c, void *user) {
     if (now && !InterlockedExchange(&hud_busy, 1)) {
         uint64_t keep[32 + 64];   /* the game goes on as if only its own pane had been drawn */
         memcpy(keep, c, sizeof keep);
-        HUD_COUNT(3);
         hud_draw(c, args, slot);
         memcpy(c, keep, sizeof keep);
         InterlockedExchange(&hud_busy, 0);
@@ -311,7 +315,7 @@ static void show(Ctx *c, void *user) {
 
 static void frame(Ctx *c, void *user) {   /* the game's own end of a frame */
 #ifdef OSF_DEV
-    if (hud->spare[4]) { char line[60]; snprintf(line, sizeof line, "hud %lu FRAME %ld", GetCurrentThreadId(), hud_frame); api->log(line); }
+    if (hud->list) { char line[60]; snprintf(line, sizeof line, "hud %lu FRAME %ld", GetCurrentThreadId(), hud_frame); api->log(line); }
 #endif
     AcquireSRWLockExclusive(&hud_turn);
     if (hud_last) {   /* (a frame without panes says nothing) */
@@ -375,19 +379,21 @@ static void hud_pad(Ctx *c, void *user) {   /* (only while something is asked, b
 }
 
 /* the drawing of panes is only listened to while something is to be shown */
+#include "mouse.c"
 static DWORD WINAPI hud_watch(void *user) {
     LONG padding = 0;
     int none = 0;
     for (;; Sleep(50)) {
         int phase = hud_phase(hud->phase);
         drop_scene();
+        mouse_watch();
         none = phase ? 0 : none + 1;
         if (none && none < 4) phase = hud->phase;   /* (one look that failed is not the end of a match) */
         if (phase != hud->phase) { hud->phase_at = (LONG)((uint32_t)GetTickCount64() | 1); InterlockedExchange(&hud->phase, phase); }
         if (hud->held_since && (int32_t)((uint32_t)GetTickCount64() - (uint32_t)hud->held_at) > 200) hud->held_since = 0;   /* (its controller is gone) */
         LONG asks = hud->asks && hud_there();
         if (hud_pad_id && (asks | (walk_holds() || drop_wanted() ? 1L << 30 : 0)) != padding) { padding = asks | (walk_holds() || drop_wanted() ? 1L << 30 : 0); if (!asks) hud->held_since = 0; if (padding) api->enable(hud_pad_id); else api->remove(hud_pad_id); }
-        LONG want = hud_wanted();
+        LONG want = hud_wanted() || (hud->page_at && hud_there() && (uint32_t)GetTickCount64() - (uint32_t)hud->page_at < 1000);   /* (nothing is drawn over a page of the game's own: its end has to be seen) */
         if (InterlockedExchange(&show_on, want) != want) { if (want) { memset(hud_filled, 0, sizeof hud_filled); hud_began = hud_frame; api->enable(unmap_id); api->enable(frame_id); api->enable(show_id); } else { api->remove(show_id); api->remove(frame_id); api->remove(unmap_id); } }
     }
     (void)user;

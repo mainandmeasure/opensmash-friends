@@ -11,6 +11,7 @@ using OpenSmash.FriendsCore;
 Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STEAM", "off");
 if (!args.Contains("ota")) Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_UPDATE", "off");   // (nor is the real Steam list read)
 if (args is ["kartapp", _]) return KartTests.App(args[1]);   // (the app's side for the mod's own test: MKWMP_TEST_APP there)
+if (args is ["menuinput"]) return MenuInputTests.Run();
 if (args.Contains("kart")) return await KartTests.Run();
 if (args.Contains("cups"))
 {

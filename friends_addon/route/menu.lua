@@ -19,7 +19,7 @@ function osf.tick()
   local wants = osf.do_("wants")
   local title, before = wants:match("^([^\31]+)\31(.*)$")
   local way = wants:match("^walk:(%l+)$")
-  if wants == "vault" then osf.set("vault", "1") end
+  if wants == "vault" or wants == "replays" then osf.set("vault", wants) end
   if way then   -- (into an arena from the game's menus: as when the game starts with it)
     osf.do_("walkon")
     osf.set("walk", way) osf.set("walked", "")
@@ -85,11 +85,13 @@ osf.patch["menu/main/main_menu_footer"] = function(m)
       osf.set("go", "")
       if to then root_type = to state:set(STATE_TERM) end
     end
-    if layer and layer == osf.first and osf.get("vault") == "1" then   -- (from My Arena: the game's own Vault, as its tile did)
+    if layer and layer == osf.first and osf.get("vault") ~= "" then
+      local replay = osf.get("vault") == "replays" and SEQUENCE_COLLECTION_REPLAY and STATE_TERM
       osf.set("vault", "")
       local r = update(self, layer, ...)
       layer.layout_root:set_enable_input(false)
-      state:push(STATE_COLLECTION_IN)
+      if replay then root_type = SEQUENCE_COLLECTION_REPLAY state:set(STATE_TERM)
+      else state:push(STATE_COLLECTION_IN) end   -- without a named route, let the player choose in the Vault
       return r
     end
     return update(self, layer, ...)
@@ -155,7 +157,9 @@ function osf.walk()
     if w.count > 30 then return finish("too many presses") end
     osf.do_("walk", b)
   end
-  if panel == "detail" then press(w.step % 2 == 0 and "RIGHT" or "A")   -- (Cancel is chosen first)
+  if way == "setup" then
+    if panel == "top" then press("A") else finish("choose rules on " .. panel) end
+  elseif panel == "detail" then press(w.step % 2 == 0 and "RIGHT" or "A")   -- (Cancel is chosen first)
   elseif way == "host" then
     if panel == "top" then press("A")
     elseif panel == "make" then press("PLUS")

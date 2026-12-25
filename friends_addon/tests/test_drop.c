@@ -70,10 +70,10 @@ int main(void) {
     go(2, 0, 0, 0, 300); CHECK(is_open() && mem.page == DP_ARENA, "unless the first one is gone");
     fresh(); go(1, DB_ZL, 0, 0, 32); CHECK(!is_open(), "ZL is the game's outside an arena");
     fresh(); mem.zl = 1; go(1, DB_ZL, 0, 0, 32); CHECK(is_open() && mem.page == DP_INVITE, "in an arena it invites");
-    fresh(); mem.spare[0] = 1; go(1, 0, 0, 0, 32); CHECK(!is_open(), "no question outside the arena");
+    fresh(); mem.vote = 1; go(1, 0, 0, 0, 32); CHECK(!is_open(), "no question outside the arena");
     mem.zl = 1; fight = 1; go(1, 0, 0, 0, 32); CHECK(!is_open(), "no question during a fight");
     fight = 0; go(1, DB_A, 0, 0, 64); CHECK(is_open() && !mem.events, "rematch opens without accepting a held button");
-    mem.spare[0] = 0; mem.close++; go(1, 0, 0, 0, 64); CHECK(!is_open(), "vote expires");
+    mem.vote = 0; mem.close++; go(1, 0, 0, 0, 64); CHECK(!is_open(), "vote expires");
     fresh(); mem.there_at = (LONG)(now - 9000); CHECK(!drop_ask(DP_ARENA, now), "without the companion the Vault is the Vault");
     fresh(); mem.may = 0; CHECK(!drop_ask(DP_INBOX, now), "nor on another screen");
     mem.sound = 2; CHECK(!strcmp(drop_sound(), "se_system_fixed") && !*drop_sound(), "a sound is played once");

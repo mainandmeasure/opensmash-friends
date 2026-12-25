@@ -349,6 +349,7 @@ namespace OpenSmash.Launcher
                 "sounds" => "Soundboard", "song" => "Victory Song",
                 "people" => "Player List", "ear" => Page[4..],
                 "vote" => "Rematch?", "rules" => "Rematch",
+                "setup" => "My Setup",
                 "friend" or "player" or "chat" => Page[(Page.IndexOf(':') + 1)..],
                 "add" => "Add a Friend", "steam" => "Steam Friends", "settings" => "Settings", "blocked" => "Blocked", "new" => "New Message", "recents" => "Recents", "inbox" => "Inbox", "invite" => "Invite Friends", "myarena" => "My Arena", "join" => "Join Friends", "arena" => "Arena Menu", _ => "Friends",
             };
@@ -566,13 +567,16 @@ namespace OpenSmash.Launcher
                 }
 
                 // the tile that was the Vault: everything of an own arena, friends' arenas, and the Vault itself
+                case "setup": tiles.Add(SetupPage()); break;
                 case "myarena":
                 {
                     int open = v.Friends.Count(f => !f.Pending && (f.State.StartsWith("HOST") || f.State == "IN AN ARENA")), up = v.Friends.Count(f => f.Up && !f.Pending);
                     Add("open", "Open My Arena", "Friends can walk in", "Your arena opens by itself", "Go", () => Walk("host", "Opening your arena"));
+                    tiles.Add(SetupRow());
                     Add("friends", "Join Friends", open > 0 ? open + (open == 1 ? " is" : " are") + " in an arena" : up > 0 ? up + " online" : "nobody is online", "", ">", () => Go("join"));
                     Add("ask", "Invite Friends", "They get Join, your arena opens", "", ">", () => Go("invite"));
-                    Add("vault", "Vault", "Replays, records, music", "The game's own Vault", "Open", () => { _link.Ask("vault"); Leave?.Invoke(); });
+                    tiles.Add(ReplaysRow());
+                    Add("vault", "Vault", "Records and music", "The game's own Vault", "Open", () => { _link.Ask("vault"); Leave?.Invoke(); });
                     break;
                 }
 

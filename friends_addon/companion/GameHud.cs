@@ -60,6 +60,8 @@ namespace OpenSmash.Launcher
         public void Beat() => _view?.Write(12, Environment.TickCount);
         /// <summary>0 no match, 1 it is about to begin, 2 the fight, 3 it is over</summary>
         public int Phase => _view?.ReadInt32(20) ?? 0;
+        /// <summary>a page of the game's own lies over its screen (Message in an arena, a question): nothing of ours belongs there</summary>
+        public bool Paged => _view?.ReadInt32(56) is { } at && at != 0 && unchecked((int)((uint)Environment.TickCount - (uint)at)) < 400;
         public int Presses => _view?.ReadInt32(32) ?? 0;
         public bool Held => _view is { } v && v.ReadInt32(36) != 0;
         /// <summary>which button of the game's is listened to, as its bit there: 0 none, 0x800 the - button</summary>
@@ -128,6 +130,7 @@ namespace OpenSmash.Launcher
         bool _dropShown, _signs, _inArena;   // (_inArena: in one, not in its match)
         /// <summary>the friends' drop-down (the - button in the menus); null: not in this one</summary>
         public NativeMenu? Friends { get; init; }
+        public MatchMic? Badge { get; set; }
         public Func<string, bool, int, Bitmap?> Face { get; init; } = (_, _, _) => null;
         QuickPanel? _menu;
         bool _menuSeen;
@@ -161,6 +164,7 @@ namespace OpenSmash.Launcher
                 _since = Environment.TickCount64;
                 _menu?.Forget();
                 _drop?.Forget();
+                Badge?.Reset();
                 Array.Clear(_labels);
                 _shown = MutePanel.None;
                 _panel.Clear();
@@ -179,12 +183,13 @@ namespace OpenSmash.Launcher
             }
             if (!on) { _shown = MutePanel.None; _panel.Clear(); _changed = true; return; }
             Tell(game);
-            if (Menu(game) || Drop(game)) return;
-            bool signs = (_dropped.Top || _inArena) && _link.Phase == 0 && Friends != null;
+            if (Menu(game)) { _dropped.Target(0); Badge?.Close(); return; }
+            if (Drop(game)) return;
+            bool signs = (_dropped.Top || _inArena && !_link.Paged) && _link.Phase == 0 && Friends != null;
             if (signs != _signs) { _signs = signs; _changed = true; }
             if (_panel.RemoveAll(s => s.Gone != 0 && unchecked((int)((uint)Environment.TickCount - s.Gone)) > 0) > 0) _changed = true;
             int phase = _link.Phase;
-            if ((phase is 0 or 2 ? _rows(game, phase == 0) : null) is { } rows && (rows.Count > 0 || _signs))
+            if ((phase is 0 or 2 ? _rows(game, phase == 0) : null) is { } rows && (rows.Count > 0 || _signs || phase == 2 && Badge != null))
             {
                 var sprites = new List<HudSprite>();
                 if (_signs) _drop!.Signs(sprites, _dropped.Top, _inArena, _pad(), Friends!.Waiting, _dropped.Panel);
@@ -192,6 +197,7 @@ namespace OpenSmash.Launcher
                 int line = 0;
                 const int Speaking = 14, Muted = 15;
                 int present = phase == 2 ? _present() : 0;
+                if (phase == 2) Badge?.Show(_link, _dropped, sprites);
                 foreach (var (name, level, seat) in rows)
                 {
                     if (name.Length == 0 || phase == 0 && level == 0) continue;
@@ -201,10 +207,10 @@ namespace OpenSmash.Launcher
                         continue;
                     }
                     // Keep each speaker's picture when the order changes. hud.c throttles texture replacements.
-                    int slot = Array.IndexOf(_labels, name, 1, Speaking - 1);
-                    if (slot < 0) slot = Array.IndexOf(_labels, null, 1, Speaking - 1);
+                    int slot = Array.IndexOf(_labels, name, 1, MatchMic.First - 1);
+                    if (slot < 0) slot = Array.IndexOf(_labels, null, 1, MatchMic.First - 1);
                     if (slot < 0)
-                        for (int i = 1; i < Speaking; i++)
+                        for (int i = 1; i < MatchMic.First; i++)
                             if (!rows.Any(r => r.Name == _labels[i])) { slot = i; break; }
                     if (slot < 0) break;
                     float y = 490 - 42 * line++;
@@ -282,8 +288,9 @@ namespace OpenSmash.Launcher
             _drop ??= new DropPanel(_link, menu, Face);
             if (!_dropShown) { menu.Sound = _dropped.Sound; menu.Leave = _dropped.Close; }
             bool open = _dropped.Open && _link.Phase == 0;
+            if (_link.Phase != 2 || Badge == null) { Badge?.Close(); _drop.Mouse(_dropped, open, arena, may); }
             foreach (var key in _dropped.Keys())
-                if (menu.Open && !menu.Press(key)) { _dropped.Close(); open = false; }
+                if (menu.Open && !_drop.Pad(key)) { _dropped.Close(); open = false; }
             if (open && scene.Length > 0 && !main && !arena && !Others.Contains(scene)) { _dropped.Close(); open = false; }   // (the game went on to another screen)
             if (open && !_dropShown) { menu.Pressed(new[] { "open", Opens(_dropped.Page, arena, menu.Waiting) }); _dropped.Sound(2); }
             if (!open)
@@ -300,7 +307,7 @@ namespace OpenSmash.Launcher
             return true;
         }
         /// <summary>the page it opens at: DropLink.Page says which button it was</summary>
-        internal static string Opens(int button, bool arena, int waiting) => button switch { 1 => "inbox", 2 when arena => "invite", 3 when !arena => "myarena", _ => arena ? "arena" : waiting > 0 ? "inbox" : "friends" };
+        internal static string Opens(int button, bool arena, int waiting) => button switch { 1 => "inbox", 2 when arena => "invite", 3 when !arena => "myarena", 4 when !arena => "friends", _ => arena ? "arena" : waiting > 0 ? "inbox" : "friends" };
         // the game's own names of its scenes (route\drop.c)
         const string MainMenu = "MainMenuScene", ArenaDoor = "OnlineMeleeRoomTopScene";
         static readonly string[] Arenas = { "OnlineMeleeRoomScene" }, Others = { ArenaDoor };

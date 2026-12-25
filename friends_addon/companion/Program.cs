@@ -148,6 +148,7 @@ namespace OpenSmash.Launcher
             _gameMenu = new NativeMenu(this);
             if (!Quiet) _discord = new DiscordSwitch(new DiscordButton(), Path.Combine(FriendsPlace.Folder, "discordbutton.txt"));
             _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
+            if (!Quiet) _hud.Badge = new MatchMic(this, () => _voice, () => _engine.SoundScene(_near, false), Again);
             _front.Tick += (s, e) => Front();
             if (!Quiet) { _front.Start(); _switched = (_, _, w, _, _, _, _) => { Front(); if (OldLauncher.Of(w, _root, _addon) is > 0 and int old) Run(Swap(old)); }; _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
@@ -162,7 +163,7 @@ namespace OpenSmash.Launcher
         bool _swaps;
         async Task Swap(int old, bool atWork = false)
         {
-            if (_swaps || GameChat.Smash() != 0 || !OldLauncher.Ours(_addon) || !atWork && _engine.NoTab.Length > 0 && !OwnUpdate) return;   // (no launcher with Friends on this PC: this one is wanted)
+            if (_swaps || GameChat.Smash() != 0 || OurGames.Others() || !OldLauncher.Ours(_addon) || !atWork && _engine.NoTab.Length > 0 && !OwnUpdate) return;   // (no launcher with Friends on this PC: this one is wanted)
             if (!OldLauncher.Finished(_root, _addon))
             {
                 if (_updates == default) _updates = DateTime.UtcNow;
@@ -188,8 +189,8 @@ namespace OpenSmash.Launcher
         {
             if (_updates == default) _updates = DateTime.UtcNow;
             var old = OldLauncher.Running(_root, _addon);
-            if (OldLauncher.Finished(_root, _addon)) { if (old.Count > 0) Run(Swap(old[0], true)); else if (!_swaps) { _updates = default; _engine.NoTab = ""; OpenLauncher(); } }
-            else if (old.Count == 0) { if (!_swaps && DateTime.UtcNow - _again > TimeSpan.FromMinutes(1)) { _again = DateTime.UtcNow; if (_updates < DateTime.UtcNow - TimeSpan.FromSeconds(20)) OpenLauncher(); } }   // (it was closed half way: it goes on)
+            if (OldLauncher.Finished(_root, _addon)) { if (old.Count > 0) Run(Swap(old[0], true)); else if (!_swaps && !OurGames.Any()) { _updates = default; _engine.NoTab = ""; OpenLauncher(); } }
+            else if (old.Count == 0) { if (!_swaps && !OurGames.Any() && DateTime.UtcNow - _again > TimeSpan.FromMinutes(1)) { _again = DateTime.UtcNow; if (_updates < DateTime.UtcNow - TimeSpan.FromSeconds(20)) OpenLauncher(); } }   // (it was closed half way: it goes on)
             else if (DateTime.UtcNow - _updates is var since && since > Patience && since < Patience + TimeSpan.FromSeconds(30)) OldLauncher.Away(old[0], false);
         }
 
@@ -785,7 +786,7 @@ namespace OpenSmash.Launcher
             if (link.Length > 0) rows.Add((link, 0, -1));
             if (_voice is { } voice)
             {
-                if (voice.Speaking && !voice.Muted && !voice.MicrophoneLost) rows.Add(("You", Math.Max(1, voice.Level), voice.Scene.Local));
+                if (voice.Scene.Local < 0 && voice.Speaking && !voice.Muted && !voice.MicrophoneLost) rows.Add(("You", Math.Max(1, voice.Level), -1));
                 if (_engine.Group is { } group) group.Speakers(rows);
                 else if (_engine.Talk.State == CallState.On && voice.OtherLevel is > 0 and var level)
                     rows.Add((_engine.Talk.With, level, voice.Scene is { Local: >= 0 } s && System.Numerics.BitOperations.PopCount((uint)s.Present) == 2 ? System.Numerics.BitOperations.TrailingZeroCount(s.Present & ~(1 << s.Local)) : -1));
@@ -811,7 +812,7 @@ namespace OpenSmash.Launcher
         DateTime _gamesLooked = DateTime.UtcNow.AddHours(-6).AddMinutes(1);   // (a minute after the start, then every six hours)
         async Task LookAtGames()
         {
-            if (Quiet || DateTime.UtcNow - _gamesLooked < TimeSpan.FromHours(6) || GameChat.Smash() != 0 || SteamPlace.Running() != 0) return;
+            if (Quiet || DateTime.UtcNow - _gamesLooked < TimeSpan.FromHours(6) || OurGames.Any() || SteamPlace.Running() != 0) return;
             _gamesLooked = DateTime.UtcNow;
             string root = _root, kart = _engine.View().KartExe;
             var news = await Task.Run(async () =>
@@ -859,7 +860,7 @@ namespace OpenSmash.Launcher
         // else when the player is away for some minutes and nothing runs in it. Whoever does not want to wait presses the card.
         async Task SteamAlone()
         {
-            if (Quiet || _steamFix.Busy || GameChat.Smash() != 0 || SteamPlace.Running() != 0) return;
+            if (Quiet || _steamFix.Busy || OurGames.Any() || SteamPlace.Running() != 0) return;
             var steam = Process.GetProcessesByName("steam");
             foreach (var p in steam) p.Dispose();
             if (steam.Length == 0) await _steamFix.Look(true);
@@ -870,7 +871,7 @@ namespace OpenSmash.Launcher
         [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput i);
         async Task LookAtSteam(bool now)
         {
-            if (Quiet || GameChat.Smash() != 0 || SteamPlace.Running() != 0 || !await _steamFix.Look(now)) return;
+            if (Quiet || OurGames.Any() || SteamPlace.Running() != 0 || !await _steamFix.Look(now)) return;
             Card("steam", "Steam", "still opens the old launcher", "Steam closes and opens again once", "FIX IT", "LATER", Sounds.Info, 20, word => { if (word == "open") ShowFriends(); else if (word == "yes") FixSteam(); });
         }
 

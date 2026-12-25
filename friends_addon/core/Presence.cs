@@ -61,10 +61,13 @@ namespace OpenSmash.FriendsCore
         // What a friend's companion answers. Anything else, or nothing, is "not confirmed".
         public const string Shown = "shown", Waiting = "waiting", Again = "again", Limited = "limited", Expired = "expired";
 
+        /// <summary>tests: two players on one PC, each at an address of this PC's own (127.x). Never another one</summary>
+        internal static readonly IPAddress? Here = IPAddress.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_HERE"), out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && IPAddress.IsLoopback(ip) ? ip : null;
+
         public Presence(int port, Func<IPAddress, bool> known)
         {
             _known = known;
-            _udp = new UdpClient(new IPEndPoint(IPAddress.Any, port));
+            _udp = new UdpClient(new IPEndPoint(Here ?? IPAddress.Any, port));
             _ = Listen();
         }
 

@@ -41,7 +41,7 @@ namespace OpenSmash.FriendsCore
         static string ShortName(string name) { name = Talk.Clean(name ?? "").Trim(); return name.Length > NameMax ? "" : name; }
 
         /// <summary>this PC's room code: from the router when it told its address, else as the game wrote it when it last hosted</summary>
-        string MyCode() => PrivatePlay.Reachable(_ports.Address) ? Friends.RoomCode(IPAddress.Parse(_ports.Address), PrivatePlay.Port)
+        string MyCode() => Presence.Here is { } here ? Friends.RoomCode(here, PrivatePlay.Port) : PrivatePlay.Reachable(_ports.Address) ? Friends.RoomCode(IPAddress.Parse(_ports.Address), PrivatePlay.Port)
             : _seen.Length > 0 ? Friends.RoomCode(IPAddress.Parse(_seen), PrivatePlay.Port) : Friends.MyCode(_root);
 
         string _seen = "";      // this PC's address as the internet sees it (Seen.cs), when the router does not tell it
@@ -49,7 +49,7 @@ namespace OpenSmash.FriendsCore
         /// <summary>every half hour, and when it is needed now: so that nobody has to host a lobby first to be given to a friend</summary>
         async Task SeeSelf(bool now = false)
         {
-            if (_disposed || PrivatePlay.Reachable(_ports.Address) || DateTime.UtcNow - _seenAt < (now ? TimeSpan.FromSeconds(5) : TimeSpan.FromMinutes(30))) return;
+            if (_disposed || Presence.Here != null || PrivatePlay.Reachable(_ports.Address) || DateTime.UtcNow - _seenAt < (now ? TimeSpan.FromSeconds(5) : TimeSpan.FromMinutes(30))) return;
             _seenAt = DateTime.UtcNow;
             if (await Seen.Ask() is { Length: > 0 } seen && !_disposed && seen != _seen) { _seen = seen; Changed(); }
         }

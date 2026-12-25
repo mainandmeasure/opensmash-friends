@@ -26,6 +26,10 @@ double Like(byte[] a, byte[] b) { double s = 0; for (int i = 0; i < a.Length; i+
 var film = Enumerable.Range(0, 300).Select(Made).ToArray();
 var truth = new byte[W * H * 4];
 
+if (args.Contains("aac")) return FakeSound.Clip(film, Check) && bad == 0 ? 0 : 1;
+FakeSound.Timing(Check);
+if (!args.Contains("sound"))
+{
 foreach (bool hardware in args.Contains("software") ? new[] { false } : new[] { true, false })
 {
     using var encoder = VideoEncoder.Open(W, H, 900_000, hardware);
@@ -140,22 +144,26 @@ catch (VideoException e) { Check(false, "the graphics card: " + e.Message); }
     d.Dispose();
     Check(let > 100 && fine >= ready.Count - 2, $"{let} broken pictures in the decoder ({threw} refused by it), and it goes on");
 }
+}
 {   // two PCs with everything but the game and the real screen, in real time
     string folder = Path.Combine(Path.GetTempPath(), "friends clips " + Guid.NewGuid().ToString("N")[..6]);
     var atA = new IPEndPoint(IPAddress.Loopback, 1); var atB = new IPEndPoint(IPAddress.Loopback, 2);
-    VideoShare a = null!, b = null!; long bytes = 0;
+    VideoShare a = null!, b = null!; long bytes = 0; int lost = 0, blocks = 0;
     var post = new System.Collections.Concurrent.BlockingCollection<Action>();   // (as a network does: later, and never from inside a send)
     var carrier = new Thread(() => { foreach (var one in post.GetConsumingEnumerable()) one(); }) { IsBackground = true }; carrier.Start();
-    a = new VideoShare((_, p) => post.Add(() => { bytes += p.Length; b.Receive(atA, p); })); b = new VideoShare((_, p) => post.Add(() => a.Receive(atB, p)));
+    a = new VideoShare((_, p) => post.Add(() => { bytes += p.Length; if (p.Length == VideoSound.Bytes + 57 && ++blocks <= 250 && blocks % 7 == 0) lost++; else b.Receive(atA, p); })); b = new VideoShare((_, p) => post.Add(() => a.Receive(atB, p)));
     a.Refresh(new() { [atB] = "B" }, _ => "s"); b.Refresh(new() { [atA] = "A" }, _ => "s");
     int grabs = 0, open = 0; VideoShare? lineA = a;
-    using var fighter = new ArenaShare(() => lineA, () => 1, folder, w => { open++; return new Film(film, () => grabs++, () => open--); }); using var watcher = new ArenaShare(() => b, () => 0, folder);
+    var audio = new FakeSound();
+    using var fighter = new ArenaShare(() => lineA, () => 1, folder, w => { open++; return new Film(film, () => grabs++, () => open--); }, audio.Capture, audio.Output); using var watcher = new ArenaShare(() => b, () => 0, folder, capture: audio.Capture, output: audio.Output);
     var ring = new Near.Scene(0, 3, 3, 0, new float[16]);
     bool fights = false;
     void Go(int ms) { for (int i = 0; i < ms; i += 50) { Thread.Sleep(50); fighter.Pulse(fights ? ring : Near.Scene.None); watcher.Pulse(Near.Scene.None); } }
     ITvSource live = watcher.Channels[0], screen = watcher.Channels[1], replay = watcher.Channels[2], best = watcher.Channels[3];
     Check(string.Join(", ", watcher.Channels.Select(c => c.Name)) == "Live Match, Screen Share, Instant Replay, Highlights" && live.Newest == null, "the four channels");
+    live.Volume = screen.Volume = replay.Volume = best.Volume = 25;
     fights = true; Go(3500);
+    Check(audio.Started == 0, "no audience, no sound capture");
     Check(grabs == 0 && open == 0 && bytes < 3000, $"a fight that nobody watches: no picture is even taken ({bytes} bytes)");
     live.Start(); var card = live.Newest; int pictures = 0, serial = 0;
     var me = Process.GetCurrentProcess(); var cpu = me.TotalProcessorTime; bytes = 0; var clock = Stopwatch.StartNew();
@@ -163,18 +171,27 @@ catch (VideoException e) { Check(false, "the graphics card: " + e.Message); }
     me.Refresh();
     Console.WriteLine($"note: one shows, one watches, both in this process: {(me.TotalProcessorTime - cpu).TotalMilliseconds / clock.ElapsedMilliseconds * 100:0.0}% of one core, {bytes * 8 / clock.ElapsedMilliseconds} kbit/s");
     Check(card is { Wide: W, High: H } && pictures > 130 && live.Newest is { Wide: W, High: H }, $"a friend in the ring is on the TV by itself: {pictures} pictures in {clock.ElapsedMilliseconds / 1000.0:0.0} s");
-    live.Stop(); Go(500); Check(open == 0 && live.Newest == null, "the TV is off: the other PC stops at once"); live.Start(); Go(3000);
+    Check(audio.Open == 1 && audio.Heard.Count > 150 && lost > 10, $"live sound ({audio.Heard.Count} blocks, {lost} dropped)");
+    live.Stop(); Go(500); Check(audio.Open == 0, "last watcher stops capture"); Check(open == 0 && live.Newest == null, "the TV is off: the other PC stops at once"); live.Start(); Go(3000);
     fights = false; Go(2500);
     Check(open == 0 && watcher.HasReplay && fighter.HasReplay, "the match is over: nothing is taken any more, and both have its end");
-    replay.Start(); Thread.Sleep(700); int first = replay.Newest!.Serial; Thread.Sleep(500);
-    Check(replay.Newest!.Serial > first + 5, "Instant Replay runs"); replay.Stop();
+    live.Stop(); audio.Heard.Clear(); replay.Start(); Thread.Sleep(700); int first = replay.Newest!.Serial; Thread.Sleep(500);
+    Check(replay.Newest!.Serial > first + 5, "Instant Replay runs"); replay.Stop(); Check(audio.Heard.Count > 20, "replay sound");
     string Rows() => string.Join(" / ", watcher.Rows().Select(r => r.Name + " [" + r.Button + "]"));
     Check(Rows() == "Share Screen [Share] / Show My Matches [On] / Last Match [Keep]", "the remote's lines: " + Rows());
     watcher.Keep(); for (int i = 0; i < 60 && !(Directory.Exists(folder) && Directory.GetFiles(folder, "Match*.mp4").Length == 1); i++) Thread.Sleep(50);
-    best.Start(); Thread.Sleep(900); first = best.Newest!.Serial; Thread.Sleep(500);
-    Check(best.Newest!.Serial > first + 5, "Keep writes the clip, and Highlights plays it"); best.Stop();
+    audio.Heard.Clear(); best.Start(); Thread.Sleep(900); first = best.Newest!.Serial; Thread.Sleep(500);
+    Check(best.Newest!.Serial > first + 5, "Keep writes the clip, and Highlights plays it"); best.Stop(); Check(audio.Heard.Count > 20 && audio.Heard.Any(b => b.Peak > 100), "Highlights decodes saved AAC");
     screen.Start(); Go(1000); Check(open == 0 && !fighter.ScreenOn, "no screen is shared by itself");
-    fighter.Screen(true); Go(1500); Check(open == 1 && fighter.ScreenOn && watcher.Channels[1].Newest!.Serial > first && fighter.Rows().First().Line == "1 friend watches", "after the player says so it is, and they see how many watch");
+    audio.Heard.Clear();
+    var waiting = screen.Newest;
+    fighter.Screen(true);
+    for (int i = 0; i < 60 && screen.Newest == waiting; i++) Go(50);
+    Check(open == 1 && fighter.ScreenOn && screen.Newest != waiting && fighter.Rows().First().Line == "1 friend watches", "a shared picture replaces the waiting card");
+    Go(1000);
+    Check(audio.Open == 1 && audio.Heard.Count > 20, $"shared screen sound ({audio.Heard.Count} blocks, {audio.Open} capture)");
+    watcher.Pulse(ring); Thread.Sleep(150); int before = audio.Heard.Count; Thread.Sleep(300);
+    Check(before == audio.Heard.Count, "a watcher in a match hears nothing");
     fighter.Rows().First().Go(); Go(500); Check(open == 0 && !fighter.ScreenOn, "Stop ends it");
     fighter.Screen(true); Go(1200); lineA = null; fighter.Gone(); Go(500); lineA = a; Go(500);
     Check(open == 0 && !fighter.ScreenOn, "who left the arena or voice chat shares nothing, and it does not come back by itself");

@@ -39,6 +39,11 @@ static class ArenaAudioTests
         finish = new();
         finish.Look(Scene(1, 1) with { Local = -1 }, 2); finish.Look(Scene(1, 0) with { Local = -1 }, 2);
         check(finish.Winner == 0 && !finish.Won, "watchers have no victory song");
+        finish = new();
+        finish.Look(Scene(3, 1), 2); finish.Over(Scene(3, 1) with { Local = -1 });
+        check(finish.Winner == -1, "nobody lost the last stock");
+        finish.Over(Scene(3, 0) with { Local = -1 });
+        check(finish.Won, "the last stock is lost with the end");
 
         // Real group framing over in-memory callbacks only. No sockets or audio devices.
         var left = new IPEndPoint(IPAddress.Loopback, 0);

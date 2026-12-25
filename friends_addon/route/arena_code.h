@@ -8,8 +8,10 @@ static struct {
 } display;
 static SRWLOCK display_lock = SRWLOCK_INIT;
 
+#define DISPLAY_TEXT 0x28           /* in the answer: where its text is (seen in the game, 13.0.4) */
 static int display_text(uint64_t result, char text[6]) {
-    if (!result || !peek(result, text, 6) || text[5]) return 0;
+    uint64_t at;
+    if (!result || !peek(result + DISPLAY_TEXT, &at, 8) || !at || !peek(at, text, 6) || text[5]) return 0;
     for (int i = 0; i < 5; ++i)
         if (!text[i] || !strchr("0123456789ABCDEFGHJKLMNPQRSTUVWXY", text[i])) return 0;
     return 1;

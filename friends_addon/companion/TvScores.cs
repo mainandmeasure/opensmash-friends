@@ -42,9 +42,11 @@ namespace OpenSmash.Launcher
             }
             else if (!_counted)
             {
+                if (scene.Present == _last.Present && scene.Stocks != null && _last.Stocks != null && phase == 3) _last = scene;
+                int won = Winner(_last);
+                if (won < 0 && phase == 3) return;   // (the last stock is lost with the end of the fight: seen a moment after it)
                 _counted = true;
-                if (scene.Present != 0 && phase == 3) _last = scene;
-                if (Winner(_last) is >= 0 and var won && _names.TryGetValue(won, out string? name)) { _wins[name] = _wins.GetValueOrDefault(name) + 1; Changed(); }
+                if (won >= 0 && _names.TryGetValue(won, out string? name)) { _wins[name] = _wins.GetValueOrDefault(name) + 1; Changed(); }
                 (_last, _names) = (Near.Scene.None, new());
             }
         }

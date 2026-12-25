@@ -268,6 +268,8 @@ typedef struct Spatial {
     uint8_t stocks[8];
     uint32_t arena, opened;   /* trailing extension: only the creator asks for the ID */
     char code[6];
+    uint8_t over, spare;      /* the fight is over, and these fighters are still there: with the stocks that they were left with */
+    uint8_t left[8];
 } Spatial;
 typedef struct Near { char mark[4]; volatile LONG sequence; Spatial frame; } Near;
 static Near *near_out;
@@ -340,7 +342,15 @@ static int place(uint64_t entry, float at[2], int *dead) {
     return at[0] > -5000 && at[0] < 5000 && at[1] > -5000 && at[1] < 5000;
 }
 
+/* The last stock is lost in the frame that ends the fight: it is seen only after it. */
+static int stocks_of(uint64_t entry) {
+    uint64_t info = 0;
+    uint32_t stocks = 100;
+    return peek(entry + 0xf8, &info, 8) && info && peek(info + 0xd8, &stocks, 4) && stocks < 100 ? (int)stocks : 255;
+}
+
 static void near_sample(Spatial *s) {
+    static uint8_t fought;   /* who was in it */
     uint64_t manager = 0, impl = 0, entry[8];
     uint8_t fight = 0;
     memset(s, 0, sizeof *s);
@@ -349,18 +359,24 @@ static void near_sample(Spatial *s) {
     s->opened = (uint32_t)opened;
     if (s->opened) display_sample(s);
     if (!peek(fighters, &manager, 8) || !peek(manager, &impl, 8) ||
-        !peek(impl + 0xd2, &fight, 1) || !fight || !peek(impl + 0x20, entry, sizeof entry)) return;
+        !peek(impl + 0xd2, &fight, 1) || !peek(impl + 0x20, entry, sizeof entry)) { fought = 0; return; }
+    if (!fight) {
+        uint8_t there = 0;
+        for (int i = 0; i < 8; i++) if (entry[i]) there |= (uint8_t)(1u << i);
+        if (fought && there == fought) { s->over = there; for (int i = 0; i < 8; i++) s->left[i] = (uint8_t)(entry[i] ? stocks_of(entry[i]) : 255); }
+        else fought = 0;
+        return;
+    }
+    fought = 0;
     for (int i = 0; i < 8; i++) if (entry[i]) {
         int dead = 0;
-        uint64_t info = 0;
-        uint32_t stocks = 100;
+        int stocks = stocks_of(entry[i]);
+        fought |= (uint8_t)(1u << i);
         s->present |= (uint8_t)(1u << i);
         if (place(entry[i], s->xy[i], &dead)) s->positioned |= (uint8_t)(1u << i);
         if (dead) s->dead |= (uint8_t)(1u << i);
-        if (peek(entry[i] + 0xf8, &info, 8) && info && peek(info + 0xd8, &stocks, 4)) {
-            if (!stocks) s->out |= (uint8_t)(1u << i);
-            if (stocks < 100) s->stocks[i] = (uint8_t)stocks;
-        }
+        if (!stocks) s->out |= (uint8_t)(1u << i);
+        s->stocks[i] = (uint8_t)stocks;
     }
     uint64_t camera = 0, at = 0;
     float z[4];

@@ -125,6 +125,23 @@ internal static class VideoTests
 
         // the show ends
         Wait(70000); pcs[0].Offer(VideoKind.Match, true); Wait(500); pcs[1].Watch("A", VideoKind.Match); Wait(200);
+        var heard = new List<byte[]>();
+        pcs[1].Sound = heard.Add;
+        int index = 0;
+        var block = VideoSound.Pack(VideoKind.Match, 420, Enumerable.Repeat((short)9000, 1920).ToArray(), ref index);
+        Check(block.Length * 50 * 8 <= 64000 && VideoSound.Time(block) == 420 && VideoSound.Decode(block)?[100] is > 8900 and < 9100, "timed independent audio within budget");
+        var broken = block.ToArray(); broken[9] = 89;
+        Check(VideoSound.Decode(broken) == null && VideoSound.Decode(block[..^1]) == null && !VideoSound.Fine(block, VideoKind.Screen), "bad state, size or channel refused");
+        pcs[0].SendSound(VideoKind.Match, block);
+        var sample = wire.First(w => w.To == 1 && w.Data.Length == block.Length + 57).Data;
+        var changed = sample.ToArray(); changed[^1] ^= 1;
+        pcs[1].Receive(at[0], changed); pcs[1].Receive(at[2], sample);
+        Check(heard.Count == 0, "tampering or a different peer delivers no sound");
+        Deliver(); pcs[1].Receive(at[0], sample);
+        Check(heard.Count == 1 && heard[0].SequenceEqual(block), "live sound arrives once");
+        for (int i = 0; i < 100; i++) pcs[0].SendSound(VideoKind.Match, block);
+        Deliver(); Check(heard.Count == 60, "sound bursts are bounded");
+        Wait(1100);
         pcs[0].Offer(VideoKind.Match, false); Wait(100);
         Check(pcs[1].Watched.Name == "" && pcs[0].Watchers(VideoKind.Match) == 0, "the match is over: the watcher's TV is free");
         pcs[0].Offer(VideoKind.Screen, true); Wait(100);

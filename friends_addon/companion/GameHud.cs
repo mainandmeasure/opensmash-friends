@@ -67,14 +67,14 @@ namespace OpenSmash.Launcher
         /// <summary>which button of the game's is listened to, as its bit there: 0 none, 0x800 the - button</summary>
         public void Listen(int button) => _view?.Write(28, button);
 
-        /// <summary>a picture of 32 bits with alpha, not multiplied</summary>
-        public void Picture(int slot, Bitmap b)
+        /// <summary>a picture of 32 bits with alpha, not multiplied. other: of another thing than the one before in this place, which is not drawn for it meanwhile</summary>
+        public void Picture(int slot, Bitmap b, bool other = false)
         {
             if (_view == null || slot is < 0 or >= Images || b.Width > Wide || b.Height > High) return;
             long at = Head + Sprites * One + (long)slot * Image;
             _view.Write(at, _turns[slot] + 1);
             Thread.MemoryBarrier();
-            _view.Write(at + 4, b.Width); _view.Write(at + 8, b.Height);
+            _view.Write(at + 4, b.Width); _view.Write(at + 8, b.Height); _view.Write(at + 12, other ? 1 : 0);
             var bits = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
             var line = new byte[b.Width * 4];
             for (int y = 0; y < b.Height; y++)

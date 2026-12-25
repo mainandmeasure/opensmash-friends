@@ -71,6 +71,20 @@ namespace OpenSmash.FriendsCore
             return Scene.None;
         }
 
+        /// <summary>a fight that is over, while its fighters are still there: the stocks they were left with. The last one is lost in the very frame that ends it</summary>
+        [SupportedOSPlatform("windows")]
+        public Scene Finale(int process)
+        {
+            if (Look(process) is not (OSN3, _, _) || _view is not { Capacity: >= 128 } v) return Scene.None;
+            int seq = v.ReadInt32(4), mask = v.ReadByte(118);
+            var left = new byte[8];
+            v.ReadArray(120, left, 0, 8);
+            uint at = v.ReadUInt32(8);
+            System.Threading.Thread.MemoryBarrier();
+            if ((seq & 1) != 0 || v.ReadInt32(4) != seq || mask == 0 || Old(0x314e534f, at, (uint)Environment.TickCount64)) return Scene.None;
+            return new Scene(-1, mask, 0, 0, new float[16], false, null, left);
+        }
+
         /// <summary>the Battle Arena that game is in, 0: none, or it does not tell</summary>
         [SupportedOSPlatform("windows")]
         public uint Arena(int process) => Look(process) is (OSN3, _, _) && _view is { Capacity: >= 108 } v && !Old(0x314e534f, v.ReadUInt32(8), (uint)Environment.TickCount64) ? v.ReadUInt32(104) : 0;

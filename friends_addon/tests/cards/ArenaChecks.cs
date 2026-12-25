@@ -41,7 +41,7 @@ static class ArenaChecks
         Press("back"); Press("back"); Pick("sounds");
         check(Rows().Length == 10 && Has("Victory Song") && Has("Mute sounds"), "eight sounds plus song and mute");
         Pick("song"); check(Has("Use Copied WAV"), "song picker stays in menu");
-        Press("back"); Press("back"); Pick("rules"); Pick("toggle"); Pick("limit");
+        Press("back"); Press("back"); Pick("rules"); Pick("limit");
         check(room.Enabled && room.Limit == 5, "host sets rules");
         Press("back");
         room.Fight(0, 2); room.Returned();

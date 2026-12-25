@@ -232,7 +232,7 @@ int main(void) {
         uint32_t *code = (uint32_t *)(uintptr_t)pos;
         fighters = b; P8(b, mgr); P8(mgr, impl); P8(table + 0x60, pos); code[0] = 0x9100c000; code[1] = 0xd65f03c0;   /* add x0, x0, #0x30; ret */
         Spatial snap;
-        Check(sizeof(Near) == 120 && offsetof(Near, frame.code) == 112 && offsetof(Near, frame.opened) == 108 && offsetof(Near, frame) == 8 && offsetof(Spatial, xy) == 8 && offsetof(Near, frame.zone) == 80 && offsetof(Near, frame.stocks) == 96 && offsetof(Near, frame.arena) == 104, "OSN3 shared layout");
+        Check(sizeof(Near) == 128 && offsetof(Near, frame.over) == 118 && offsetof(Near, frame.left) == 120 && offsetof(Near, frame.code) == 112 && offsetof(Near, frame.opened) == 108 && offsetof(Near, frame) == 8 && offsetof(Spatial, xy) == 8 && offsetof(Near, frame.zone) == 80 && offsetof(Near, frame.stocks) == 96 && offsetof(Near, frame.arena) == 104, "OSN3 shared layout");
         near_sample(&snap); Check(!snap.present, "distance: no fight, nothing said");
         m[0x200 + 0xd2] = 1;
         for (int i = 0; i < 2; i++) {
@@ -253,6 +253,10 @@ int main(void) {
         code[0] = 0xf9400000; near_sample(&snap); Check(!snap.positioned, "a place kept in another way is not guessed"); code[0] = 0x9100c000;
         P8(impl + 0x20 + 8, b + 0x1000); near_sample(&snap); Check(snap.present == 35, "a third fighter is tracked"); P8(impl + 0x20 + 8, 0);
         m[0x370d8] = 2; near_sample(&snap); Check(snap.stocks[0] == 2 && snap.stocks[5] == 255 && snap.zone[0] == 0, "stocks as they are; what is not known is said so");
+        near_sample(&snap); Check(!snap.over, "during a fight nothing is over");
+        m[0x200 + 0xd2] = 0; m[0x370d8] = 0; near_sample(&snap); Check(!snap.present && snap.over == 33 && snap.left[0] == 0 && snap.left[1] == 255, "after it: who is still there, and with how many stocks");
+        P8(impl + 0x20, 0); near_sample(&snap); Check(!snap.over, "they are gone"); P8(impl + 0x20, b + 0x1000); near_sample(&snap); Check(!snap.over, "others are not the last fight's");
+        m[0x200 + 0xd2] = 1; m[0x370d8] = 2;
         P8(b, 0x10); near_sample(&snap); Check(!snap.present, "a stale pointer is a failed read, not a fault");
         fighters = 0; VirtualFree(m, 0, MEM_RELEASE);
     }
@@ -262,8 +266,8 @@ int main(void) {
         Ctx j = {0}, a = {0}, l = {0};
         id_orig = left_orig = join_orig = nothing; arena = joining = 0; join_call = 0;
         params[3] = gid = 65536; j.x[1] = mine; j.x[2] = (uint64_t)(uintptr_t)params; l.x[2] = (uint64_t)(uintptr_t)&gid; a.x[0] = mine - 0x140;
-        char answer[6] = {0}; Spatial info;
-        l.x[1] = mine; l.x[3] = (uint64_t)(uintptr_t)answer;
+        char answer[6] = {0}; Spatial info; uint64_t given[6] = {0}; given[DISPLAY_TEXT / 8] = (uint64_t)(uintptr_t)answer;
+        l.x[1] = mine; l.x[3] = (uint64_t)(uintptr_t)given;
         arena_id(&l, NULL); Check(arena == 65536 && opened == arena, "arena: who opened one is in it");
         snprintf(answer, sizeof answer, "%05u", gid);
         call[5] = 1; near_sample(&info); Check(!info.code[0], "room code waits for success");

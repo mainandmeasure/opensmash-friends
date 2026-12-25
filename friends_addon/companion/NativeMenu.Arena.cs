@@ -65,7 +65,12 @@ namespace OpenSmash.Launcher
             string on = room.Enabled ? "On" : "Off";
             if (Page == "arena")
             {
-                if (room.Host) Add("rules", "Rematch", on, () => Go("rules"));
+                if (room.Host)
+                {
+                    Add("rules", "Rematch", on, () => room.Configure(!room.Enabled, room.Limit));
+                    if (room.Enabled) Add("limit", "Rematches in a row", room.Limit == 0 ? "No limit" : room.Limit.ToString(),
+                        () => room.Configure(true, room.Limit switch { 1 => 3, 3 => 5, 5 => 0, _ => 1 }));
+                }
                 Add("copyroom", "Copy Room ID", "Copy", () => CopyCode(room));
             }
             else if (Page is "sounds" or "song") SoundTiles(tiles, _host.ArenaEngine!);
@@ -108,13 +113,6 @@ namespace OpenSmash.Launcher
                     }
                     Add("invite", "Invite", "", () => { if (Here()) Invite(name); });
                 }
-            }
-            else if (Page == "rules" && room.Host)
-            {
-                Add("toggle", "Rematch", on, () => room.Configure(!room.Enabled, room.Limit));
-                if (room.Enabled)
-                    Add("limit", "In a row", room.Limit == 0 ? "No limit" : room.Limit.ToString(),
-                        () => room.Configure(true, room.Limit switch { 1 => 3, 3 => 5, 5 => 0, _ => 1 }));
             }
             else if (Page == "vote" && room.Asking)
             {

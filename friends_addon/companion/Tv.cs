@@ -48,6 +48,7 @@ namespace OpenSmash.Launcher
         public Action Changed { get; set; } = () => { };
         /// <summary>it is seen now</summary>
         public bool On => _on;
+        internal bool Showing => _seen != null;
 
         /// <param name="page">opens the unseen browser with that page: null when this build has none</param>
         public Tv(bool quiet, Action<string> tell, Func<string> clipboard, Func<(uint, Near.Scene, IReadOnlyDictionary<int, string>)> who, Func<string, Func<int>, Action<string>, ITvPage?> page, Func<long>? clock = null)

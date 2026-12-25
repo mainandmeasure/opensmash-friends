@@ -133,6 +133,7 @@ static class Program
         Match(5, 1, 0); Match(5, 2, 0); Match(5, 0, 1); Match(5, 1, 1);
         Check(s.Wins["P1"] == 2 && s.Wins["P2"] == 1, "each match counts once, one that was not clear not at all");
         s.Start(); int serial = s.Newest!.Serial; Match(0, 0, 1); Check(s.Wins["P2"] == 2 && s.Newest!.Serial != serial, "the picture follows");
+        s.Watch(5, 2, Fight(3, 1), names); s.Watch(5, 3, Fight(3, 1), none); s.Watch(5, 3, Fight(3, 0), none); s.Watch(5, 3, Fight(3, 0), none); s.Watch(5, 0, Near.Scene.None, none); Check(s.Wins["P1"] == 3, "the last stock is lost with the end of the fight");
         s.Watch(6, 0, Near.Scene.None, none); Check(s.Wins.Count == 0, "another arena begins anew");
     }
 

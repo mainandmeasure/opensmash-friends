@@ -101,7 +101,7 @@ namespace OpenSmash.Launcher
             _used[slot] = Environment.TickCount64;
             if (_drawn[slot] == what) return;
             using var b = draw();
-            _link.Picture(slot, b);
+            _link.Picture(slot, b, slot >= Rows);
             _drawn[slot] = what;
         }
         // a row keeps its picture while it is seen; the one that was not needed for the longest time makes room

@@ -351,7 +351,7 @@ namespace OpenSmash.Launcher
             {
                 "sounds" => "Soundboard", "song" => "Victory Song",
                 "people" => "Player List", "ear" => Page[4..],
-                "vote" => "Rematch?", "rules" => "Rematch", "under" => "Undercard", "side" => "Side Match?", "cup" => "Tournament",
+                "vote" => "Rematch?", "under" => "Undercard", "side" => "Side Match?", "cup" => "Tournament",
                 "setup" => "My Setup",
                 "friend" or "player" or "chat" => Page[(Page.IndexOf(':') + 1)..],
                 "add" => "Add a Friend", "steam" => "Steam Friends", "settings" => "Settings", "blocked" => "Blocked", "new" => "New Message", "recents" => "Recents", "inbox" => "Inbox", "invite" => "Invite Friends", "myarena" => "My Arena", "join" => "Join Friends", "arena" => "Arena Menu", "tv" => "TV Remote", _ => "Friends",
@@ -559,7 +559,7 @@ namespace OpenSmash.Launcher
                     break;
                 }
 
-                case "sounds": case "song": case "people": case "ear": case "vote": case "rules": ArenaTiles(tiles); break;
+                case "sounds": case "song": case "people": case "ear": case "vote": ArenaTiles(tiles); break;
                 case "under": case "side": case "cup": PlanTiles(tiles); break;
                 case "arena":
                 {

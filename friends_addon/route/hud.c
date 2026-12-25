@@ -46,7 +46,7 @@ typedef struct HudSprite {
     int32_t image;             /* -1: a plain area of that colour */
     float alpha_from, alpha_to;
 } HudSprite;
-typedef struct HudImage { volatile LONG turn; int32_t wide, high, spare; uint8_t rgba[HUD_WIDE * HUD_HIGH * 4]; } HudImage;
+typedef struct HudImage { volatile LONG turn; int32_t wide, high, other;   /* 1: of another thing than the one before in this place */ uint8_t rgba[HUD_WIDE * HUD_HIGH * 4]; } HudImage;
 typedef struct Hud {
     char mark[4];
     volatile LONG turn;        /* odd while the companion writes the sprites */
@@ -190,7 +190,8 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
     api->call(c, MAP);
     *(uint64_t *)(cb + 0x40) = ((size > most && size - most > end ? size - most : end) + 0xff) & ~0xffull;
     *(uint64_t *)(p + 0x28) = p + 0x20;               /* (without the panes that are in it) */
-    int made = 0;                                     /* one picture a frame at the most: the game waits for the graphics card at each */
+    int made = 0;                                     /* one picture a frame at the most, and in the menus a few: the game waits for the graphics card at each */
+    const int some = hud->phase ? 1 : 4;
     if (!hud_white[0]) { static const uint32_t one[16] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u}; hud_make(c, hud_white, one, 4, 4); }
     for (int i = -tvs; i < count; i++) {
         const HudSprite *v = &s[i];
@@ -202,11 +203,11 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
             HudImage *im = &hud->image[v->image];
             LONG turn = im->turn;
             int k = hud_made[v->image].now;
-            if (!made && !(turn & 1) && turn && turn != hud_made[v->image].turn && (!hud_made[v->image].since || now - hud_made[v->image].since > 400)
+            if (made < some && !(turn & 1) && turn && turn != hud_made[v->image].turn && (!hud_made[v->image].since || now - hud_made[v->image].since > 400)
                 && im->wide > 0 && im->wide <= HUD_WIDE && im->high > 0 && im->high <= HUD_HIGH) {
                 /* (a copy first: the companion may begin the next one meanwhile. Only a whole one takes the place of the one before) */
                 int wide = im->wide, high = im->high;
-                hud_made[v->image].since = now | 1; made = 1;
+                hud_made[v->image].since = now | 1; made++;
                 if (wide > 0 && wide <= HUD_WIDE && high > 0 && high <= HUD_HIGH) memcpy(pixels, im->rgba, (size_t)wide * high * 4);
                 MemoryBarrier();
                 if (im->turn == turn) {
@@ -214,7 +215,7 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
                     if (hud_made[v->image].whole[k ^ 1]) { hud_made[v->image].now = k ^= 1; hud_made[v->image].turn = turn; }   /* (else once more, a little later) */
                 }
             }
-            t = hud_made[v->image].whole[k] ? hud_texture(hud_made[v->image].made[k]) : 0;
+            t = hud_made[v->image].whole[k] && (!im->other || hud_made[v->image].turn == turn) ? hud_texture(hud_made[v->image].made[k]) : 0;
         }
         if (!t) continue;
         float at = v->ms ? hud_ease((float)(int32_t)(now - v->at) / (float)v->ms) : 1, x = v->from[0] + (v->to[0] - v->from[0]) * at, y = v->from[1] + (v->to[1] - v->from[1]) * at;

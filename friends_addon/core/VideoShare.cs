@@ -42,7 +42,7 @@ namespace OpenSmash.FriendsCore
             public int Lossy;
             // what comes from them
             public long RateAt;
-            public int RateCount, RateBytes;
+            public int RateCount, RateBytes, Sounds;
         }
         sealed class Arrival { public byte[] Data = null!; public bool[] Has = null!; public int Count, Size; public bool Key; public uint Ms; public bool Whole => Count == Has.Length; }
 
@@ -203,14 +203,15 @@ namespace OpenSmash.FriendsCore
             p.Queued = 0;
         }
 
-        /// <summary>20 ms of the shared screen's sound (VoiceCodec's packet)</summary>
-        public void SendSound(byte[] audio)
+        /// <summary>The original screen-only packet, for callers without a picture clock</summary>
+        public void SendSound(byte[] audio) => SendSound(VideoKind.Screen, audio);
+        public void SendSound(VideoKind kind, byte[] audio)
         {
-            if (audio.Length != VoiceCodec.PacketMax) return;
+            if (!ValidSound(audio, kind)) return;
             lock (_gate)
             {
-                if (_done || (_offers & Bit(VideoKind.Screen)) == 0 || _now() < _restUntil) return;
-                foreach (var (at, p) in _peers) if (p.Wants == VideoKind.Screen && Active(p)) Write(at, p, IsSound, audio);
+                if (_done || (_offers & Bit(kind)) == 0 || _now() < _restUntil) return;
+                foreach (var (at, p) in _peers) if (p.Wants == kind && Active(p)) Write(at, p, IsSound, audio);
             }
         }
 
@@ -280,6 +281,8 @@ namespace OpenSmash.FriendsCore
         /// <summary>a picture of the friend this player watches, in order. On the network's thread: only put it away there</summary>
         public Action<VideoFrame>? Picture;
         public Action<byte[]>? Sound;
+        static bool ValidSound(ReadOnlySpan<byte> p, VideoKind kind) => VideoSound.Fine(p, kind) ||
+            kind == VideoKind.Screen && p.Length == VoiceCodec.PacketMax && p[4] <= 88;
 
         public (string Name, VideoKind Kind) Watched { get { lock (_gate) return _from != null && _peers.TryGetValue(_from, out var p) ? (p.Name, _kind) : ("", VideoKind.None); } }
 
@@ -310,7 +313,7 @@ namespace OpenSmash.FriendsCore
                 if (_done || !_peers.TryGetValue(from, out var p)) return;
                 long now = _now();
                 // (a rate no honest PC comes near: about 4 Mbit/s. Counted before the work of opening it)
-                if (now - p.RateAt >= 1000) { p.RateAt = now; p.RateCount = p.RateBytes = 0; }
+                if (now - p.RateAt >= 1000) { p.RateAt = now; p.RateCount = p.RateBytes = p.Sounds = 0; }
                 if (++p.RateCount > 700 || (p.RateBytes += packet.Length) > 600_000) return;
                 Span<byte> clear = stackalloc byte[Meta + n];
                 try { p.Cipher.Decrypt(packet.AsSpan(4, 12), packet.AsSpan(Header), packet.AsSpan(16, 16), clear, Mark); }
@@ -332,7 +335,7 @@ namespace OpenSmash.FriendsCore
                 else if (what == IsBye && n == 0) { p.Heard = 0; p.Offers = 0; p.Wants = VideoKind.None; Unqueue(p); if (from.Equals(_from)) Forget(); }
                 else if (!from.Equals(_from)) return;   // (pictures only from whom this player watches)
                 else if (what == IsPart && n > Head) Take(body, now);
-                else if (what == IsSound && n == VoiceCodec.PacketMax && _kind == VideoKind.Screen) Sound?.Invoke(body.ToArray());
+                else if (what == IsSound && ++p.Sounds <= 60 && ValidSound(body, _kind)) Sound?.Invoke(body.ToArray());
             }
         }
 

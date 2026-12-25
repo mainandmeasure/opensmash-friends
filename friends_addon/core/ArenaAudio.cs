@@ -35,6 +35,20 @@ namespace OpenSmash.FriendsCore
             if (alive >= 2) { _mask = scene.Present; _me = scene.Local; }
             if (alive == 1 && _mask == scene.Present && _me == scene.Local) Winner = last;
         }
+        /// <summary>the same fighters after the end (Near.Finale): the last stock is lost with it</summary>
+        public void Over(Near.Scene scene)
+        {
+            if (_uncertain || Winner >= 0 || _mask == 0 || scene.Present != _mask) return;
+            int alive = 0, last = -1;
+            for (int slot = 0; slot < 8; slot++)
+            {
+                if (!scene.Has(slot)) continue;
+                int n = scene.StocksOf(slot);
+                if (n < 0) return;
+                if (n > 0) { alive++; last = slot; }
+            }
+            if (alive == 1 && (_eliminated & (1 << last)) == 0) Winner = last;
+        }
     }
 
     public sealed partial class LobbyVoice
@@ -195,6 +209,8 @@ namespace OpenSmash.FriendsCore
     public sealed partial class Engine
     {
         ArenaFinish? _finish;
+        /// <summary>the fight that has just ended, with what everybody had left</summary>
+        public Near.Scene Finale => OperatingSystem.IsWindows() && _game is { HasExited: false } g ? _doorway.Finale(g.Id) : Near.Scene.None;
         ulong _boardMark;
         void ArenaAudio(int phase, bool back, ArenaRoom room)
         {
@@ -207,6 +223,7 @@ namespace OpenSmash.FriendsCore
                 return;
             }
             if (phase == 1) _finish = null;
+            if (phase == 3) _finish?.Over(Finale);
             if (!back || phase != 0) { g.Board(0, Array.Empty<string>(), true); return; }
             g.Board(_boardMark, room.People, Data.BoardMuted, _finish is { Won: false } over ? over.Winner : -1);
             if (_finish?.Won == true && Data.VictorySet) g.PlayClip(8, VictoryFile);

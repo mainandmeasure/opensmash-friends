@@ -27,6 +27,7 @@ namespace OpenSmash.FriendsCore
         readonly ConcurrentDictionary<string, string> _state = new();
         volatile bool _closed;
         internal volatile LobbyVoice? Group;
+        internal volatile VideoShare? Video;
         internal void SendGroup(IPEndPoint to, byte[] packet)
         {
             try { if (!_closed) _udp.Send(packet, packet.Length, to); }
@@ -194,6 +195,7 @@ namespace OpenSmash.FriendsCore
                     Group?.Receive(from, got.Buffer);
                     continue;
                 }
+                if (got.Buffer.AsSpan().StartsWith("OSFT"u8)) { Video?.Receive(from, got.Buffer); continue; }   // (the Arena TV)
                 if (got.Buffer.Length > 12 && got.Buffer[3] == 'V' && got.Buffer[0] == 'O')
                 {   // (only the one running call's, from its friend)
                     if (_call is { } c && c.To.Address.Equals(from.Address) && got.Buffer.Length <= 12 + VoiceCodec.PacketMax && got.Buffer.AsSpan(0, 12).SequenceEqual(c.Head)) c.Sound(got.Buffer[12..]);

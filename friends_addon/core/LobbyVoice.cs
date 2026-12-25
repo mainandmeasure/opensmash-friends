@@ -253,6 +253,7 @@ namespace OpenSmash.FriendsCore
                     PlaysToo(_presence, f, to) && (secrets == null || Together(to, secrets))) peers.TryAdd(to, f.Name);
             if (secrets != null && peers.Count == 0) { LeaveVoice(); Changed(); return; }   // (nobody of theirs is in the arena any more: the microphone closes)
             group.Refresh(peers, pulse, secrets);
+            VideoPulse(peers, secrets);
             string names = group.Names;
             if (_voiceNames != names) { _voiceNames = names; Changed(); }
         }
@@ -274,6 +275,7 @@ namespace OpenSmash.FriendsCore
             voice.Muted = Data.LobbyMuted;
             voice.Silent = _silent;
             _presence.Group = Group = voice;
+            VideoOn();
             _inArena = arena;
             if (_voiceId.Length == 0) _voiceId = Guid.NewGuid().ToString("N");   // (MUTE names the voice it was drawn for)
             Talk.GroupActive = true; _pulse = 0;
@@ -354,6 +356,7 @@ namespace OpenSmash.FriendsCore
         void LeaveVoice()
         {
             if (Group == null) return;
+            VideoOff();
             if (_presence != null) _presence.Group = null;
             Group.Dispose(); Group = null; _inArena = false; Talk.GroupActive = false;
             _voiceNames = "";

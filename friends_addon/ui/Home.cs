@@ -468,6 +468,7 @@ namespace OpenSmash.Launcher
                 ("fr:voice", "mic", "Mic & Sound", Color.FromArgb(0, 137, 220), 0), ("fr:go:menu", "gear", "Settings", Color.FromArgb(92, 92, 98), (v.UpdateTo.Length > 0 ? 1 : 0) + _games.Count(o => o.Newer.Length > 0)),
             };
             if (v.GroupOn && v.VoiceRoom.Length > 0) buttons.Insert(0, ("fr:groupmute" + Mark + v.VoiceRoom + Mark + (v.GroupMuted ? "muted" : "live"), "mic", v.GroupMuted ? "Unmute Me" : "Mute Me", v.GroupMuted ? Look.Red : Look.Green, 0));
+            if (v.InviteId.Length > 0) buttons.Insert(0, ("fr:notnow:" + v.InviteId, "block", "Decline", Look.Red, 0));
             if (v.InviteId.Length > 0) buttons.Insert(0, ("fr:accept:" + v.InviteId, "join", "Join " + v.InviteFrom, Look.Blue, 1));
             float gap = 164, x0 = 800 - (buttons.Count - 1) * gap / 2;
             for (int i = 0; i < buttons.Count; i++)

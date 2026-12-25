@@ -279,7 +279,7 @@ namespace OpenSmash.Launcher
             {
                 Need(People, "from" + s.InviteFrom, () => Words("", s.InviteFrom + " Invites You", "", 44, true));
                 Need(Name, "join", () => Words("\uE73E", "Join", ""));
-                Need(Name + 1, "notnow", () => Words("\uE711", "Not Now", ""));
+                Need(Name + 1, "notnow", () => Words("\uE711", "Decline", ""));
             }
         }
 

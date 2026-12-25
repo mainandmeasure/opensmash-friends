@@ -27,11 +27,11 @@ static class NewsTests
         public void AsksReport(string f, string c) { } public void EndReport(string f) { } public (string, bool, bool) Health() => ("none", true, true); public void OpenVoice() { } public void CopyPrivate(string t) => Copied = t;
         public void OpenChat(string f) { } public void Asks(string a, string b, string c, string d, string e, string f, string g) => Got.Add("asks " + d); public void Renamed(string a, string b) { } public void EndAsk(string s) { } public void CloseChat(string f) { }
         public void GameStarted(int id) { } public void Listen(bool on) { }
-        public void Changed() { } public string Clip = ""; public string ReadClipboard() => Clip; public void Open(string url) => Got.Add("open " + url); public void Notify(Invite i) { } public void CameOnline(string f) { } public void EndNotice(string id) { }
+        public void Changed() { } public string Clip = ""; public string ReadClipboard() => Clip; public void Open(string url) => Got.Add("open " + url); public readonly List<Invite> Invites = new(); public void Notify(Invite i) => Invites.Add(i); public void CameOnline(string f) { } public void EndNotice(string id) { }
         public void Offer(string v, string h, string n, bool a) { } public bool InUse() => false; public bool Away() => false;
         public void Said(string f, ChatLine l) { } public void ChatChanged() { } public void CallChanged(string f, CallState s) { } public Action<byte[]> OpenSound(Action<byte[]> send) => null; public void CloseSound() { }
     }
-    sealed class Front : IFriendsFront { public Task<(bool, bool)> Ask(FriendsAsk ask) => Task.FromResult((true, false)); public bool CanPublic => false; public Task<int> StartPublic() => Task.FromResult(0); public bool Can; public int Arenas; public bool StartArena() { if (Can) Arenas++; return Can; } }
+    sealed class Front : IFriendsFront { public string Asked = ""; public Task<(bool, bool)> Ask(FriendsAsk ask) { Asked = ask.Text; return Task.FromResult((true, false)); } public bool CanPublic => false; public Task<int> StartPublic() => Task.FromResult(0); public bool Can; public int Arenas; public bool Host; public bool StartArena(bool host) { Host = host; if (Can) Arenas++; return Can; } }
 
     static int _bad;
     static void Check(bool ok, string what) { Console.WriteLine((ok ? "PASS " : "FAIL ") + what); if (!ok) _bad++; }
@@ -164,14 +164,14 @@ static class NewsTests
         Put(Path.Combine(data, "friends.json"), "{\"Version\":2,\"Ports\":false,\"GuideSeen\":true,\"List\":[{\"Name\":\"Maker\",\"Code\":\"" + Code(2) + "\"},{\"Name\":\"Later\"}],\"Blocked\":[\"Rude\"]}");
         string text = "OpenSmash Friends report\n" + string.Concat(Enumerable.Range(0, 900).Select(i => "[x] line " + Convert.ToHexString(SHA256.HashData(BitConverter.GetBytes(i)))[..20] + "\n"));
         Put(Path.Combine(data, "sessions", "20261223-101500.txt"), text);
-        var peers = new Dictionary<int, UdpClient>(); var said = new List<(int Peer, string Kind, string Text)>(); var answers = new Dictionary<string, string>(); int ids = 0;
+        var peers = new Dictionary<int, UdpClient>(); var said = new List<(int Peer, string Kind, string Text)>(); var answers = new Dictionary<string, string>(); int ids = 0; bool hears = true;
         UdpClient Peer(int n)
         {
             if (peers.TryGetValue(n, out var have)) return have;
             var u = peers[n] = new UdpClient(new IPEndPoint(IPAddress.Parse("127.0.0." + n), port));
             Task.Run(async () => { while (true) try { var r = await u.ReceiveAsync(); string raw = Encoding.UTF8.GetString(r.Buffer); var t = raw.Split(' '); if (t[0] != "OSF3" || t.Length < 4) continue;
                 if (t[1] == "got") { lock (said) answers[t[2]] = t[3]; continue; }
-                lock (said) said.Add((n, t[1], Encoding.UTF8.GetString(Convert.FromBase64String(t[3])))); if (t[1] is "ses" or "knock") u.Send(Encoding.UTF8.GetBytes("OSF3 got " + t[2] + (t[1] == "ses" ? " ok" : " none")), r.RemoteEndPoint); } catch (SocketException) { } catch (ObjectDisposedException) { return; } });
+                lock (said) said.Add((n, t[1], Encoding.UTF8.GetString(Convert.FromBase64String(t[3])))); if (t[1] is "ses" or "knock" || t[1] == "msg" && hears) u.Send(Encoding.UTF8.GetBytes("OSF3 got " + t[2] + (t[1] is "ses" or "msg" ? " ok" : " none")), r.RemoteEndPoint); } catch (SocketException) { } catch (ObjectDisposedException) { return; } });
             return u;
         }
         string Tell(int n, string kind, string what)
@@ -215,6 +215,32 @@ static class NewsTests
         Tell(2, "room", "65536|" + SmashList.LobbyOf(one)); Check(Until(() => home.Get(() => e1.InArena(Code(2)))), "a friend's arena is known");
         Do(new() { Op = "join", Name = "Maker" }); Check(Until(() => View().Message.Contains("press PLAY")) && front.Arenas == 0, "a window that cannot start PLAY's game says the way: " + View().Message);
         front.Can = true; Do(new() { Op = "join", Name = "Maker" }); Check(Until(() => front.Arenas == 1) && View().Message.Contains("goes there by itself"), "from the launcher the game starts and goes there: " + View().Message);
+        // INVITE without a lobby: it arrives as an invite with Join and Decline, and the own arena opens
+        lock (said) said.Clear(); front.Arenas = 0;
+        Do(new() { Op = "invite", Name = "Maker" });
+        Check(Until(() => front.Arenas == 1) && front.Host && Sent(2, "msg").SequenceEqual(new[] { Engine.ComePlay }) && View().Message.Contains("Maker is invited"), "INVITE without a lobby: they are told, and an own arena opens: " + View().Message);
+        Do(new() { Op = "invite", Name = "Maker" }); Thread.Sleep(300); Check(front.Arenas == 1, "pressed again at once: one invite");
+        hears = false; Thread.Sleep(2100); Do(new() { Op = "invite", Name = "Maker" });
+        Check(Until(() => View().Message.Contains("did not get the invite"), 20) && front.Arenas == 1, "it did not arrive: that is said, and no game starts for nobody: " + View().Message); hears = true;
+        front.Can = false; Thread.Sleep(2100); Do(new() { Op = "invite", Name = "Maker" }); Check(Until(() => View().Message.Contains("Press PLAY")), "a window that cannot start the game says what to press: " + View().Message); front.Can = true;
+        // ... and one that comes in (a friend's 3.6.1 sends the same words)
+        int unread = View().Friends.Single(f => f.Name == "Maker").Unread; shell.Invites.Clear();
+        Check(Tell(2, "msg", Engine.ComePlay) == "ok" && Until(() => View().InviteFrom == "Maker") && shell.Invites.Count == 1 && View().Friends.Single(f => f.Name == "Maker") is { Open: true } m1 && m1.Unread == unread, "a friend's invite is shown with Join and Decline, not as a chat message");
+        string first = View().InviteId; Tell(2, "msg", Engine.ComePlay); Check(View().InviteId == first && shell.Invites.Count == 1, "sent twice: shown once");
+        Check(Tell(9, "msg", Engine.ComePlay) == "" && shell.Invites.Count == 1, "a stranger invites nobody");
+        lock (said) said.Clear(); front.Arenas = 0; Do(new() { Op = "accept", Id = first });
+        Check(Until(() => front.Arenas == 1) && !front.Host && View().InviteId == "" && Until(() => Sent(2, "msg").Contains("On my way!")), "Join: the game starts and goes to their arena, and they hear it: " + View().Message);
+        Tell(2, "msg", Engine.ComePlay); Until(() => View().InviteId != ""); lock (said) said.Clear(); Do(new() { Op = "notnow", Id = View().InviteId });
+        Check(View().InviteId == "" && front.Arenas == 1 && Until(() => Sent(2, "msg").Contains("Can't play right now")), "Decline: it is gone, no game, and they hear it");
+        Tell(2, "msg", Engine.ComePlay); Until(() => View().InviteId != ""); Do(new() { Op = "join", Name = "Maker" }); Check(Until(() => front.Arenas == 2) && !front.Host && View().InviteId == "", "Join on the friend's own picture takes the invite too");
+        front.Can = false; Tell(2, "msg", Engine.ComePlay); Until(() => View().InviteId != ""); Do(new() { Op = "accept", Id = View().InviteId }); Check(View().InviteId != "" && View().Message.Contains("press PLAY"), "Join where no game can be started: the invite stays, and it is said: " + View().Message); front.Can = true;
+        Do(new() { Op = "notnow", Id = View().InviteId });
+        Peer(2).Send(Encoding.UTF8.GetBytes("OSF2 invite 00000000000000F1 p-ABCDEFGHJKMNPQRSTVWX " + DateTimeOffset.UtcNow.AddMinutes(20).ToUnixTimeSeconds()), new IPEndPoint(IPAddress.Loopback, port)); Until(() => View().InviteId != ""); string lobbyId = View().InviteId;
+        Tell(2, "msg", Engine.ComePlay); Check(Until(() => home.Get(() => e1.Invites.Count) == 2) && home.Get(() => e1.Invites.Any(i => i.Id == lobbyId && i.Room.Length > 0)), "an invite to a private lobby stays when an arena invite comes after it");
+        foreach (var i in home.Get(() => e1.Invites.ToArray())) Do(new() { Op = "notnow", Id = i.Id });
+        Do(new() { Op = "notnow", Id = lobbyId }); Check(View().InviteId == "" && View().Message.Contains("over"), "Decline on one that is gone already says so");
+        Tell(2, "room", "-"); Check(Until(() => !home.Get(() => e1.InArena(Code(2)))), "the friend's arena is over"); front.Arenas = 0; Thread.Sleep(2100);
+        Do(new() { Op = "join", Name = "Maker" }); Check(Until(() => front.Arenas == 1) && front.Host && front.Asked.Contains("Invite them"), "Join with nothing to join: one YES invites them instead: " + View().Message);
         Do(new() { Op = "voiceauto", Yes = true }); Do(new() { Op = "funny" }); var set = View();
         Check(set.AutoVoice && set.Funny == VoiceFx.All, "voice chat is on for good, and FUNNY VOICES goes on to ALL");
         Do(new() { Op = "guide" }); home.Get(() => { e1.Dispose(); return 0; });

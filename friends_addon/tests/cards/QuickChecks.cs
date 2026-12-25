@@ -95,7 +95,7 @@ public static class QuickChecks
         check(!Press("Back"), "Back closes it");
         void Open() => type.GetMethod("Open", All)!.Invoke(rows, null);
         bool mic = host.Mic; host.Invite = "i1"; Open(); check(!Press("Yes") && host.Answer == "i1:True " && host.Mic == mic, "Opened while an invite waits: one press joins, and the menu closes");
-        host.Answer = ""; Open(); check(!Press("Down Yes") && host.Answer == "i1:False ", "One down is Not Now");
+        host.Answer = ""; Open(); check(!Press("Down Yes") && host.Answer == "i1:False ", "One down is Decline");
         host.Answer = ""; Open(); host.Invite = "i2"; check(Press("Yes") && host.Answer == "" && host.Mic == mic, "Another invite came meanwhile: that press answers neither");
         Open(); host.Invite = ""; check(Press("Yes") && host.Answer == "" && host.Mic == mic, "The invite ended meanwhile: the press does nothing else");
         host.Invite = "i3"; type.GetProperty("Match", All)!.SetValue(rows, true); Open(); check(Press("Yes") && host.Answer == "" && host.Mic != mic, "In a match nobody is pulled out: the usual menu"); type.GetProperty("Match", All)!.SetValue(rows, false); host.Invite = "";

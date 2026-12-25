@@ -282,11 +282,9 @@ namespace OpenSmash.Launcher
         Task<bool> IQuickHost.QuickInvite(string friend) => Invite(friend);
         public async Task<bool> Invite(string friend)
         {
-            ChatLine? Last() => _engine.Talk.Chat(friend).LastOrDefault(l => l.Mine);
-            var before = Last();
-            try { await _engine.Do(new FriendsCommand { Op = "say", Name = friend, Note = Engine.ComePlay }, this); }
+            try { await _engine.Do(new FriendsCommand { Op = "invite", Name = friend }, this); }
             catch (Exception e) when (e is not OutOfMemoryException) { Broke(e, "Friends"); return false; }
-            return Last() is { State: "" } line && line != before;
+            return !_engine.Message.Contains("did not get the invite") && !_engine.Message.Contains("nothing was sent");
         }
         string IQuickHost.QuickButton { get { if (Environment.TickCount64 >= _padAt) { _padAt = Environment.TickCount64 + 5000; _pad = Pad(); _padLabels = Regex.IsMatch(GameStart.Setting(_root, "controllers.ini"), @"^layout[ \t]*=[ \t]*labels", RegexOptions.Multiline | RegexOptions.IgnoreCase); } return GameHud.PlusOf(_pad); } }
         bool IQuickHost.QuickLabels => _padLabels;
@@ -375,6 +373,7 @@ namespace OpenSmash.Launcher
                     _engine.NoTab = "";
                     Changed();
                     Push(client);
+                    if (_arenaWaits is { } waits) { _arenaWaits = null; if (Environment.TickCount64 < waits.Until) client.StartArena(waits.Host); }
                     break;
                 case "busy" when client.IsLauncher: client.Busy = c.Yes; break;
                 case "public" when client.IsLauncher: client.PublicStarted(c.Id, int.TryParse(c.Note, out int game) ? game : 0); break;
@@ -405,7 +404,7 @@ namespace OpenSmash.Launcher
             view.Ask = client.Asking;
             view.Show = client.Show;
             view.ShowFriends = client.ShowFriends;
-            view.PublicStart = client.PublicStart; view.ArenaStart = client.ArenaStart;
+            view.PublicStart = client.PublicStart; view.ArenaStart = client.ArenaStart; view.ArenaHost = client.ArenaHost;
             view.Root = _root;
             view.Free = false;
             _server.Send(client, view);
@@ -441,6 +440,17 @@ namespace OpenSmash.Launcher
         }
         public bool CanPublic => false;
         public Task<int> StartPublic() => Task.FromResult(0);
+        // Join on a card, with or without the launcher open: the launcher starts the game. One that is only opening is told when it is there
+        (bool Host, long Until)? _arenaWaits;
+        public bool StartArena(bool host)
+        {
+            if (_server.Clients.FirstOrDefault(c => c.IsLauncher) is { } launcher) return launcher.StartArena(host);
+            if (Quiet && Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_OPENS") != "1" || _engine.NoTab.Length > 0) return false;   // (OPENS: a test that has a launcher of its own)
+            _arenaWaits = (host, Environment.TickCount64 + 120000);
+            OpenLauncher();
+            return true;
+        }
+        public bool Walk(bool host, string says) => _gameMenu?.Lead(host, says) == true;
 
         public void ShowFriends()
         {
@@ -515,8 +525,8 @@ namespace OpenSmash.Launcher
             icon.BalloonTipClicked += (s, e) => Join();
             icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) Join(); };
             if (Quiet) return;
-            Card(invite.Id, invite.Name, "Come play Smash!", Friends.Modded(invite.Room) ? "With HewDraw Remix. Join turns it on" : "", "JOIN", "NOT NOW", Sounds.Invite, 20,
-                word => { if (word == "yes") Join(); }, picture: Face(invite.Name));
+            Card(invite.Id, invite.Name, "Come play Smash!", Friends.Modded(invite.Room) ? "With HewDraw Remix. Join turns it on" : "", "JOIN", "DECLINE", Sounds.Invite, 30,
+                word => { if (word == "yes") Join(); else if (word == "no") Send(new FriendsCommand { Op = "notnow", Id = invite.Id }); }, picture: Face(invite.Name));
         }
 
         string Face(string friend) => View.Friends.FirstOrDefault(f => f.Name == friend)?.Picture ?? "";
@@ -570,8 +580,15 @@ namespace OpenSmash.Launcher
             if (!_engine.Data.GameChat) SoundInGame(sound); else Notice(who, text, extra, button, sound, still);
             return true;
         }
-        public void Told(string who, string what) => _ = what.StartsWith("invites you to their lobby") && View.InviteId is { Length: > 0 } id
-            ? Tell(who, "Come play Smash!", Sounds.Invite, "", "Hold " + GameHud.PlusOf(Pad()) + " to Answer", () => View.InviteId == id)
+        // (an invite is shown also with the chat in the game off: it wants an answer)
+        bool Ask(string who, string button, Func<bool> still)
+        {
+            if (Quiet || GameChat.Smash() == 0) return false;
+            Notice(who, "Come play Smash!", "", button, Sounds.Invite, still);
+            return true;
+        }
+        public void Told(string who, string what) => _ = what.StartsWith("invites you to their lobby") && _engine.Invites.LastOrDefault()?.Id is { } id
+            ? Ask(who, "Hold " + GameHud.PlusOf(Pad()) + " to Answer", () => _engine.Invites.Any(i => i.Id == id))
             : Tell(who, what, what.StartsWith("invites") ? Sounds.Invite : Sounds.Request);
         public void Added(string friend, string code)
         {

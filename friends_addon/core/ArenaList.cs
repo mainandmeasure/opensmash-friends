@@ -108,13 +108,14 @@ namespace OpenSmash.FriendsCore
             {
                 ReadLobby();
                 LookToArena();
+                WalkOn();
                 _room = ArenaOf?.Invoke(game) ?? (OperatingSystem.IsWindows() ? _doorway.Arena(game) : 0);
             }
             foreach (string old in _rooms.Where(a => DateTime.UtcNow - a.Value.At > ArenaFor || !Data.List.Any(f => f.Code == a.Key)).Select(a => a.Key).ToList()) _rooms.Remove(old);
             if (game != 0)
                 SmashList.Write(game, SmashList.Text(Data.Sorted().Where(f => !Data.IsBlocked(f.Name) && !Data.BlockedAddress(f.Code)).Select(f =>
                     (f.Name, !Data.Online || f.Code.Length == 0 || !IsOnline(f.Code) && !IsHosting(f.Code) ? 0 : IsHosting(f.Code) || InArena(f.Code) ? 2 : 1,
-                     Data.Online && f.By.Length == 0 && ArenaListed(f.Code) ? There(f.Code).Arena : 0u))));
+                     Data.Online && f.By.Length == 0 && ArenaListed(f.Code) && Shows(f.Code) ? There(f.Code).Arena : 0u))));
             if (_presence is { } line && Data.Online)
                 foreach (var f in Data.List.Where(f => f.By.Length == 0 && f.Seen != null && f.Code.Length > 0 && !Data.IsBlocked(f.Name) && !Data.BlockedAddress(f.Code)))
                     if (AddressOf(f.Code, _port) is { } to && line.Online(to.Address)) TellRoom(line, f, to);
@@ -141,7 +142,7 @@ namespace OpenSmash.FriendsCore
 
         async void TellRoom(Presence line, Friend f, IPEndPoint to)
         {
-            string code = f.Code, what = (Data.OpenLobby || _private) && Here is { Arena: not 0 } at ? at.Arena.ToString(CultureInfo.InvariantCulture) + "|" + at.Lobby : "-";
+            string code = f.Code, what = (Data.OpenLobby || _private || Welcome(code)) && Here is { Arena: not 0 } at ? at.Arena.ToString(CultureInfo.InvariantCulture) + "|" + at.Lobby : "-";
             bool known = _roomTold.TryGetValue(code, out var told);
             if (!known && what == "-" || known && told.What == what && (what == "-" || DateTime.UtcNow - told.At < ArenaAgain)) return;
             _roomTold[code] = (what, DateTime.UtcNow);

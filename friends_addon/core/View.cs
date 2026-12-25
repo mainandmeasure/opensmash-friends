@@ -136,6 +136,7 @@ namespace OpenSmash.FriendsCore
         public bool LastClassic { get; set; }
         public long LastRevision { get; set; }
         public string InviteId { get; set; } = "";
+        public bool ArenaHost { get; set; }   // that game opens an own arena (somebody was invited)
         public string InviteFrom { get; set; } = "";
         public string LastMatch { get; set; } = "";
         public string MyCode { get; set; } = "";
@@ -205,7 +206,7 @@ namespace OpenSmash.FriendsCore
         bool CanPublic { get; }
         /// <summary>the process id of the game the launcher started for it, once it runs; 0: none came of it</summary>
         Task<int> StartPublic();
-        /// <summary>the launcher starts the game as its PLAY does, and it goes to the friend's Battle Arena by itself; false: this window cannot</summary>
-        bool StartArena() => false;
+        /// <summary>the launcher starts the game as its PLAY does, and it goes to the friend's Battle Arena, or opens an own one (host), by itself; false: this window cannot</summary>
+        bool StartArena(bool host) => false;
     }
 }

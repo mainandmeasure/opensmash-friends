@@ -177,7 +177,7 @@ public static class NativeChecks
                     int before = host.Commands.Count;
                     Choose("invite");
                     Record(host.Commands.Count == before + 1 && host.Commands[^1].Op == "say" && host.Commands[^1].Name == "P2" && host.Commands[^1].Note == Engine.ComePlay
-                        && Header()[4] == "Your arena opens by itself", "An invite is a message: the game does not start anew");
+                        && Header()[4] == "P2 is invited.", "An invite is a message: the game does not start anew");
                     Choose("message");
                     Title("P2");
                     Write("message", "hi");
@@ -189,12 +189,14 @@ public static class NativeChecks
                     p2.State = "IN AN ARENA";
                     Same("In an arena: go there", "Join", "Message", "Call", "Remove", "Block");
                     menuType!.GetProperty("AtMenu", instance)!.SetValue(menu, false);
-                    NoCommand(() => Choose("join"), "An arena needs the main menu");
-                    Record(Header()[4].Contains("main menu"), "Which is said");
+                    Choose("join");
+                    Record(host.Commands[^1] is { Op: "join", Name: "P2" }, "In an arena or a match: Friends goes there when it can");
+                    Record(menuType.GetMethod("Lead")!.Invoke(menu, new object[] { false, "x" }) is false, "Nothing is walked away from a match");
                     bool left = false;
                     menuType!.GetProperty("AtMenu", instance)!.SetValue(menu, true);
                     menuType.GetProperty("Leave", instance)!.SetValue(menu, (Action)(() => left = true));
-                    NoCommand(() => Choose("join"), "The game itself walks into the arena");
+                    Choose("join");
+                    menuType.GetMethod("Walk", instance)!.Invoke(menu, new object[] { "join", "Joining P2" });
                     Record(left, "The menu makes room for it");
                     p2.State = "HOSTING";
                     _ = Page();

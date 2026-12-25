@@ -382,17 +382,21 @@ namespace OpenSmash.Launcher
         async void Invite(string friend)
         {
             _said = "Inviting " + friend + "...";
-            bool there = await _host.Invite(friend);
-            _said = there ? friend + " is invited." : friend + " did not get the invite. Try again.";
             Show();
-            if (there && AtMenu && Open) Walk("host", "Your arena opens by itself");   // (they come into it: it has to be there)
+            bool there = await _host.Invite(friend);   // (and the own arena opens: Lead)
+            if (!there) _said = friend + " did not get the invite. Try again.";
+            else if (_said.StartsWith("Inviting")) _said = friend + " is invited.";
+            Show();
         }
 
-        void Join(string friend)
+        void Join(string friend) { _said = "Joining " + friend; Friend("join", friend); }
+
+        /// <summary>the running game goes there by itself. False: it is not in its menus (a match, the title screen); the engine asks again</summary>
+        public bool Lead(bool host, string says)
         {
-            if (_host.View.Friends.FirstOrDefault(f => f.Name == friend) is { } f && f.State != "IN AN ARENA" && !(f.State.Length > 0 && !f.State.StartsWith("HOST"))) { Friend("join", friend); return; }
-            if (!AtMenu) { _said = "Go back to the main menu, then press Join again."; return; }
-            Walk("join", "Joining " + friend);
+            if (!AtMenu || Game == 0) return false;
+            Walk(host ? "host" : "join", says);
+            return true;
         }
 
         void Walk(string way, string says) { _said = says; _link.Ask("walk:" + way); Leave?.Invoke(); }
@@ -478,10 +482,11 @@ namespace OpenSmash.Launcher
                     if (v.InviteId.Length > 0)
                     {
                         string id = v.InviteId;
-                        var t = Add("invite", v.InviteFrom, "invites you to play", "X: not now", "Join", () => { _host.Leaving("Joining " + v.InviteFrom); _host.Do(new FriendsCommand { Op = "accept", Id = id }); });
+                        var t = Add("invite", v.InviteFrom, "invites you to play", "X: Decline", "Join", () => { _host.Leaving("Joining " + v.InviteFrom); _host.Do(new FriendsCommand { Op = "accept", Id = id }); });
                         t.Dot = 3;
                         t.More = () => _host.Do(new FriendsCommand { Op = "notnow", Id = id });
                         Bind(t, ("invite", id));
+                        Bind(Add("decline", "Decline", v.InviteFrom + "'s invite", "", "Decline", () => _host.Do(new FriendsCommand { Op = "notnow", Id = id })), ("decline", id));
                     }
                     if (v.Call == "Ringing") { CallButton("answercall", v.CallWith, "is calling you"); CallButton("hang", v.CallWith, "do not answer"); }
                     foreach (var r in v.Recent.Where(r => r.Ask.Length > 0))

@@ -24,6 +24,7 @@ namespace OpenSmash.FriendsCore
         void OpenChat(string friend);
         void Asks(string slot, string id, string name, string code, string title, string text, string yes);   // someone wants to be added, or a friend has another address
         void Added(string friend, string code) { }   // they added this player, and are on this list now
+        bool Walk(bool host, string says) => false;   // the game that runs goes from its menu into a friend's arena, or opens an own one; false: it is not at its menu, and goes there when it is
         void Told(string who, string what) { }   // a line for whoever plays: who joins, who would like to
         void Renamed(string before, string name);
         void EndAsk(string slot);
@@ -127,6 +128,7 @@ namespace OpenSmash.FriendsCore
             Data = Friends.Open(dir, Path.Combine(root, "config", "friends.json"), Path.Combine(root, "friends.json"));
             Talk = new Talk(shell, name => Data.Online && Data.Find(name) is { } f && f.Code.Length > 0 && !Data.IsBlocked(f.Name) && !Data.BlockedAddress(f.Code) ? AddressOf(f.Code, _port) : null,
                 ip => Data.List.FirstOrDefault(f => AddressOf(f.Code, _port)?.Address.Equals(ip) == true && f.By.Length == 0 && !Data.IsBlocked(f.Name) && !Data.BlockedAddress(f.Code))?.Name ?? "");
+            Talk.Invited = Invited;
             _ports = new Ports(PrivatePlay.Port, port) { Notes = Path.Combine(dir, "ports.txt") };
             ReadLogs();
         }
@@ -430,6 +432,7 @@ namespace OpenSmash.FriendsCore
             WatchGame();
             if (_game != null && Ended(_game)) return;   // (its own word of the end is on the way, and calls this again)
             bool playing = _playing = Playing();
+            WalkOn();
             if (!playing && !_starting && DateTime.UtcNow - _startedAt > TimeSpan.FromSeconds(30) && (_wasPlaying || Data.KeyUsed)) GameEnded();
             else if (!playing && _wasPlaying && _game == null && !_starting) GameEnded();
             // (the lobby's game is gone, and only another one runs: the secret does not wait for that one's end. A restart from its
@@ -587,7 +590,7 @@ namespace OpenSmash.FriendsCore
                 Changed();
                 return;
             }
-            await Join(invite, front);
+            if (invite.Room.Length == 0) JoinInvited(invite, front); else await Join(invite, front);
         }
 
         async Task Join(Invite invite, IFriendsFront front)
@@ -869,7 +872,17 @@ namespace OpenSmash.FriendsCore
             if (!Still()) { Message = Gone; Changed(); return; }
             if (_running != "private" || !Playing())
             {   // (friends meet in the game's own arenas: an invite says so, and no game starts anew for it)
-                await Talk.Say(friend.Name, ComePlay);
+                Message = "Inviting " + friend.Name + "...";
+                Changed();
+                Note("inviting to an arena");
+                _welcome[code] = DateTime.UtcNow + Friends.InviteLife;
+                bool there = await Talk.Say(friend.Name, ComePlay);
+                if (_disposed) return;
+                Message = !there ? friend.Name + " did not get the invite: their PC does not answer. Try again when they are online."
+                    : friend.Name + " is invited. " + (Here.Arena != 0 ? "They come into your arena."
+                    : OpenArena(front) ? !Playing() ? "The game starts, and your arena opens by itself." : _way != null ? "Your arena opens by itself when you are back at the main menu." : "Your arena opens by itself."
+                    : "Press PLAY, then open an arena: Online > Smash > Battle Arenas.");
+                Note(there ? "arena invite: arrived" : "arena invite: not confirmed");
                 Changed();
                 return;
             }
@@ -1102,7 +1115,7 @@ namespace OpenSmash.FriendsCore
                     if (Playing() || _starting || LauncherBusy()) { Message = "Close the game first."; break; }
                     _shell.KeepReopen(c.Op == "goback"); break;
                 case "near": { var tune = VoiceTune.Read(Data.VoiceTune); Data.VoiceTune = (tune with { Near = tune.Near == 0 ? 1 : 0 }).ToString(); Save(); _shell.Retuned(); break; }
-                case "notnow": if (_invites.FirstOrDefault(i => i.Id == c.Id) is { } unwanted) Drop(unwanted); break;   // (the inviting friend is not told)
+                case "notnow": if (_invites.FirstOrDefault(i => i.Id == c.Id) is { } unwanted) Decline(unwanted); else Message = "That invite is over."; break;
                 case "mic":   // (the quick menu's: also before anybody is there to hear it)
                     Data.LobbyMuted = !c.Yes;
                     if (c.Yes) Data.AutoVoice = Data.VoiceSet = true;

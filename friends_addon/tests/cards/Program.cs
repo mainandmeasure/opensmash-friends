@@ -211,7 +211,7 @@ static class P
         Check(GetForegroundWindow() == before && Form.ActiveForm == null, "none of them takes the focus");
         Point first = a.Location, middle = b.Location;
         Press(a, "_no");
-        Check(a.IsDisposed && joined == 0, "NOT NOW closes its card and joins nothing");
+        Check(a.IsDisposed && joined == 0, "DECLINE closes its card and joins nothing");
         var d = Card("Di");
         Check(Apart(b, c, d) && d.Location == first, "after the first was closed, the next card takes its place and covers no other");
         Press(b, "_yes");

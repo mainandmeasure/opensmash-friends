@@ -92,16 +92,21 @@ namespace OpenSmash.FriendsCore
             return s.ToString();
         }
 
-        public async Task Say(string friend, string text)
+        /// <summary>a friend asks this player to come and play: true when it is shown as an invite, with Join and Decline</summary>
+        public Func<string, bool>? Invited { get; set; }
+
+        /// <summary>true: it arrived</summary>
+        public async Task<bool> Say(string friend, string text)
         {
             text = Clean(text);
-            if (text.Length == 0) return;
+            if (text.Length == 0) return false;
             var line = new ChatLine { Mine = true, Text = text, State = "sending" };
             Add(friend, line);
             _shell.ChatChanged();
             string got = Line is { } p && _address(friend) is { } to ? await p.TellAsync(to, "msg", text, () => Line == p && to.Equals(_address(friend))) : "";
             line.State = got == "ok" ? "" : "not delivered";
             _shell.ChatChanged();
+            return got == "ok";
         }
 
         // (someone writes to me: said by their Friends every few seconds while they type, gone with their message)
@@ -154,10 +159,11 @@ namespace OpenSmash.FriendsCore
                     var line = new ChatLine { Text = text };
                     Add(friend, line);
                     _writes.Remove(friend);
-                    _unread[friend] = Unread(friend) + 1;
                     LastFrom = friend;
                     _told[key] = (DateTime.UtcNow, what);
                     Line?.Answer(w, what);
+                    if (text == Engine.ComePlay && Invited?.Invoke(friend) == true) { _shell.ChatChanged(); return; }
+                    _unread[friend] = Unread(friend) + 1;
                     _shell.Said(friend, line);
                     return;
                 case "typing":

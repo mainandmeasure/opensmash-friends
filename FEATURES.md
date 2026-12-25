@@ -43,6 +43,7 @@ What OpenSmash Friends 3.7.0 can do. Everyone needs their own OpenSmash; some fe
 - Right click a name for everything you can do with that friend.
 
 ## Lobbies and invites
+- Invite opens your arena by itself, and your friend gets Join and Decline. Join takes them there, also with the launcher closed; in a match it waits until the main menu.
 - Private rollback lobbies, straight from PC to PC. Private is the default; the official public lobby is one switch away.
 - From a private lobby, INVITE sends a Windows notification with JOIN. One press starts the game and walks its menus into the room. Without one it only tells your friend to come and play.
 - JOIN LOBBY gets you into a friend's open lobby without an invite. FRIENDS CAN JOIN turns that off.

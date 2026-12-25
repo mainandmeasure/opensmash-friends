@@ -315,6 +315,7 @@ namespace OpenSmash.Launcher
                 else _note = "That changed just now: look again.";
             }
             else if (id.StartsWith("fr:addsteam:")) { if (_link.View.Steam.FirstOrDefault(r => r.SteamId.ToString() == id[12..]) is { } them) AddSteam(them); }
+            else if (id.StartsWith("fr:notnow:")) _link.Send(new FriendsCommand { Op = "notnow", Id = id[10..] });
             else if (id.StartsWith("fr:accept:")) _link.Send(new FriendsCommand { Op = "accept", Id = id[10..] });
             else if (id.Split(':') is [_, "host" or "rehost" or "vis" or "again", var shown]) Send(id.Split(':')[1] is "vis" ? "visibility" : id.Split(':')[1], note: shown);
             else switch (id)

@@ -147,7 +147,7 @@ static class Looks
         }
 
         // the notices on the Windows desktop
-        foreach (var (name, who, says, extra, yes, no) in new[] { ("invite", "Alex", "Come play Smash!", "", "Join", "Not Now"), ("modded", "Maximiliano-Bartholomew III 🔥🐢", "Come play Smash!", "With HewDraw Remix. Join turns it on", "Join", "Not Now"),
+        foreach (var (name, who, says, extra, yes, no) in new[] { ("invite", "Alex", "Come play Smash!", "", "Join", "Decline"), ("modded", "Maximiliano-Bartholomew III 🔥🐢", "Come play Smash!", "With HewDraw Remix. Join turns it on", "Join", "Decline"),
             ("message", "Cy", "one more? I will take my time and write a long line so that it has to go on 😂", "", "Reply", "Close"), ("call", "Dora", "is calling you", "Voice chat. A headset is best", "Answer", "No") })
         foreach (float s in new[] { 1f, 2f })
         {

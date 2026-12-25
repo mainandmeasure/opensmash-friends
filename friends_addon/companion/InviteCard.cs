@@ -100,7 +100,7 @@ namespace OpenSmash.Launcher
         public string Extra { get; set; } = "";
         public string Says { get; set; } = "Come play Smash!";
         public string Yes { get; set; } = "Join";
-        public string No { get; set; } = "Not Now";
+        public string No { get; set; } = "Decline";
         /// <summary>a press beside the buttons; null: it does nothing</summary>
         public Action? Opened { get; set; }
         /// <summary>the second button; null: it only goes away</summary>

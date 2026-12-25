@@ -182,6 +182,7 @@ namespace OpenSmash.Launcher
             {
                 bool busy = FriendsBusyNow();
                 if (_friendsWay != 0 && Environment.TickCount64 - _friendsWay > 5000 && (!busy || FriendsGameUp())) FriendsArenaWay(false);   // (only that one game walks)
+                FriendsToArena();
                 if (busy != _friendsBusy) { _friendsBusy = busy; _friendsLink.Send(new FriendsCommand { Op = "busy", Yes = busy }); }
             };
             _friendsTimer.Start();
@@ -240,7 +241,7 @@ namespace OpenSmash.Launcher
             _friendsStarted = v.Started + 1;
             if (v.PublicStart > _friendsPublic) { _friendsPublic = v.PublicStart; _ = FriendsPublicLobby(v.PublicStart); }
             else _friendsPublic = v.PublicStart;
-            if (v.ArenaStart > _friendsArena) { _friendsArena = v.ArenaStart; FriendsToArena(); }
+            if (v.ArenaStart > _friendsArena) { _friendsArena = v.ArenaStart; _friendsGo = (v.ArenaHost ? "host" : "join", Environment.TickCount64 + 240000); FriendsToArena(); }
             else _friendsArena = v.ArenaStart;
             _friendsPage.Changed(_view == "friends");
         }
@@ -249,17 +250,21 @@ namespace OpenSmash.Launcher
         // and through the menus to Friends' Arenas (route\menu.lua, osf.walk).
         int _friendsArena;
         long _friendsWay;
+        (string Way, long Until) _friendsGo = ("", 0);   // asked for: a launcher that is still busy does it when it is free
         void FriendsToArena()
         {
-            if (FriendsGameRuns() || FriendsBusyNow()) return;
-            FriendsArenaWay(true);
+            if (_friendsGo.Way.Length == 0) return;
+            if (FriendsGameRuns() || Environment.TickCount64 > _friendsGo.Until) { _friendsGo = ("", 0); return; }
+            if (FriendsBusyNow()) return;
+            FriendsArenaWay(true, _friendsGo.Way);
+            _friendsGo = ("", 0);
             ((IFriendsHost)this).PlaySmash();
         }
-        void FriendsArenaWay(bool on)
+        void FriendsArenaWay(bool on, string way = "join")
         {
             _friendsWay = on ? Environment.TickCount64 : 0;
             Environment.SetEnvironmentVariable("OSF_TITLE", on ? "1" : null);
-            Environment.SetEnvironmentVariable("OSF_ARENA_MENU", on ? "join" : null);
+            Environment.SetEnvironmentVariable("OSF_ARENA_MENU", on ? way : null);
         }
         bool FriendsGameUp()
         {

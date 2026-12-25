@@ -113,6 +113,7 @@ namespace OpenSmash.FriendsCore
                 psi.Environment["OSF_LOBBY"] = host ? "host" : "join";
                 psi.Environment["OSF_ARENA_MENU"] = host ? "host" : "join";   // (menu.lua: the arena is created, or the friend's joined, by itself)
                 psi.Environment["OSF_TITLE"] = "1";
+                psi.Environment["SSBU_RB_STEP_END"] = "1";   // (the game ends an arena's match its own way: with rollback's "over" both players were put out of the arena after it)
             }
             else if (Walks(route))
             {

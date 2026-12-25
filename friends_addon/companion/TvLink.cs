@@ -58,6 +58,9 @@ namespace OpenSmash.Launcher
         public void Beat() { lock (_gate) if (_at != null) Put(8, Environment.TickCount); }
         public void On(bool on) { lock (_gate) if (_at != null) { Put(8, Environment.TickCount); if (!on) Put(20, 0); Put(4, on ? 1 : 0); } }
 
+        /// <summary>how loud the game is on this PC, in hundredths of what its own options say: its music, and all of it. Said again within 3 seconds, or it is whole again</summary>
+        public void Loud(int music, int game) { lock (_gate) if (_at != null) { Put(44, music); Put(48, game); Put(40, Environment.TickCount | 1); } }
+
         public void Show(ReadOnlySpan<TvSprite> all)
         {
             lock (_gate)

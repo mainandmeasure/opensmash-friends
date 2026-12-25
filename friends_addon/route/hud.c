@@ -338,6 +338,7 @@ static void frame(Ctx *c, void *user) {   /* the game's own end of a frame */
     hud_last = 0; hud_seen = 0; hud_frame++;
     ReleaseSRWLockExclusive(&hud_turn);
     frame_o(c);
+    loud_frame(c);
     (void)user;
 }
 
@@ -403,7 +404,7 @@ static DWORD WINAPI hud_watch(void *user) {
         if (hud->held_since && (int32_t)((uint32_t)GetTickCount64() - (uint32_t)hud->held_at) > 200) hud->held_since = 0;   /* (its controller is gone) */
         LONG asks = hud->asks && hud_there();
         if (hud_pad_id && (asks | (walk_holds() || press_.want || drop_wanted() ? 1L << 30 : 0)) != padding) { padding = asks | (walk_holds() || press_.want || drop_wanted() ? 1L << 30 : 0); if (!asks) hud->held_since = 0; if (padding) api->enable(hud_pad_id); else api->remove(hud_pad_id); }
-        LONG want = hud_wanted() || press_.want || (hud->page_at && hud_there() && (int32_t)((uint32_t)GetTickCount64() - (uint32_t)hud->page_at) < 1000);   /* (nothing is drawn over a page of the game's own: its end has to be seen) */
+        LONG want = hud_wanted() || press_.want || loud_wanted() || (hud->page_at && hud_there() && (int32_t)((uint32_t)GetTickCount64() - (uint32_t)hud->page_at) < 1000);   /* (nothing is drawn over a page of the game's own: its end has to be seen) */
         if (InterlockedExchange(&show_on, want) != want) { if (want) { memset(hud_filled, 0, sizeof hud_filled); hud_began = hud_frame; api->enable(unmap_id); api->enable(frame_id); api->enable(show_id); } else { api->remove(show_id); api->remove(frame_id); api->remove(unmap_id); } }
     }
     (void)user;

@@ -18,5 +18,7 @@ namespace OpenSmash.Launcher
         void Stop();
         /// <summary>0 to 100, as it is to be heard: the TV has made it quieter than the voices already</summary>
         int Volume { get; set; }
+        /// <summary>it makes a sound now that stands for music, and goes on without its pictures</summary>
+        bool Plays => false;
     }
 }

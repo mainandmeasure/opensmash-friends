@@ -35,7 +35,7 @@ namespace OpenSmash.Launcher
         ITvPage? _page;
         bool _on, _ready;
         int _volume = 20, _said = -1, _serial;
-        string _card = "", _failed = "";
+        string _card = "", _failed = "", _began = "";   // (_began: the page said that this one plays)
         volatile TvPicture? _still;
 
         public string Name => "YouTube";
@@ -46,9 +46,10 @@ namespace OpenSmash.Launcher
 
         public TvPicture? Newest => _still ?? _page?.Newest;
         public int Volume { get => _volume; set { value = Math.Clamp(value, 0, 100); if (value == _volume) return; _volume = value; _said = -1; } }
+        public bool Plays => _on && _ready && _volume > 0 && _show.Now is { Playing: true, Id: { Length: > 0 } id } && _began == id;
         public void Start() { _on = true; Tick(); }
         public void Stop() { _on = false; Shut(); }
-        void Shut() { _page?.Dispose(); _page = null; _ready = false; _said = -1; Title = ""; }
+        void Shut() { _page?.Dispose(); _page = null; _ready = false; _said = -1; Title = _began = ""; }
 
         /// <summary>now and then while it is on, on the window's thread</summary>
         public void Tick()
@@ -85,7 +86,7 @@ namespace OpenSmash.Launcher
                     case "ready": _ready = true; _said = -1; break;
                     case "ended": _show.Ended(id); break;
                     case "failed": if (id == _show.Now.Id) { _failed = id; _show.Ended(id); } break;
-                    case "title": if (id == _show.Now.Id) Title = new string(Word("title", 120).Where(c => !char.IsControl(c)).ToArray()); break;
+                    case "title": if (id == _show.Now.Id) (_began, Title) = (id, new string(Word("title", 120).Where(c => !char.IsControl(c)).ToArray())); break;
                 }
             }
             catch (Exception e) when (e is JsonException or InvalidOperationException) { }

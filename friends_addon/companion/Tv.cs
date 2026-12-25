@@ -33,7 +33,8 @@ namespace OpenSmash.Launcher
         volatile ITvSource? _seen;     // the one whose pictures are shown now
         long _staticUntil, _offAt, _tick;
         int _game, _turn;
-        bool _drawn, _on;
+        bool _drawn, _on, _alone;       // (_alone: it is heard and not seen, in a match)
+        int _music = 100;
         uint _arena;
         SoundPlayer? _noise;
 
@@ -45,6 +46,14 @@ namespace OpenSmash.Launcher
         public IReadOnlyList<ITvSource> Channels => _channels;
         /// <summary>0 to 100, of this player's TV alone</summary>
         public int Volume { get; private set; } = 40;
+        /// <summary>0 to 100, of all that the game itself plays: under the game's own options, which stay as they are</summary>
+        public int Game { get; private set; } = 100;
+        /// <summary>what plays on it goes on in a match, instead of the match's music</summary>
+        public bool Matches { get; private set; } = true;
+        /// <summary>what was chosen, as it was kept</summary>
+        public void Begin(int volume, int game, bool matches) => (Volume, Game, Matches) = (Math.Clamp(volume, 0, 100), Math.Clamp(game, 0, 100), matches);
+        /// <summary>the player chose another loudness, or what matches sound like</summary>
+        public Action Chosen { get; set; } = () => { };
         /// <summary>something the remote shows is another now</summary>
         public Action Changed { get; set; } = () => { };
         /// <summary>it is seen now</summary>
@@ -56,7 +65,7 @@ namespace OpenSmash.Launcher
         {
             (_quiet, _clipboard, _who, _tell) = (quiet, clipboard, who, tell);
             Show = new TvShow(tell, clock);
-            _tube = new TvYouTube(Show, heard => page(TvYouTube.Page, () => _link.Told.EveryMs, heard));
+            _tube = new TvYouTube(Show, heard => page(TvYouTube.Page, () => _on ? _link.Told.EveryMs : 1000, heard));
             _channels.Add(Scores); _channels.Add(_tube);
             Channel = Scores;
         }
@@ -107,7 +116,9 @@ namespace OpenSmash.Launcher
         public void Skip() { Show.Skip(); Changed(); }
         public bool Tube => Channel == _tube;
         public string Title => Tube ? _tube.Title : "";
-        public void Louder(int by) { Volume = Math.Clamp(Volume + by, 0, 100); Hear(); Changed(); }
+        public void Louder(int by) { Volume = Math.Clamp(Volume + by, 0, 100); Hear(); Chosen(); Changed(); }
+        public void GameLouder(int by) { Game = Math.Clamp(Game + by, 0, 100); Chosen(); Changed(); }
+        public void InMatches(bool on) { Matches = on; Chosen(); Changed(); }
         void Hear() => Channel.Volume = Heard(Volume);
         internal static int Heard(int volume) => volume * Loudest / 100;
 
@@ -139,16 +150,25 @@ namespace OpenSmash.Launcher
         /// <summary>16 times a second and more, on the window's thread. there: in an arena, and in no match</summary>
         public void Step(int game, bool there, int phase)
         {
-            if (game != _game) { if (_on) Leave(); _game = game; }
-            if (game == 0) { if (_there || _on) { Leave(); Show.Clear(); } _there = false; _arena = 0; return; }
+            if (game != _game) { if (_on || _alone) Leave(); _game = game; }
+            if (game == 0) { if (_there || _on || _alone) { Leave(); Show.Clear(); } _there = false; _arena = 0; return; }
             long now = Environment.TickCount64;
             if (there || phase != 0) { var (arena, scene, names) = _who(); if (arena != 0 && arena != _arena) { _arena = arena; Show.Clear(); } if (now >= _tick || phase != 0) Scores.Watch(arena, phase, scene, names); }
             _there = there && phase == 0;
             bool wanted = _there && (Place != TvPlace.Off || now < _offAt);
-            if (!wanted || !_link.Attach(game)) { if (_on) Leave(); if (_there) Late(now); return; }
+            bool linked = _link.Attach(game);
+            if (!wanted || !linked)
+            {
+                if (linked && !_there && (_on || _alone) && Matches && Place != TvPlace.Off && Channel.Plays && _who().Arena is not 0 and var room && room == _arena) { if (_on) Alone(); }
+                else if (_on || _alone) Leave();
+                if (_there || _alone) Late(now);
+                Loud();
+                return;
+            }
             if (!_on) Come();
             _link.Beat();
             Late(now);
+            Loud();
             if (Show.Turn != _turn) { _turn = Show.Turn; Changed(); }
             if (Place == TvPlace.Off) return;
             if (_seen != Channel && now >= _staticUntil) { _seen = Channel; _wake.Set(); }
@@ -160,7 +180,7 @@ namespace OpenSmash.Launcher
             Show.Tick();
             if (_there && Me() is { Length: > 0 } me && Scores.Wins.GetValueOrDefault(me) is > 0 and < 1000 and var wins && (wins != _said || now - _saidAt >= 10000)) { (_said, _saidAt) = (wins, now); _tell("2 " + wins); }
             if (_on) LookToFight();
-            if (_on && Channel == _tube && Place != TvPlace.Off) _tube.Tick();
+            if ((_on || _alone) && Channel == _tube && Place != TvPlace.Off) _tube.Tick();
         }
 
         void Come()
@@ -169,25 +189,43 @@ namespace OpenSmash.Launcher
             Place = Place == TvPlace.Off ? TvPlace.Off : _back;
             if (!_drawn) { using var b = Around(); _link.Picture(1, b); _drawn = true; }
             Arrange(TvPlace.Off, Place);
-            Static();
-            Hear();
-            Channel.Start();
+            if (!_alone) { Static(); Hear(); Channel.Start(); }   // (else it plays already)
+            _alone = false;
             _runs = true;
             _pump = new Thread(Pump) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "arena TV" };
             _pump.Start();
             _link.On(true);
         }
 
+        /// <summary>a match begins: its pictures go, its sound stays, and the match has no music of its own</summary>
+        void Alone()
+        {
+            _alone = true;
+            Unseen();
+        }
+        /// <summary>the game's music gives way to what plays here, in a moment and not at once</summary>
+        void Loud()
+        {
+            int to = (_on || _alone) && Place != TvPlace.Off && Channel.Plays ? 0 : 100;
+            _music = to < _music ? Math.Max(to, _music - 20) : Math.Min(to, _music + 10);
+            _link.Loud(_music, Game);
+        }
+
         void Leave()
         {
-            _on = false; _runs = false;
+            _alone = false;
             if (_byItself) { _byItself = false; Channel.Stop(); Channel = Scores; }
             _fight = null;
+            Unseen();
+            Channel.Stop();
+        }
+        void Unseen()
+        {
+            _on = false; _runs = false;
             _link.On(false);
             _wake.Set();
             _pump?.Join(500);
             _pump = null;
-            Channel.Stop();
             _seen = null; _drawn = false; _offAt = 0;   // (the game's side may be another one next time: the frame is said again)
             StopNoise();
         }
@@ -381,6 +419,6 @@ namespace OpenSmash.Launcher
             return m.ToArray();
         }
 
-        public void Dispose() { if (_on) Leave(); Channel.Stop(); _link.Dispose(); _runs = false; _wake.Set(); }
+        public void Dispose() { if (_on || _alone) Leave(); Channel.Stop(); _link.Dispose(); _runs = false; _wake.Set(); }
     }
 }

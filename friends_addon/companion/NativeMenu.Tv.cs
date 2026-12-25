@@ -29,12 +29,19 @@ namespace OpenSmash.Launcher
             if (Share is { } share) foreach (var r in share.Rows()) card(r.Key, r.Name, r.Line, r.Help, r.Button, r.Go);
             pill("tvless", "Quieter", () => tv.Louder(-10), 2);
             pill("tvmore", "Louder", () => tv.Louder(10), 2);
+            card("tvmatch", "In a Match", tv.Matches ? "TV" : "Game Music", "What plays on the TV goes on in the match, instead of its music", "Change", () => tv.InMatches(!tv.Matches));
+            GameLoud(pill);
             string Mark(TvPlace p, string name) => tv.Place == p ? name + " \u2713" : name;
             pill("tvwall", Mark(TvPlace.Wall, "Wall"), () => tv.Move(TvPlace.Wall), 3);
             pill("tvfull", Mark(TvPlace.Full, "Full"), () => tv.Move(TvPlace.Full), 3);
             pill("tvcorner", Mark(TvPlace.Corner, "Corner"), () => tv.Move(TvPlace.Corner), 3);
             pill("tvoff", "Off", () => tv.Move(TvPlace.Off), 3);
-            _sub = "Volume " + tv.Volume;
+            _sub = "TV " + tv.Volume + ", game " + tv.Game;
+        }
+        void GameLoud(AddPill pill)
+        {
+            pill("gameless", "Game Quieter", () => Tv!.GameLouder(-10), 4);
+            pill("gamemore", "Game Louder", () => Tv!.GameLouder(10), 4);
         }
     }
 }

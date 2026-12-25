@@ -155,6 +155,7 @@ namespace OpenSmash.FriendsCore
         }
 
         public void SetChatLook(string look) { Data.ChatLook = look; Save(); }
+        public void SetLoud(int tv, int game, bool match) { (Data.TvLoud, Data.GameLoud, Data.TvMatch) = (tv, game, match); Save(); }
         bool Save()
         {
             Data.Tidy(h => Questions.Contains(h.How));

@@ -28,7 +28,10 @@ typedef struct Tv {
     volatile LONG cost_us;     /* ours: what one costs (the mean) */
     volatile LONG every_ms;    /* ours: how often one is wanted at the most */
     volatile LONG drawn_at;    /* ours */
-    LONG spare[6];
+    volatile LONG loud_at;     /* the companion's tick for the next two: with none for 3 seconds the game is as loud as it wants to be */
+    volatile LONG music, game; /* the companion's: how much of its music, and of all of it, in hundredths */
+    volatile LONG loud_set;    /* ours: how often it was set */
+    LONG spare[2];
     TvSprite sprite[TV_SPRITES];
     TvFrame frame[2];
     TvStill still[TV_STILLS];
@@ -36,6 +39,44 @@ typedef struct Tv {
 static Tv *tv;
 static struct { uint64_t made[TV_KEPT][2]; int now, whole; LONG turn; int place; uint32_t at; float cost; } tv_film;
 static struct { uint64_t made[2][2]; int now, whole; LONG turn; uint32_t since; } tv_stills[TV_STILLS];
+
+/* How loud the game is: it tells its sound engine for each kind (2 its sounds, 3 voices, 4 music, 5 films) at its start and in its own options.
+ * What it says is kept, and goes on as so much of it as the companion wants: on this PC only, nothing of it is saved, and the game's
+ * options stay as they are. The game's own number for the kind is in x0, the loudness in s0 (0 to 1). */
+#define LOUD 0x71037375f0ull
+static const struct { uint64_t at; uint32_t code[4]; } LOUD_IS[] = {{LOUD, {0xd10143ff, 0xfd0013e8, 0xa9034ff4, 0xa9047bfd}}};
+enum { LOUD_FIRST = 2, LOUD_LAST = 5, CTX_V = 256 };   /* (v0 lies behind x0 to x30 and sp) */
+/* (one that it never spoke of is as loud as its engine began: whole) */
+static HookOrig loud_o;
+static float loud_wants[LOUD_LAST + 1] = {1, 1, 1, 1, 1, 1}, loud_music = 1, loud_game = 1;
+static float loud_part(int kind) { return (kind == 4 ? loud_music : 1) * loud_game; }
+static void loud(Ctx *c, void *user) {
+    float *v = (float *)((char *)c + CTX_V), said = *v;
+    uint32_t kind = (uint32_t)c->x[0];
+    (void)user;
+    if (kind >= LOUD_FIRST && kind <= LOUD_LAST && said >= 0 && said <= 4) { loud_wants[kind] = said; *v = said * loud_part((int)kind); }
+    loud_o(c);
+}
+static void loud_look(float *music, float *game) {
+    int there = tv && loud_o && tv->loud_at && (int32_t)((uint32_t)GetTickCount64() - (uint32_t)tv->loud_at) < 3000;
+    LONG m = there ? tv->music : 100, g = there ? tv->game : 100;
+    *music = (m < 0 ? 0 : m > 100 ? 100 : m) / 100.0f; *game = (g < 0 ? 0 : g > 100 ? 100 : g) / 100.0f;
+}
+static int loud_wanted(void) { float m, g; loud_look(&m, &g); return m != loud_music || g != loud_game; }
+static void loud_frame(Ctx *c) {   /* on a thread of the game's, between two frames */
+    static uint8_t keep[CTX_V + 32 * 16];
+    float m, g;
+    loud_look(&m, &g);
+    if (m == loud_music && g == loud_game) return;
+    loud_music = m; loud_game = g;
+    memcpy(keep, c, sizeof keep);
+    for (int kind = LOUD_FIRST; kind <= LOUD_LAST; kind++) {
+        c->x[0] = (uint64_t)kind; memset((char *)c + CTX_V, 0, 16); *(float *)((char *)c + CTX_V) = loud_wants[kind] * loud_part(kind);
+        loud_o(c);
+        memcpy(c, keep, sizeof keep);
+    }
+    InterlockedIncrement(&tv->loud_set);
+}
 
 static int tv_on(LONG phase) { return tv && tv->on && !phase && (int32_t)((uint32_t)GetTickCount64() - (uint32_t)tv->there_at) < 3000; }
 
@@ -136,4 +177,6 @@ static void tv_start(void) {
     MemoryBarrier();
     memcpy(t->mark, "OST1", 4);
     tv = t;
+    uint32_t code[4];
+    if (!peek(LOUD, code, 16) || memcmp(code, LOUD_IS[0].code, 16) || !api->install(LOUD, loud, NULL, &loud_o)) { loud_o = NULL; api->log("friends menu: the game stays as loud as it is"); }
 }

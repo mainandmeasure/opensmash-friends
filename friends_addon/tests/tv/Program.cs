@@ -199,7 +199,16 @@ static class Program
         tv.Heard("P2", new TvState(tv.Show.Now.Number + 1, C, 3000, true, Array.Empty<string>()).Text); Go(300); Check(pages[0].Told[^1].Contains(C), "a friend put on another one");
         Press("tvfull"); Go(30); float wide = v.ReadSingle(TvLink.Head + 3 * TvLink.One + 24); Check(wide == 1920 && v.ReadSingle(TvLink.Head + 3 * TvLink.One + 8) == 416, "full screen, from the wall");
         Press("tvcorner"); Check(v.ReadSingle(TvLink.Head + 3 * TvLink.One + 24) == 400, "the corner");
-        Go(30, true, 1); Check(pages[0].Gone && !tv.On, "a match: the browser is closed");
+        int Music() => v.ReadInt32(44); int GameIs() => v.ReadInt32(48);
+        Check(Music() == 100, "nothing is heard of it yet: the game's music stays");
+        pages[0].Says("{\"is\":\"title\",\"id\":\"" + C + "\",\"title\":\"A song\"}"); Go(400); Check(Music() == 0 && GameIs() == 100 && v.ReadInt32(40) != 0, "it plays: the game's music gives way");
+        Go(400, false, 1); Check(!pages[0].Gone && !tv.On && v.ReadInt32(4) == 0 && Music() == 0, "a match: its picture goes, its sound stays instead of the match's music");
+        Go(200, false, 2); int films = v.ReadInt32(TvLink.Frames) + v.ReadInt32(TvLink.Frames + TvLink.Frame); Go(300, false, 2); Check(v.ReadInt32(TvLink.Frames) + v.ReadInt32(TvLink.Frames + TvLink.Frame) == films, "and no picture is written in it");
+        Go(700); Check(tv.On && !pages[0].Gone && pages.Count == 1 && Music() == 0, "after it: seen again, and it never stopped");
+        Press("gameless"); Go(30); Check(GameIs() == 90 && tv.Game == 90, "the game itself quieter"); Press("gamemore"); Press("gamemore"); Go(30); Check(GameIs() == 100, "and never over its own");
+        Press("tvplay"); Go(400); Check(Music() == 100, "paused: the game's music is back"); Press("tvplay"); Go(300); Check(Music() == 0, "and on again");
+        Press("tvmatch"); Check(!tv.Matches, "In a Match: the game's music");
+        Go(400, false, 1); Check(pages[0].Gone && !tv.On && Music() == 100, "a match then: the browser is closed, the music is the game's");
         Go(700); Check(tv.On && tv.Place == TvPlace.Corner && pages.Count == 2, "after it: again, where it was");
         Press("tvoff"); Go(700); Check(!tv.On && pages[1].Gone && menu.Tiles.Any(t => t.Key == "tvon"), "off: nothing of it runs");
         tv.Heard("P2", new TvState(tv.Show.Now.Number + 1, A, 0, true, Array.Empty<string>()).Text); Go(300); Check(pages.Count == 2 && !tv.On, "off stays off, whatever a friend plays");

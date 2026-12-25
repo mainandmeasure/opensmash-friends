@@ -17,6 +17,17 @@ static int hud_make(Ctx *c, uint64_t *made, const void *rgba, int wide, int high
     if (fails) return 0;
     made[0] = (uint64_t)makes; return 1;
 }
+/* the game's memory and its sound engine, as far as the loudness needs them */
+static const uint32_t loud_code[4] = {0xd10143ff, 0xfd0013e8, 0xa9034ff4, 0xa9047bfd};
+static int peek(uint64_t at, void *to, size_t n) { (void)at; memcpy(to, loud_code, n); return 1; }
+typedef void (*HookFn)(Ctx *c, void *user);
+typedef void (*HookOrig)(Ctx *c);
+static HookFn hooked;
+static float engine[8];
+static void engine_is(Ctx *c) { engine[c->x[0] & 7] = *(float *)((char *)c + 256); c->x[0] = 99; }
+static int install(uint64_t at, HookFn f, void *user, HookOrig *was) { (void)at; (void)user; hooked = f; *was = engine_is; return 1; }
+static void say(const char *t) { (void)t; }
+static const struct { int (*install)(uint64_t, HookFn, void *, HookOrig *); void (*log)(const char *); } api_ = {install, say}, *api = &api_;
 #include "../route/tv.c"
 static int bad;
 #define CHECK(c, t) do { int ok_ = !!(c); bad += !ok_; printf("%s %s\n", ok_ ? "ok  " : "FAIL", t); } while (0)
@@ -70,6 +81,16 @@ int main(void) {
     int m = makes; for (int i = 0; i < 100; i++) { put((uint8_t)i, 640, 360); tv_make(&ctx, now += 16); }
     CHECK(makes - m <= 20, "so it has a small part of the time only"); slow = 0;
     m = makes; tv->still[0].wide = 768; tv->still[0].high = 432; tv->still[0].turn = 2; tv_make(&ctx, now += 600); CHECK(makes == m + 1 && got_wide == 768 && tv_texture(TV_IMAGE + 1), "the frame around it");
+    /* how loud the game is */
+    _Alignas(16) static uint8_t room[256 + 32 * 16]; Ctx *c = (Ctx *)room; float *v0 = (float *)(room + 256);
+    memset(engine, 0, sizeof engine); c->x[0] = 4; *v0 = .5f; hooked(c, NULL); CHECK(engine[4] == .5f, "the game's own word goes through");
+    CHECK(!loud_wanted(), "nobody asks: nothing to do");
+    tv->music = 0; tv->game = 50; tv->loud_at = (LONG)GetTickCount64() | 1; CHECK(loud_wanted(), "asked");
+    c->x[0] = 7; c->x[5] = 5; *v0 = 3; loud_frame(c); CHECK(engine[4] == 0 && engine[2] == .5f && engine[3] == .5f && engine[5] == .5f, "no music, and the rest at half");
+    CHECK(c->x[0] == 7 && c->x[5] == 5 && *v0 == 3 && !loud_wanted(), "the game's registers are as they were");
+    c->x[0] = 2; *v0 = .8f; hooked(c, NULL); CHECK(engine[2] == .4f, "changed in the game's options meanwhile: half of that");
+    tv->music = 900; tv->game = -5; loud_frame(c); CHECK(engine[4] == 0 && engine[2] == 0, "never louder than the game wants, never under nothing");
+    tv->loud_at = (LONG)((uint32_t)GetTickCount64() - 4000) | 1; loud_frame(c); CHECK(engine[4] == .5f && engine[2] == .8f && engine[3] == 1, "the companion is gone: as the game wants it");
     printf("%s\n", bad ? "FAILED" : "all fine");
     return bad;
 }

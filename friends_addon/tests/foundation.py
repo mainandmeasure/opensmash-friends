@@ -27,7 +27,7 @@ def game():
     if not image.is_file(): skipped.append("game: this folder has no prepared game (dump/modules)"); return
     seen = 0; wrong = []
     with open(image, "rb") as f:
-        for c in ("route", "friends", "menu", "hud"):
+        for c in ("route", "friends", "menu", "hud", "tv"):
             s = text(addon / f"route/{c}.c"); names = {k: int(v, 16) for k, v in re.findall(r"#define (\w+) (0x71[0-9a-f]{8})ull", s)}
             pairs = re.findall(r"\{(\w+), \{((?:0x[0-9a-f]+|0)(?:, ?(?:0x[0-9a-f]+|0)){3})\}\}", s)
             one = dict(re.findall(r"(\w+_CODE)\[4\] = \{([^}]*)\}", s))

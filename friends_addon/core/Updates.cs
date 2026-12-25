@@ -55,6 +55,22 @@ namespace OpenSmash.FriendsCore
         }
         public static void Forget() { lock (Said) Said.Clear(); }
 
+        /// <summary>OpenSmash's newest version for this copy: who chose its testing channel gets the ones that are not final too</summary>
+        public static async Task<string> ForSmash(string root)
+        {
+            try { if (File.ReadAllText(Path.Combine(root, "config", "update_channel.txt")).Trim() != "testing") return await Ask(Smash).ConfigureAwait(false); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return await Ask(Smash).ConfigureAwait(false); }
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8), MaxResponseContentBufferSize = 4 << 20 };
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("OpenSmashFriends");
+                string all = await http.GetStringAsync("https://api.github.com/repos/" + Smash + "/releases?per_page=10").ConfigureAwait(false), best = "";
+                foreach (Match m in Regex.Matches(all, "\"tag_name\":\\s*\"([^\"]{1,40})\"")) if (Keeps.Newer(m.Groups[1].Value, best.Length > 0 ? best : "0.0")) best = m.Groups[1].Value;
+                return best;
+            }
+            catch (Exception e) when (e is HttpRequestException or OperationCanceledException) { return ""; }
+        }
+
         static async Task<string> Latest(string repo)
         {
             try
@@ -71,7 +87,7 @@ namespace OpenSmash.FriendsCore
         /// <summary>how a game stands, in words for the player: what is under its name, and at the end of the line</summary>
         public static (string Why, string Says) Words(GameEntry g) => g.Checked switch
         {
-            "newer" => ("You have " + g.Version + ". " + g.Newer.TrimStart('v') + " is out", g.Id == "smash" ? "Installs itself" : "Get It"),
+            "newer" => ("You have " + g.Version + ". " + g.Newer.TrimStart('v') + " is out", g.Id == "smash" ? "Being Checked" : "Get It"),
             "latest" => ("Version " + g.Version, "Up to date"),
             "norepo" => ("Its maker has no page to look at", "Can't check"),
             "noversion" => ("This copy does not say its version", "Can't check"),

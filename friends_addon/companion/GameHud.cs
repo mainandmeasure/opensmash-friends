@@ -27,7 +27,7 @@ namespace OpenSmash.Launcher
 
     sealed unsafe class HudLink : IDisposable
     {
-        public const int Images = 46, Shared = 16, Sprites = 64, Wide = 768, High = 240;
+        public const int Images = 60, Quick = 46, Shared = 16, Sprites = 64, Wide = 768, High = 240;
         const int Head = 64, One = 56, Image = 16 + Wide * High * 4;
         MemoryMappedFile? _file;
         MemoryMappedViewAccessor? _view;
@@ -123,6 +123,12 @@ namespace OpenSmash.Launcher
         MutePanel _shown;
         List<HudSprite> _panel = new();
         readonly QuickLink _quick = new();
+        readonly DropLink _dropped = new();
+        DropPanel? _drop;
+        bool _dropShown, _signs;
+        /// <summary>the friends' drop-down (the - button in the menus); null: not in this one</summary>
+        public NativeMenu? Friends { get; init; }
+        public Func<string, bool, int, Bitmap?> Face { get; init; } = (_, _, _) => null;
         QuickPanel? _menu;
         bool _menuSeen;
         long _since;
@@ -154,6 +160,7 @@ namespace OpenSmash.Launcher
                 _process = game;
                 _since = Environment.TickCount64;
                 _menu?.Forget();
+                _drop?.Forget();
                 Array.Clear(_labels);
                 _shown = MutePanel.None;
                 _panel.Clear();
@@ -172,12 +179,16 @@ namespace OpenSmash.Launcher
             }
             if (!on) { _shown = MutePanel.None; _panel.Clear(); _changed = true; return; }
             Tell(game);
-            if (Menu(game)) return;
+            if (Menu(game) || Drop(game)) return;
+            bool signs = _dropped.Top && _link.Phase == 0 && Friends != null;
+            if (signs != _signs) { _signs = signs; _changed = true; }
             if (_panel.RemoveAll(s => s.Gone != 0 && unchecked((int)((uint)Environment.TickCount - s.Gone)) > 0) > 0) _changed = true;
             int phase = _link.Phase;
-            if (phase is 0 or 2 && _rows(game, phase == 0) is { Count: > 0 } rows)
+            if ((phase is 0 or 2 ? _rows(game, phase == 0) : null) is { } rows && (rows.Count > 0 || _signs))
             {
-                var sprites = new List<HudSprite>(_panel);
+                var sprites = new List<HudSprite>();
+                if (_signs) _drop!.Signs(sprites, true, _pad(), Friends!.Waiting);
+                sprites.AddRange(_panel);
                 int line = 0;
                 const int Speaking = 14, Muted = 15;
                 int present = phase == 2 ? _present() : 0;
@@ -257,6 +268,37 @@ namespace OpenSmash.Launcher
             _link.Show(sprites);
             return true;
         }
+        // true: the friends' drop-down has the picture
+        bool Drop(int game)
+        {
+            if (Friends is not { } menu || !_dropped.Attach(game)) return false;
+            string scene = _dropped.Scene;
+            bool main = scene == MainMenu, arena = Arenas.Contains(scene), may = _link.Phase == 0 && !_quick.Open && (main || arena || Others.Contains(scene));
+            menu.AtMenu = main || scene == ArenaDoor;
+            _dropped.Beat(may, menu.Typing);
+            _drop ??= new DropPanel(_link, menu, Face);
+            if (!_dropShown) { menu.Sound = _dropped.Sound; menu.Leave = _dropped.Close; }
+            bool open = _dropped.Open && _link.Phase == 0;
+            foreach (var key in _dropped.Keys())
+                if (menu.Open && !menu.Press(key)) { _dropped.Close(); open = false; }
+            if (open && scene.Length > 0 && !main && !arena && !Others.Contains(scene)) { _dropped.Close(); open = false; }   // (the game went on to another screen)
+            if (open && !_dropShown) { menu.Pressed(new[] { "open", arena ? "arena" : menu.Waiting > 0 ? "inbox" : "friends" }); _dropped.Sound(2); }
+            if (!open)
+            {
+                if (_dropShown) { menu.Pressed(new[] { "close" }); _drop.Close(); _dropShown = false; _changed = true; }
+                return false;
+            }
+            _dropShown = true;
+            _timer.Interval = 25;
+            var sprites = new List<HudSprite>();
+            if (_dropped.Top) _drop.Signs(sprites, true, _pad(), menu.Waiting);
+            _drop.Show(sprites);
+            _link.Show(sprites);
+            return true;
+        }
+        // the game's own names of its scenes (route\drop.c)
+        const string MainMenu = "MainMenuScene", ArenaDoor = "OnlineMeleeRoomTopScene";
+        static readonly string[] Arenas = { "OnlineMeleeRoomScene" }, Others = { ArenaDoor };
         bool _menuShown;
         int _taught = -1;   // the game that was told, by its number
 
@@ -369,7 +411,7 @@ namespace OpenSmash.Launcher
         {
             long now = Environment.TickCount64;
             if (_link.Phase != 0) { if (_noticeEnds > now) { _noticeEnds = 0; if (_shown == MutePanel.None) { _panel.Clear(); _changed = true; } } return; }
-            if (_shown != MutePanel.None || _menuShown || now < _noticeEnds + 420) return;
+            if (_shown != MutePanel.None || _menuShown || _dropShown || now < _noticeEnds + 420) return;
             _notices.RemoveAll(n => n.Game != game || now - n.At > OldMs || !n.Still());
             if (_notices.Count == 0) return;
             var next = _notices[0];
@@ -480,6 +522,6 @@ namespace OpenSmash.Launcher
             return b;
         }
 
-        public void Dispose() { _timer.Dispose(); _mute?.Restore(); _link.Dispose(); }
+        public void Dispose() { _timer.Dispose(); _mute?.Restore(); _dropped.Dispose(); _link.Dispose(); }
     }
 }

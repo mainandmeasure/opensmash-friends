@@ -4,8 +4,10 @@
 #   -Version 3.1.0 -Notes x.md   sets the version and makes the signed package in out\3.1.0
 #   -Version 3.1.0 -Publish      after commit and push to main: publishes that package
 #   -Withdraw 3.1.0              nobody is offered that release any more
+#   -Tried                       signs friends_addon\versions.json, the game versions that were tried with Friends, into out\versions
+#   -Tried -Publish              players get that list within the hour: a version on it with "ok": true goes in by itself
 #   -ChangeKey                   with -Version: the signing key is one that the new version itself does not trust any more
-param([string]$Setup, [string]$Version, [string]$Notes, [switch]$Publish, [switch]$ChangeKey, [string]$Withdraw, [string]$Key = (Join-Path $HOME 'OpenSmash Friends signing\private.pem'))
+param([string]$Setup, [string]$Version, [string]$Notes, [switch]$Publish, [switch]$ChangeKey, [string]$Withdraw, [switch]$Tried, [string]$Key = (Join-Path $HOME 'OpenSmash Friends signing\private.pem'))
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot; $repoRoot = Split-Path $here; $addon = Join-Path $repoRoot 'friends_addon'
 $source = Join-Path $addon 'update_source.json'
@@ -39,6 +41,17 @@ if ($Withdraw) {
     $repo = (Get-Content $source -Raw | ConvertFrom-Json).repo
     if ((Read-Host "Nobody is offered Friends $Withdraw any more. Who has it keeps it until you publish a higher version. Type $Withdraw to do it") -ne $Withdraw) { Stop-With 'stopped by you' }
     & gh release edit "v$Withdraw" --repo $repo --prerelease --latest=false; exit $LASTEXITCODE
+}
+if ($Tried) {
+    $list = "$here\out\versions"; $repo = (Get-Content $source -Raw | ConvertFrom-Json).repo
+    if (-not $Publish) { Sign 'list' $addon $list $Key; "Ready in $list. To hand it out: release.ps1 -Tried -Publish"; exit 0 }
+    if (-not (Test-Path "$list\versions.sig") -or (Get-FileHash "$list\versions.json").Hash -ne (Get-FileHash "$addon\versions.json").Hash) { Stop-With 'sign it first: release.ps1 -Tried' }
+    $n = (Get-Content "$list\versions.json" -Raw | ConvertFrom-Json).number
+    if ((Read-Host "Everyone with Friends goes by list $n from github.com/$repo. Type $n to publish it") -ne "$n") { Stop-With 'stopped by you' }
+    $ErrorActionPreference = 'Continue'
+    & gh release view versions --repo $repo 2>$null | Out-Null
+    if ($LASTEXITCODE) { & gh release create versions --repo $repo --title 'Game versions that were tried with Friends' --notes 'Friends reads this list by itself. There is nothing to download here.' --prerelease --latest=false; if ($LASTEXITCODE) { exit 1 } }
+    & gh release upload versions "$list\versions.json" "$list\versions.sig" --repo $repo --clobber; exit $LASTEXITCODE
 }
 if ($Version -notmatch '^\d{1,4}\.\d{1,4}\.\d{1,4}$') { Stop-With 'which version? For example -Version 3.1.0 -Notes notes.md' }
 $out = Join-Path $here "out\$Version"

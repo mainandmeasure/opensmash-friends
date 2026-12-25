@@ -14,6 +14,7 @@ public static class NativeChecks
         public readonly FriendsView View = new() { MyName = "P1", GameChat = true, AutoVoice = true };
         public readonly List<FriendsCommand> Commands = new();
         public bool? Mic;
+        public readonly Dictionary<string, (string From, string Text, DateTime At)> Said = new();
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
@@ -32,7 +33,10 @@ public static class NativeChecks
                     if (command.Op == "sound") View.Sound = !View.Sound;
                     if (command.Op == "join") View.Message = "No current arena";
                     return null;
-                case "Lines": return new List<(string, string)>();
+                case "Lines": return Said.TryGetValue((string)args![0]!, out var one) ? new List<(string, string)> { (one.From, one.Text) } : new List<(string, string)>();
+                case "Last": return Said.TryGetValue((string)args![0]!, out var last) ? last : ("", "", default(DateTime));
+                case "Mic": Mic = !(bool)args![0]!; return null;
+                case "Leaving" or "Choose": return null;
                 default: throw new InvalidOperationException();
             }
         }
@@ -54,10 +58,12 @@ public static class NativeChecks
         var menuType = app.GetType("OpenSmash.Launcher.NativeMenu");
         var hostType = app.GetType("OpenSmash.Launcher.IGameMenuHost");
         var ctor = hostType == null ? null :
-            menuType?.GetConstructor(instance, null, [hostType, typeof(string)], null);
+            menuType?.GetConstructor(instance, null, [hostType], null);
         var pressed = menuType?.GetMethod("Pressed", instance, null, [typeof(string[])], null);
         var text = menuType?.GetMethod("Text", instance, null, Type.EmptyTypes, null);
-        if (ctor == null || pressed == null || text == null)
+        var press = menuType?.GetMethod("Press", instance);
+        var keys = app.GetType("OpenSmash.Launcher.DropKey");
+        if (ctor == null || pressed == null || text == null || press == null || keys == null)
         {
             check(false, "NativeMenu exposes the constructor, Pressed, and Text");
             return;
@@ -78,7 +84,7 @@ public static class NativeChecks
             {
                 IDisposable menu = null!;
 
-                IDisposable NewMenu() => (IDisposable)ctor.Invoke([host, dir]);
+                IDisposable NewMenu() { var made = (IDisposable)ctor.Invoke([host]); menuType!.GetProperty("AtMenu", instance)!.SetValue(made, true); return made; }
                 void Press(params string[] e)
                 {
                     SynchronizationContext.SetSynchronizationContext(null);
@@ -86,6 +92,12 @@ public static class NativeChecks
                 }
                 void Choose(string key) => Press("choose", key == "yes" ? Page()[1][1] : key == "no" ? Page()[2][1] : key);
                 void Back() => Press("back");
+                // the controller's buttons; false: the menu closes
+                bool Pad(string key) { SynchronizationContext.SetSynchronizationContext(null); return (bool)press.Invoke(menu, [Enum.Parse(keys!, key)])!; }
+                T Has<T>(string name) => (T)menuType!.GetProperty(name, instance)!.GetValue(menu)!;
+                string On() => Page().Skip(1).ElementAt(Has<int>("Chosen"))[1];
+                void To(string key) { for (int i = 0; i < 40 && On() != key; i++) { int at = Has<int>("Chosen"); Pad("Down"); if (Has<int>("Chosen") == at) Pad("Right"); if (Has<int>("Chosen") == at) break; } Record(On() == key, "The controller gets to " + key); }
+                void Write(string key, string what) { To(key); Pad("Yes"); Record(Has<bool>("Typing"), "The keyboard is asked for"); Press("typing"); Press("typed", what); Record(!Has<bool>("Typing"), "The keyboard is done"); }
                 string[][] Page() => ((string)text.Invoke(menu, null)!)
                     .Split('\n').Select(line => line.Split('\x1f')).ToArray();
                 string[] Header() => Page()[0];
@@ -125,14 +137,13 @@ public static class NativeChecks
                 }
 
                 void Same(string label, params string[] names) => Record(Page().Skip(1).Select(r => r[2]).SequenceEqual(names), label);
-                const string arena = "go:SEQUENCE_ONLINE_MELEE_ROOM";   // (menu.lua takes it from there)
 
                 stage = "Nobody yet";
                 using (menu = NewMenu())
                 {
                     host.View.Friends.Clear(); host.View.Recent.Clear(); host.View.Blocked.Clear();
                     Open();
-                    Same("Two tiles without friends", "Add a Friend", "Settings");
+                    Same("Two buttons without friends", "+ Add Friend", "Settings");
                     Choose("add");
                     Title("Add a Friend");
                     Same("Adding needs two tiles", "Use Copied Code", "Copy My Code");
@@ -150,21 +161,41 @@ public static class NativeChecks
                     var v = host.View;
                     for (int i = 2; i < 9; i++) v.Friends.Add(new FriendRow { Name = "P" + i, Code = Guid.NewGuid().ToString("N"), Place = 1, Up = true });
                     Open();
-                    Same("Four friends, then the two tiles, then the others", "P2", "P3", "P4", "P5", "Add a Friend", "Settings", "P6", "P7", "P8");
+                    Same("The friends, then the two buttons", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "+ Add Friend", "Settings");
+                    Record(Row("fP2")[6] == "Invite", "A friend online: one press invites");
+                    To("settings");
+                    Pad("Left");
+                    Record(On() == "add", "Left goes to the button beside it");
+                    Pad("Up");
+                    Record(On() == "fP8", "Up goes to the last friend");
+                    Pad("Next"); Title("Recents"); Pad("Next"); Title("Inbox"); Pad("Next"); Title("Friends"); Pad("Previous"); Title("Inbox"); Pad("Right"); Title("Friends");
+                    Record(On() == "fP2", "Another tab starts at its top");
                     var p2 = v.Friends[0];
-                    Choose("fP2");
+                    Pad("More");
                     Title("P2");
-                    Same("What to do with a friend", "Invite", "Call", "Message", "Remove", "Block");
+                    Same("What to do with a friend", "Invite", "Message", "Call", "Remove", "Block");
                     int before = host.Commands.Count;
                     Choose("invite");
                     Record(host.Commands.Count == before + 1 && host.Commands[^1].Op == "say" && host.Commands[^1].Name == "P2" && host.Commands[^1].Note == Engine.ComePlay
-                        && Header()[4] == "P2 is invited.", "An invite is a message: the game does not start anew");
-                    Press("typed", "message", "hi");
-                    Record(host.Commands[^1].Op == "say" && host.Commands[^1].Note == "hi", "Write to a friend");
+                        && Header()[4] == "Your arena opens by itself", "An invite is a message: the game does not start anew");
+                    Choose("message");
+                    Title("P2");
+                    Write("message", "hi");
+                    Record(host.Commands[^1].Op == "say" && host.Commands[^1].Note == "hi" && host.Commands[^1].Name == "P2", "Write to a friend");
+                    Choose("Sure!");
+                    Record(host.Commands[^1].Op == "say" && host.Commands[^1].Note == "Sure!", "A quick answer is one press");
+                    Pad("Back");
+                    Title("P2");
                     p2.State = "IN AN ARENA";
-                    Same("In an arena: go there", "Join", "Call", "Message", "Remove", "Block");
-                    Record(Row(arena)[3] == "their arena", "It is the game's own arena list");
-                    NoCommand(() => Choose(arena), "The game's own menu needs no command");
+                    Same("In an arena: go there", "Join", "Message", "Call", "Remove", "Block");
+                    menuType!.GetProperty("AtMenu", instance)!.SetValue(menu, false);
+                    NoCommand(() => Choose("join"), "An arena needs the main menu");
+                    Record(Header()[4].Contains("main menu"), "Which is said");
+                    bool left = false;
+                    menuType!.GetProperty("AtMenu", instance)!.SetValue(menu, true);
+                    menuType.GetProperty("Leave", instance)!.SetValue(menu, (Action)(() => left = true));
+                    NoCommand(() => Choose("join"), "The game itself walks into the arena");
+                    Record(left, "The menu makes room for it");
                     p2.State = "HOSTING";
                     _ = Page();
                     Command("join", "join");
@@ -216,7 +247,7 @@ public static class NativeChecks
                     v.VoiceRoom = "";
                     Command(ActionFor("Voice Chat"), "voiceauto", FriendsView.HangoutState(true, v.GroupMuteState), yes: false);
                     v.AutoVoice = false;
-                    Record(Row(ActionFor("Voice Chat"))[3] == "Off", "Show voice is off");
+                    Record(Row(ActionFor("Voice Chat"))[6] == "Off", "Show voice is off");
                     Command(ActionFor("Voice Chat"), "voiceauto", FriendsView.HangoutState(false, v.GroupMuteState), yes: true);
                     v.AutoVoice = false;
                     v.VoiceRoom = Guid.NewGuid().ToString("N");
@@ -230,8 +261,8 @@ public static class NativeChecks
                     Command("logs", "logs");
                     Command("online", "online");
                     Record(Row("bug")[7] == "What went wrong?", "Offer native bug description input");
-                    NoCommand(() => { Press("typed", "bug", "Audio cut out"); Choose("no"); }, "Cancel diagnostics");
-                    Press("typed", "bug", "Audio cut out");
+                    NoCommand(() => { Write("bug", "Audio cut out"); Choose("no"); }, "Cancel diagnostics");
+                    Write("bug", "Audio cut out");
                     Command("yes", "bug", "Audio cut out");
                     v.Blocked.Add(new FriendRow { Name = "P9" });
                     _ = Page();
@@ -258,7 +289,7 @@ public static class NativeChecks
                     row.SteamId++;
                     NoCommand(() => Choose(oldAccount), "Changed account invalidates the old add action");
                     string recent = ActionFor("P2");
-                    Record(Row(recent)[3] == "Add", "Recent player has one-press Add");
+                    Record(Row(recent)[6] == "Add", "Recent player has one-press Add");
                     row.Code = Guid.NewGuid().ToString("N");
                     NoCommand(() => Choose(recent), "Changed recent player cannot be added by a stale press");
                     int count = host.Commands.Count;
@@ -268,11 +299,66 @@ public static class NativeChecks
                     Record(!HasAction("P2"), "Whoever was asked is not offered again");
                     v.Friends.Clear();
                     row.Ask = "x";
-                    Open();
-                    Choose("askP2");
-                    Same("A request: yes, no, or never", "Approve", "No", "Block");
+                    Press("open", "inbox");
+                    Title("Inbox");
+                    Record(Row(ActionFor("P2"))[6] == "Accept", "A request is in the inbox");
+                    Pad("More");
+                    Same("A request: yes, no, or never", "Accept", "No", "Block");
                     Choose("yes");
+                    Record(host.Commands[^1].Op == "befriend", "Accept a request");
+                    host.Commands.Clear();
                     v.Recent.Clear();
+                }
+
+                stage = "Inbox";
+                using (menu = NewMenu())
+                {
+                    var v = host.View;
+                    var friend = new FriendRow { Name = "P2", Code = Guid.NewGuid().ToString("N"), Place = 1, Up = true, Unread = 2 };
+                    v.Friends.Clear(); v.Friends.Add(friend); v.Friends.Add(new FriendRow { Name = "P3", Code = Guid.NewGuid().ToString("N"), Place = 3 });
+                    Press("open", "inbox");
+                    Same("Only a new message without any", "No messages", "New Message");
+                    host.Said["P2"] = ("P2", Engine.ComePlay, DateTime.UtcNow);
+                    Record(Row("mP2")[6] == "Reply" && Has<int>("Waiting") == 2, "Who wrote, and how many wait");
+                    Choose("mP2");
+                    Record(HasAction("Join") && HasAction("Join me"), "An invite in the chat has its Join");
+                    Pad("Back");
+                    Choose("new");
+                    Title("New Message");
+                    Same("Who to", "P2", "P3");
+                    Choose("nP3");
+                    Title("P3");
+                    Record(!HasAction("Join me"), "Nobody who is offline is invited");
+                    Pad("Back");
+                    Title("Inbox");
+                    Record(!Pad("Back"), "Back on the first page closes it");
+                    host.Said.Clear();
+                }
+
+                stage = "In an arena";
+                using (menu = NewMenu())
+                {
+                    host.Mic = null;
+                    Press("open", "arena");
+                    Title("Arena Menu");
+                    Same("No microphone outside the voice chat", "Invite Friends", "Messages", "Settings & Controls");
+                    host.Mic = false;
+                    Record(Row("mic")[6] == "On", "The microphone is on");
+                    Choose("mic");
+                    Record(host.Mic == true && Row("mic")[6] == "Off", "One press mutes it");
+                    Choose("friends");
+                    Same("Only who is online can be invited", "P2");
+                    int before = host.Commands.Count;
+                    Choose("iP2");
+                    Record(host.Commands.Count == before + 1 && host.Commands[^1].Note == Engine.ComePlay, "Invite into the arena");
+                    menuType!.GetProperty("AtMenu", instance)!.SetValue(menu, false);
+                    Back();
+                    host.View.Friends.Add(new FriendRow { Name = "P2", Code = "x", Place = 1, Up = true });
+                    host.Said["P2"] = ("P2", "hi", DateTime.UtcNow);
+                    Choose("inbox"); Choose("mP2");
+                    Record(!HasAction("Type a message") && HasAction("Good game!"), "No keyboard in an arena: more quick answers");
+                    host.Said.Clear();
+                    host.View.Friends.Clear();
                 }
             }
             finally
@@ -282,5 +368,33 @@ public static class NativeChecks
         }
         catch (Exception e) { check(false, stage + " " + e.GetBaseException().Message + " " + e.GetBaseException().StackTrace); }
         finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    /// <summary>beside a hidden game: made-up friends in its drop-down, for pictures of it</summary>
+    public static int Live(Assembly app, string folder, int game, int seconds)
+    {
+        var hostType = app.GetType("OpenSmash.Launcher.IGameMenuHost")!;
+        var host = (Host)DispatchProxy.Create(hostType, typeof(Host));
+        var v = host.View;
+        foreach (var (name, place, state, unread) in new[] { ("Yoshi_44", 1, "IN AN ARENA", 0), ("PixelPenguin", 1, "", 2), ("Captain Long Name", 2, "", 0), ("Mochi", 3, "", 0), ("Bramble", 3, "", 0) })
+            v.Friends.Add(new FriendRow { Name = name, Code = Guid.NewGuid().ToString("N"), Place = place, Up = place < 3, State = state, Unread = unread });
+        v.Recent.Add(new FriendRow { Name = "Newcomer", Code = Guid.NewGuid().ToString("N"), Ask = "x" });
+        v.Recent.Add(new FriendRow { Name = "Rival7", Code = Guid.NewGuid().ToString("N"), Detail = "played today" });
+        host.Said["PixelPenguin"] = ("PixelPenguin", "Want to play a few rounds? I found a good stage", DateTime.UtcNow);
+        host.Said["Mochi"] = ("", "gg", DateTime.UtcNow.AddHours(-2));
+        host.Mic = false;
+        var menuType = app.GetType("OpenSmash.Launcher.NativeMenu", true)!;
+        using var menu = (IDisposable)Activator.CreateInstance(menuType, host)!;
+        var type = app.GetType("OpenSmash.Launcher.GameHud", true)!;
+        using var hud = (IDisposable)Activator.CreateInstance(type, folder, true, (Func<int>)(() => game), (Func<string>)(() => "off"), (Action<string>)(_ => { }), (Func<bool>)(() => false),
+            (Func<int, bool, List<(string, int, int)>>)((_, _) => new()), (Func<int>)(() => 0), (Func<string>)(() => "switchpro"))!;
+        type.GetProperty("Friends")!.SetValue(hud, menu);
+        type.GetProperty("Learned")!.SetValue(hud, Path.Combine(folder, "never", "quickmenu.txt"));
+        var end = new System.Windows.Forms.Timer { Interval = seconds * 1000 };
+        end.Tick += (_, _) => System.Windows.Forms.Application.ExitThread();
+        end.Start();
+        System.Windows.Forms.Application.Run();
+        Console.WriteLine(string.Join("\n", host.Commands.Select(c => $"{c.Op} {c.Name} {c.Note}")));
+        return 0;
     }
 }

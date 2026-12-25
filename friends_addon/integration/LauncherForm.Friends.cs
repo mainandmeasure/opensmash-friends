@@ -153,6 +153,21 @@ namespace OpenSmash.Launcher
         /// <summary>Windows may snap the launcher to a side or a corner; the page follows its size (patcher\, 9.)</summary>
         internal void FriendsSnap() => _friendsSnap ??= Snapping.For(this, new Size((int)(480 * Theme.MonitorScale(Screen.PrimaryScreen!)), (int)(270 * Theme.MonitorScale(Screen.PrimaryScreen!))));
 
+        /// <summary>friends.ps1 says which version of OpenSmash may go in (OSF_UPDATE_OK; "": none for now). Not started by it: OpenSmash decides itself</summary>
+        bool FriendsMayUpdate()
+        {
+            if (Environment.GetEnvironmentVariable("OSF_KEEP") != "1" || Environment.GetEnvironmentVariable("OSF_UPDATE_OK") is { Length: > 0 }) return true;
+            const string why = "This version is being checked with Friends first. It goes in by itself after that.";
+#if FRIENDS_HAS__updateMessage
+            _updateMessage = why;
+#endif
+#if FRIENDS_HAS__lastUpdateWhy
+            _lastUpdateWhy = why;
+#endif
+            Invalidate();
+            return false;
+        }
+
         internal void FriendsStart()
         {
             if (_friendsLink != null) return;

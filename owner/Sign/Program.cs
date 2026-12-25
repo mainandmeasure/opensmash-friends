@@ -4,6 +4,7 @@
 //   Sign public <private.pem>                              the public half again
 //   Sign make <friends_addon> <out> <private.pem> <notes>  the three files of a release, looked at with the players' own code
 //   Sign check <friends_addon> <out> [changekey]           looks at them again, and that they are this very source
+//   Sign list <friends_addon> <out> <private.pem>          the list of game versions that were tried (versions.json) with its signature
 // The password is typed once: Windows keeps it beside the key (<private.pem>.pass), readable only by this Windows account on this PC.
 // A signing key that the package itself does not trust is refused, but for "changekey" (make has it last too).
 using System.IO.Compression;
@@ -106,6 +107,19 @@ try
                 File.WriteAllText(Path.Combine(to, "signer.txt"), Convert.ToBase64String(k.ExportSubjectPublicKeyInfo()));
             }
             if (Check(addon, to, args.Length > 5) is { Length: > 0 } why) { File.Delete(Path.Combine(to, "signer.txt")); throw new InvalidOperationException(why); }
+            return 0;
+        }
+        case "list":
+        {
+            byte[] data = File.ReadAllBytes(Path.Combine(args[1], TriedList.File));
+            if (TriedList.Parse(data) is not { } list) throw new InvalidOperationException(TriedList.File + " cannot be read");
+            string sig;
+            using (var k = Open(args[3])) sig = Convert.ToBase64String(k.SignData(data, HashAlgorithmName.SHA256));
+            if (TriedList.Read(data, sig, Ota.Source(args[1]).Keys) == null) throw new InvalidOperationException("players would refuse the list: is it the right key file?");
+            Directory.CreateDirectory(args[2]);
+            File.WriteAllBytes(Path.Combine(args[2], TriedList.File), data);
+            File.WriteAllText(Path.Combine(args[2], TriedList.Sig), sig);
+            Console.WriteLine("The list number " + list.Number + ", signature good");
             return 0;
         }
         case "check":

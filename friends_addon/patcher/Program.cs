@@ -102,6 +102,10 @@ try
     var second = files.SelectMany(f => f.Value.DescendantNodes().OfType<IfStatementSyntax>().Where(i => i.Condition.ToString() == "!createdNew" && i.Statement is ReturnStatementSyntax).Select(i => (File: f.Key, i))).ToList();
     if (second is [var one2]) Before(one2.File, one2.i, "if (!createdNew) FriendsBoot.ShowOther();\n            ");
 
+    // 13. OpenSmash's own update button: a version nobody tried with Friends waits (core\\Keep.cs). Nice to have
+    if (members.Where(m => m.Member is MethodDeclarationSyntax { Identifier.Text: "ApplyUpdateAsync", Body: not null } u && u.ReturnType.ToString() == "Task").ToList() is [var apply])
+        Before(apply.File, Body((MethodDeclarationSyntax)apply.Member).Statements[0], "if (!FriendsMayUpdate()) return;\n            ");
+
     foreach (var file in edits.GroupBy(x => x.File))
     {
         string text = files[file.Key].ToFullString();
@@ -111,7 +115,7 @@ try
         File.WriteAllText(file.Key, text);
     }
     var optional = new[] { "YuzuGameRunning", "ArenaGameRunningNow", "StartPlayCore", "_privatePlay", "_launchMode", "_startingPlay", "_gameProcess", "_padPressing", "StartPlay", "OpenPlayPage",
-        "AccountMode", "AccountSignIn", "AccountSignOut", "_account", "_accountBusy", "_accountError", "_accountCancel" };
+        "AccountMode", "AccountSignIn", "AccountSignOut", "_account", "_accountBusy", "_accountError", "_accountCancel", "_updateMessage", "_lastUpdateWhy" };
     var names = members.SelectMany(m => m.Member switch
     {
         MethodDeclarationSyntax d => d.ParameterList.Parameters.All(p => p.Default != null) ? new[] { d.Identifier.Text } : Array.Empty<string>(),

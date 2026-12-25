@@ -64,7 +64,7 @@ static class KeepTests
         KeepRules Rules() => new()
         {
             Id = id, Folder = root, Whole = new[] { program }, Never = p => p.StartsWith("romfs") || p.EndsWith("session.dat"), Player = p => p.StartsWith(saves + "/") || p == "settings.ini",
-            Is = () => (Get("version.txt"), Get("commit.txt")), Unfinished = () => File.Exists(At("half")), Check = () => broken.Length > 0 && Get("version.txt") != "1.0.0" ? broken : "", Runs = () => runs,
+            Is = () => (Get("version.txt"), Get("commit.txt")), Unfinished = () => File.Exists(At("half")), Check = () => broken.Length > 0 && Get("version.txt") != "1.0.0" ? broken : "", Runs = () => runs, Drop = () => File.Delete(At("half")),
         };
         Keeper New() => new(Rules());
         void Update(string version, string commit)
@@ -118,7 +118,7 @@ static class KeepTests
         // stopped half way
         First(); k = New(); k.M.Latest = "1.1.0"; k.Save(); k.Begin("1.1.0"); Update("1.1.0", "bbb"); Put("half", ""); 
         Check(New().Settle(good) == "again", id + ": an update that stopped half way may go on"); k = New(); k.Begin("1.1.0"); k.Begin("1.1.0"); File.Delete(At("version.txt"));
-        Check(New().Settle(good) == "back" && AsBefore(), id + ": after three times it is taken back");
+        Check(New().Settle(good) == "back" && AsBefore() && !File.Exists(At("half")), id + ": after three times it is taken back, and is over");
 
         // the way back itself is stopped (a file in use), and goes on at the next start
         First(); k = New(); k.M.Latest = "1.1.0"; k.Save(); k.Begin("1.1.0"); Update("1.1.0", "bbb"); broken = "it closed again";
@@ -134,7 +134,7 @@ static class KeepTests
     static void Smash(string root)
     {
         var r = Keeps.Smash(root);
-        foreach (string p in new[] { "dump/modules/main", "config/session.dat", "netplay_id.txt", "build/nro/a.c", "build/nro/objcache.json", "build/main/x.obj", "build/play.log", "friends_addon/core/Kart.cs", "OpenSmash.Launcher/bin/Release/OpenSmash.exe", "deps/llvm/bin/clang-cl.exe", "build/osf_try.exe" }) Check(r.Never(p), "OpenSmash: left alone: " + p);
+        foreach (string p in new[] { "dump/modules/main", "config/session.dat", "netplay_id.txt", "build/nro/a.c", "build/main/manifest.tsv", "build/nro/lua2cpp_x/module.txt", "build/nro/objcache.json", "build/main/x.obj", "build/play.log", "friends_addon/core/Kart.cs", "OpenSmash.Launcher/bin/Release/OpenSmash.exe", "deps/llvm/bin/clang-cl.exe", "build/osf_try.exe" }) Check(r.Never(p), "OpenSmash: left alone: " + p);
         foreach (string p in new[] { "save/0123/save.bin", "config/launcher.ini", "mods/a/b.nro", "online_name.txt", "ReShade.ini", "build/OptiScaler.ini", "build/config/x.ini" }) Check(!r.Never(p) && r.Player(p), "OpenSmash: the player's: " + p);
         foreach (string p in new[] { "OpenSmash.exe", "build/ssbu.exe", "build/ssbu_game.dll", "build/build_commit.txt", "runtime/net.h", "tools/source_version.txt", "OpenSmash.Launcher/LauncherForm.cs", "build/plugins/a.dll" }) Check(!r.Never(p) && !r.Player(p), "OpenSmash: the program's: " + p);
     }

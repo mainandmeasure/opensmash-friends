@@ -92,6 +92,9 @@ namespace OpenSmash.FriendsCore
         public string Router { get; set; } = "";      // one of PortState
         public bool SteamFind { get; set; }
         public bool SteamAsked { get; set; }
+        public string KeepWhy { get; set; } = "";    // how OpenSmash's next version stands (Keep.cs): under its name, at the end of the line, and where GO BACK leads
+        public string KeepSays { get; set; } = "";
+        public string KeepBack { get; set; } = "";
         public string SteamApp { get; set; } = "";   // Smash's entry in the Steam library: "", busy, ready, restart, or trouble and why
         public string SteamHow { get; set; } = "";   // how adding by itself stands, and what it still needs
         public ulong SteamMe { get; set; }   // the account that this is about: goes back with the answer

@@ -33,6 +33,8 @@ namespace OpenSmash.FriendsCore
         void OpenVoice();
         void FixSteam() { }
         string SteamApp => "";
+        (string Why, string Says, string Back) Kept => ("", "", "");
+        void KeepReopen(bool back) { }
         void SetLobbyMicrophoneMuted(bool muted) { }
         void VoiceOn(bool arena) { }   // voice chat came on by itself
         void BugCame(string from, string folder) { }   // on the maker's PC: a bug report is whole
@@ -225,7 +227,7 @@ namespace OpenSmash.FriendsCore
                     Ask = _askers.Values.FirstOrDefault(a => a.Code == h.Code && string.Equals(a.Name, h.Name, StringComparison.OrdinalIgnoreCase) && Array.IndexOf(Questions, h.How) == QuestionOf(a.Kind))?.Id ?? "" }).ToList(),
                 Blocked = Data.Blocked.Select(b => new FriendRow { Name = b, Detail = "hidden from recent players" }).ToList(),
                 Steam = (_steam ?? new()).Select(s => new FriendRow { Name = s.Name, SteamId = s.Id, Detail = Data.List.FirstOrDefault(x => x.SteamId == s.Id) is not { } mine ? "not added yet" : mine.Code.Length > 0 ? "in your friends" : "waits for their code: they paste yours, or send you theirs", State = Data.List.FirstOrDefault(x => x.SteamId == s.Id) is not { } its ? "" : its.Code.Length > 0 ? "FRIEND" : "WAITING", Up = Data.List.Any(x => x.SteamId == s.Id && x.Code.Length > 0) }).ToList(),
-                SteamHow = SteamHow(), SteamApp = _shell.SteamApp,
+                SteamHow = SteamHow(), SteamApp = _shell.SteamApp, KeepWhy = _shell.Kept.Why, KeepSays = _shell.Kept.Says, KeepBack = _shell.Kept.Back,
                 Collect = Data.Collect, ReportAsk = asks?.Name ?? "", ReportCode = asks?.Code ?? "",
                 Tune = _tune, Pc = _pc?.ToString() ?? "",
                 Public = Data.Public, Online = Data.Online, Tray = Data.Tray, Ports = Data.Ports, SteamFind = Finds, SteamAsked = FindsAsked, SteamMe = _self.Id, Mods = Data.Mods, Sound = Data.Sound, KartNotes = Data.KartNotes, OnlineNotes = Data.OnlineNotes, TellGame = Data.TellGame, GameChat = Data.GameChat, Router = _ports.State.ToString(),
@@ -1096,6 +1098,9 @@ namespace OpenSmash.FriendsCore
                 case "reportcopy": await CopyReport(c.Note); break;
                 case "voice": _shell.OpenVoice(); break;
                 case "fixsteam": _shell.FixSteam(); break;
+                case "keepnow": case "goback":
+                    if (Playing() || _starting || LauncherBusy()) { Message = "Close the game first."; break; }
+                    _shell.KeepReopen(c.Op == "goback"); break;
                 case "near": { var tune = VoiceTune.Read(Data.VoiceTune); Data.VoiceTune = (tune with { Near = tune.Near == 0 ? 1 : 0 }).ToString(); Save(); _shell.Retuned(); break; }
                 case "notnow": if (_invites.FirstOrDefault(i => i.Id == c.Id) is { } unwanted) Drop(unwanted); break;   // (the inviting friend is not told)
                 case "mic":   // (the quick menu's: also before anybody is there to hear it)

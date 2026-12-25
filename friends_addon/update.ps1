@@ -99,7 +99,7 @@ function Close-Launcher($root) {
 # (for -List: name -> file; the folders' own build leftovers do not count)
 function Find-Files($folder) {
     $all = @{}
-    foreach ($f in Get-ChildItem -LiteralPath $folder -File) { if ($f.Extension -in '.ps1', '.cmd', '.md', '.py' -or $f.Name -in 'version.txt', 'update_source.json') { $all[$f.Name] = $f.FullName } }
+    foreach ($f in Get-ChildItem -LiteralPath $folder -File) { if ($f.Extension -in '.ps1', '.cmd', '.md', '.py' -or $f.Name -in 'version.txt', 'versions.json', 'update_source.json') { $all[$f.Name] = $f.FullName } }
     foreach ($d in $sources) { if (Test-Path -LiteralPath "$folder\$d") { foreach ($f in Get-ChildItem -LiteralPath "$folder\$d" -Recurse -File) { $name = $f.FullName.Substring($folder.TrimEnd('\').Length + 1); if ($name -notmatch $bins) { $all[$name] = $f.FullName } } } }
     if (Test-Path -LiteralPath "$folder\steam") { foreach ($f in Get-ChildItem -LiteralPath "$folder\steam" -File) { if ($f.Extension -in '.cs', '.png', '.ico', '.jpg', '.md') { $all["steam\$($f.Name)"] = $f.FullName } } }
     $all

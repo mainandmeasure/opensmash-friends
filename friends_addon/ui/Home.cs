@@ -624,9 +624,10 @@ namespace OpenSmash.Launcher
                         v.Update switch { "checking" => "Looking...", "loading" => v.UpdatePercent + "%", "installing" => "Installing...", _ => v.UpdateTo.Length > 0 ? "Update" : "Up to date" }, Glyph: "down", Ink: Look.Green));
                     foreach (var o in _games.Where(o => o.Kind == "Recomp").OrderByDescending(o => o.Newer.Length > 0).ThenBy(o => o.Id != "smash").ThenBy(o => o.Checked != "latest"))
                     {
-                        var (why, says) = Updates.Words(o);
+                        var (why, says) = o.Id == "smash" && v.KeepSays.Length > 0 ? (v.KeepWhy, v.KeepSays) : Updates.Words(o);
                         all.Add(new("fr:gamenew:" + o.Id, o.Name, why, says, Glyph: o.Checked is "norepo" or "noversion" or "noanswer" ? "help" : "play", Ink: o.Newer.Length > 0 ? Look.Green : o.Checked == "latest" ? Look.Blue : Look.Soft));
                     }
+                    if (v.KeepBack.Length > 0) all.Add(new("fr:goback", "Go Back to OpenSmash " + v.KeepBack, "If the new one makes trouble. Your saves stay, and the launcher opens again", "Go Back", Glyph: "clock", Ink: Look.Red));
                     foreach (var o in _games.Where(o => o.Kind.StartsWith("Switch"))) all.Add(new("fr:gamenew:" + o.Id, o.Name, "Its updates come from the console it was copied from", "Can't check", Glyph: "help", Ink: Look.Soft));
                     return ("Updates", all, "");
                 case ("menu", _):

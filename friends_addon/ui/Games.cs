@@ -279,7 +279,7 @@ namespace OpenSmash.Launcher
             else if (id.StartsWith("fr:gamenew:"))
             {
                 if (game.Newer.Length == 0) { _note = game.Checked == "latest" ? game.Name + " is up to date" : "Friends can't tell for " + game.Name; return; }
-                if (game.Id == "smash") { _note = "Close the launcher and open it again: it installs by itself"; return; }
+                if (game.Id == "smash") { if (_link.View.KeepSays == "Ready") Send("keepnow"); else _note = _link.View.KeepWhy.Length > 0 ? _link.View.KeepWhy : "It goes in by itself once it is checked with Friends"; return; }
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/" + Updates.RepoOf(game) + "/releases/latest") { UseShellExecute = true })?.Dispose(); _card = ""; }
                 catch (System.ComponentModel.Win32Exception) { _note = "Your browser did not open"; }
             }

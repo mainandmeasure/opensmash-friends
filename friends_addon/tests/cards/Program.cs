@@ -154,7 +154,7 @@ static class P
             string Link(int ping, int port) => (string)hud.GetMethod("Connection", All)!.Invoke(null, [ping, port])!;
             Check(Link(-1, 0) == "" && Link(45, 1) == "45 ms   Open Port" && Link(-1, 2) == "Port closed", "Connection labels");
             int pid = Environment.ProcessId;
-            using var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(@"Local\osf_hud_" + pid, 64 + 64 * 56 + 46 * (16 + 768 * 240 * 4));
+            using var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateNew(@"Local\osf_hud_" + pid, 64 + 64 * 56 + 60 * (16 + 768 * 240 * 4));
             using var view = map.CreateViewAccessor();
             view.Write(0, 0x3248534F);
             var rows = new List<(string, int, int)> { ("45 ms", 0, -1), ("P2", 900, -1) };
@@ -188,6 +188,7 @@ static class P
         }
         if (args.Length > 4 && args[2] == "quick") return QuickChecks.Live(type.Assembly, args[1], int.Parse(args[3]), int.Parse(args[4]));
         if (args.Length > 2 && args[2] == "quick") { QuickChecks.Run(type.Assembly, Check); QuickChecks.Discord(type.Assembly, args[1], Check); return bad; }
+        if (args.Length > 4 && args[2] == "native") return NativeChecks.Live(type.Assembly, args[1], int.Parse(args[3]), int.Parse(args[4]));
         if (args.Length > 2 && args[2] == "native") { NativeChecks.Run(type.Assembly, args[1], Check); return bad; }
         if (args.Length > 2 && args[2] == "looks") return Looks.Draw(type.Assembly, args[1], args.Length > 3 && args[3] == "bugs");
         if (args.Length > 2) return Pictures(type.Assembly, args[1], Check);

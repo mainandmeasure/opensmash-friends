@@ -11,6 +11,11 @@
  * +0x18 the textures (16 bytes each, the texture at +8), +0x38 a shader of its own. */
 
 #define TEXTURE 0x7103794430ull    /* (texture, its RGBA, across, down, sRGB): made from these bytes; the end of JPEG's work */
+/* a graphics queue: made (it, the device, ...), given work, waited for, ended (it, the device) */
+#define Q_MAKE 0x7100037d50ull
+#define Q_SUBMIT 0x7100037e60ull
+#define Q_FINISH 0x7100037ed0ull
+#define Q_END 0x7100037de0ull
 
 #define CALC 0x710005efe0ull       /* (pane, drawing, numbers, 0): says its numbers */
 #define SHOW 0x71000604b0ull       /* (picture pane, drawing, commands): draws it */
@@ -24,9 +29,13 @@ static const struct { uint64_t at; uint32_t code[4]; } HUD_CODE[] = {
     {TEXTURE, {0xa9ba6ffc, 0xa90167fa, 0xa9025ff8, 0xa90357f6}}, {CALC, {0xd101c3ff, 0xa90267fa, 0xa9035ff8, 0xa90457f6}},
     {MAP, {0xf81e0ff3, 0xa9017bfd, 0x910043fd, 0xb9402c08}}, {UNMAP, {0xf81e0ff3, 0xa9017bfd, 0x910043fd, 0xb9802c08}},
     {SHOW, {0xd10103ff, 0xa90157f6, 0xa9024ff4, 0xa9037bfd}},
+    {Q_MAKE, {0xd10183ff, 0xa9044ff4, 0xa9057bfd, 0x910143fd}},
+    {Q_SUBMIT, {0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0x90029368}},
+    {Q_FINISH, {0x90029368, 0xf9439508, 0xf9400400, 0xf9400101}},
+    {Q_END, {0xf81d0ff5, 0xa9014ff4, 0xa9027bfd, 0x910083fd}},
 };
 
-enum { HUD_IMAGES = 46, HUD_SPRITES = 64, HUD_WIDE = 768, HUD_HIGH = 240, HUD_ROOM = 0x800 };
+enum { HUD_IMAGES = 60, HUD_SPRITES = 64, HUD_WIDE = 768, HUD_HIGH = 240, HUD_ROOM = 0x800 };
 typedef struct HudSprite {
     float from[2], to[2];      /* its middle: across from the screen's middle, up from it, of 1920 x 1080 */
     float size[2];
@@ -71,6 +80,22 @@ static void texture(Ctx *c, void *user) {
     if (hud_pixels) { c->x[1] = (uint64_t)hud_pixels; c->x[2] = (uint64_t)hud_wide; c->x[3] = (uint64_t)hud_high; }
     texture_o(c);
     (void)user;
+}
+
+/* TEXTURE makes a graphics queue for each picture and ends it again. Its making is slow here: the game stood still for 0.2 s with
+ * every picture. So the first one stays, and the later pictures use it. Only our own pictures: hud_pixels is this thread's. */
+static __declspec(align(64)) uint8_t hud_queue[0x2040];   /* (the game's own clears 0x2028 for it) */
+static int hud_queued;
+static HookOrig q_o[4];
+static void queue(Ctx *c, void *user) {
+    int what = (int)(intptr_t)user;
+    if (hud_pixels) {
+        if (what == 3) return;
+        c->x[0] = (uint64_t)hud_queue;
+        if (what == 0 && hud_queued) return;
+        if (what == 0) hud_queued = 1;
+    }
+    q_o[what](c);
 }
 
 static int hud_make(Ctx *c, uint64_t *made, const void *rgba, int wide, int high) {
@@ -334,6 +359,11 @@ static int hud_pad_id;
 static void hud_pad(Ctx *c, void *user) {   /* (only while something is asked, before GO, when the game does nothing with it) */
     static uint64_t from;
     walk_pad(c);
+    if (drop.shared && !walk_holds()) {
+        AcquireSRWLockExclusive(&drop_lock);
+        drop_step(c->x, hud && hud->phase, (uint32_t)GetTickCount64());
+        ReleaseSRWLockExclusive(&drop_lock);
+    }
     LONG bit = hud ? hud->asks : 0;
     if (bit && c->x[1] & (uint32_t)bit) {
         if (hud->held_since ? from == c->x[0] : hud->phase == 1) InterlockedExchange(&hud->held_at, (LONG)(uint32_t)GetTickCount64());
@@ -350,12 +380,13 @@ static DWORD WINAPI hud_watch(void *user) {
     int none = 0;
     for (;; Sleep(50)) {
         int phase = hud_phase(hud->phase);
+        drop_scene();
         none = phase ? 0 : none + 1;
         if (none && none < 4) phase = hud->phase;   /* (one look that failed is not the end of a match) */
         if (phase != hud->phase) { hud->phase_at = (LONG)((uint32_t)GetTickCount64() | 1); InterlockedExchange(&hud->phase, phase); }
         if (hud->held_since && (int32_t)((uint32_t)GetTickCount64() - (uint32_t)hud->held_at) > 200) hud->held_since = 0;   /* (its controller is gone) */
         LONG asks = hud->asks && hud_there();
-        if (hud_pad_id && (asks | (walk_holds() ? 1L << 30 : 0)) != padding) { padding = asks | (walk_holds() ? 1L << 30 : 0); if (!asks) hud->held_since = 0; if (padding) api->enable(hud_pad_id); else api->remove(hud_pad_id); }
+        if (hud_pad_id && (asks | (walk_holds() || drop_wanted() ? 1L << 30 : 0)) != padding) { padding = asks | (walk_holds() || drop_wanted() ? 1L << 30 : 0); if (!asks) hud->held_since = 0; if (padding) api->enable(hud_pad_id); else api->remove(hud_pad_id); }
         LONG want = hud_wanted();
         if (InterlockedExchange(&show_on, want) != want) { if (want) { memset(hud_filled, 0, sizeof hud_filled); hud_began = hud_frame; api->enable(unmap_id); api->enable(frame_id); api->enable(show_id); } else { api->remove(show_id); api->remove(frame_id); api->remove(unmap_id); } }
     }
@@ -371,6 +402,10 @@ static void hud_start(void) {
     snprintf(name, sizeof name, "Local\\osf_hud_%lu", GetCurrentProcessId());
     HANDLE map = fits ? CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(Hud), name) : NULL;   /* (stays open: with its last handle the name goes) */
     if (!(hud = map ? MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Hud)) : NULL)) { api->log("friends menu: no pictures over the match"); return; }
+    int queues[4], kept = 1;
+    static const uint64_t Q[4] = {Q_MAKE, Q_SUBMIT, Q_FINISH, Q_END};
+    for (int i = 0; i < 4; i++) kept &= (queues[i] = api->install(Q[i], queue, (void *)(intptr_t)i, &q_o[i])) != 0;
+    if (!kept) for (int i = 0; i < 4; i++) if (queues[i]) api->remove(queues[i]);   /* (all of them or none: then a picture is slow) */
     int texture_id = api->install(TEXTURE, texture, NULL, &texture_o);
     unmap_id = api->install(UNMAP, unmap, NULL, &unmap_o);
     frame_id = api->install(FRAME_END, frame, NULL, &frame_o);

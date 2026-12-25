@@ -33,6 +33,10 @@ try {
     Check ($code -eq 0 -and $j.repo -eq 'someone/some-game' -and $j.keys.Count -eq 1 -and $pem -match 'BEGIN ENCRYPTED PRIVATE KEY') 'set up: an encrypted key outside, its public half in the add-on'
     Release '' '-Setup', 'someone/some-game'; Check ($code -eq 0 -and (Get-Content $key -Raw) -ceq $pem -and @((Get-Content "$repo\friends_addon\update_source.json" -Raw | ConvertFrom-Json).keys).Count -eq 1) 'set up again: the same key'
     $env:OPENSMASH_FRIENDS_KEY_PASS = ''; Release '' '-Setup', 'someone/some-game'; Check ($code -eq 0 -and $said -notmatch 'Password of' -and -not ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes("$key.pass")).Contains('a test password'))) 'the password is remembered on this PC, and not readable'; $env:OPENSMASH_FRIENDS_KEY_PASS = 'a test password'
+    Release '' '-Tried', '-Publish'; Check ($code -eq 1 -and $said -match 'sign it first') 'the list of tried versions: not without a signature'
+    Release '' '-Tried'; $l = "$repo\owner\out\versions"; Check ($code -eq 0 -and $said -match 'signature good' -and (Test-Path "$l\versions.sig") -and -not (Asked)) 'it is signed, and nothing goes out'
+    Release 'no' '-Tried', '-Publish'; Check ($code -eq 1 -and $said -match 'stopped by you' -and -not (Asked)) 'published only after a yes'
+    Release "$((Get-Content "$l\versions.json" -Raw | ConvertFrom-Json).number)" '-Tried', '-Publish'; Check ($code -eq 0 -and (Asked)[-1] -match 'release upload versions .*versions\.json.*versions\.sig.* --clobber') 'then both files go up together'; Remove-Item "$box\gh.txt" -ErrorAction SilentlyContinue
     Release '' '-Version', '2.9.9', '-Notes', "$box\notes.txt"; Check ($code -eq 1 -and $said -match 'never go back') 'a lower version is refused'
     Release '' '-Version', '3.0.1', '-Notes', "$box\notes.txt"; Check ($code -eq 1 -and $said -match 'foundation test' -and -not (Test-Path "$repo\owner\out\3.0.1\update.json")) 'files that have not passed the foundation test: no release'
     Pass-Foundation

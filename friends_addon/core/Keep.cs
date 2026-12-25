@@ -95,7 +95,9 @@ namespace OpenSmash.FriendsCore
         public Func<(string Version, string Commit)> Is = () => ("", "");
         public Func<bool> Unfinished = () => false;      // an update that stopped half way
         public Func<string> Check = () => "";            // "" when it works, else why not
+        public Func<string> Try = () => "";              // the same, by starting it: only once, after an update
         public Func<bool> Runs = () => false;
+        public Action Drop = () => { };                  // the version before is back: the update that stopped half way is over
     }
 
     public sealed class Keeper
@@ -112,6 +114,7 @@ namespace OpenSmash.FriendsCore
             public string Back { get; set; } = ""; // a way back that is to be done, or was stopped: the version it leads to
             public string Said { get; set; } = ""; // what happened last, for the player
             public string Latest { get; set; } = "";   // the newest version its maker has
+            public string Told { get; set; } = ""; // what the player was told of the newest version
             public string Room { get; set; } = ""; // why no copy could be made
         }
 
@@ -243,7 +246,7 @@ namespace OpenSmash.FriendsCore
                 return "good";
             }
             if (!there && M.Starts < 3 && (version == to || before)) return "again";
-            string why = !there ? "it did not finish" : list?.Of(_g.Id, version) is { Ok: true } v ? v.Commit.Length > 0 && v.Commit != commit ? "it is not the version that was tried" : _g.Check() : "it was not tried";
+            string why = !there ? "it did not finish" : list?.Of(_g.Id, version) is { Ok: true } v ? v.Commit.Length > 0 && v.Commit != commit ? "it is not the version that was tried" : _g.Check() is { Length: > 0 } wrong ? wrong : _g.Try() : "it was not tried";
             if (why.Length == 0) { M.Worked = DateTime.UtcNow; M.To = ""; M.Starts = 0; M.Said = "Updated to " + version; Write(); return "good"; }
             return Fail(why);
         }
@@ -304,6 +307,7 @@ namespace OpenSmash.FriendsCore
                     Directory.CreateDirectory(System.IO.Path.GetDirectoryName(aside)!);
                     File.Move(f.FullName, aside, true);
                 }
+                _g.Drop();
                 (M.Back, M.To, M.Starts) = ("", "", 0);
                 Write();
                 return "";
@@ -354,6 +358,8 @@ namespace OpenSmash.FriendsCore
 
         static readonly string[] Alone = { "dump", "cache", "deps", "logs", "reports", "friends_addon", ".git", ".github", "docs", "tests", "downloads" };
         static readonly string[] Built = { ".c", ".obj", ".map", ".rgba", ".log", ".log1", ".old", ".pdb" };
+        /// <summary>what the compiler works on, below build: lists, sources and objects that only fit each other. Half of one version and half of another and nothing builds any more</summary>
+        static readonly string[] Working = { "main", "sdk", "subsdk0", "nro", "occ", "work" };
         /// <summary>who the player is online: never copied</summary>
         static readonly string[] Secret = { "session.dat", "netplay_id.txt" };
 
@@ -368,7 +374,7 @@ namespace OpenSmash.FriendsCore
                 Whole = new[] { "OpenSmash.Launcher", "OpenSmash.Core", "OpenSmash.Avalonia", "runtime", "tools", "launchers", "locales" },
                 Never = p => Alone.Contains(p.Split('/')[0], StringComparer.OrdinalIgnoreCase) || Secret.Contains(Path.GetFileName(p), StringComparer.OrdinalIgnoreCase)
                     || Regex.IsMatch(p, @"(\A|/)(bin|obj|__pycache__)(/|\z)", RegexOptions.IgnoreCase) || p.Equals("config/update-game-build.pending", StringComparison.OrdinalIgnoreCase)
-                    || p.StartsWith("build/", StringComparison.OrdinalIgnoreCase) && (Built.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase) || p.EndsWith("/objcache.json") || Regex.IsMatch(p, @"\Abuild/((cache|logs|checks|glslang_obj)(/|\z)|(rb_|rollback_|play\.|osf_)[^/]*\z)")),
+                    || p.StartsWith("build/", StringComparison.OrdinalIgnoreCase) && (Working.Contains(p.Split('/') is [_, var d, _, ..] ? d : "", StringComparer.OrdinalIgnoreCase) || Built.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase) || p.EndsWith("/objcache.json") || Regex.IsMatch(p, @"\Abuild/((cache|logs|checks|glslang_obj)(/|\z)|(rb_|rollback_|play\.|osf_)[^/]*\z)")),
                 Player = p => Regex.IsMatch(p, @"\A(save|config|mods|media/user)(/|\z)|\A[^/]+\.(txt|ini|bak)\z|\Abuild/(config/|[^/]+\.(txt|ini|cfg|bak)\z)", RegexOptions.IgnoreCase) && !Regex.IsMatch(p, @"\Abuild/(build_commit|commit|isa|online_files|imports\.unresolved)\.txt\z"),
                 Is = () =>
                 {
@@ -377,6 +383,7 @@ namespace OpenSmash.FriendsCore
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ("", ""); }
                 },
                 Unfinished = () => File.Exists(pending),
+                Drop = () => File.Delete(pending),
                 Check = () =>
                 {
                     foreach (string f in new[] { "ssbu.exe", "ssbu_game.dll" }) if (new FileInfo(Path.Combine(root, "build", f)) is not { Exists: true, Length: > 0 }) return "the game is not built";

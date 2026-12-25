@@ -279,6 +279,7 @@ namespace OpenSmash.Launcher
             else if (id is "fr:row" or "fr:tile") { _chosen = _card = Who(row!); _more = false; }
             else if (id == "fr:signin") { _h.SignIn(); }
             else if (id == "fr:fixsteam") Send("fixsteam");
+            else if (id == "fr:goback") Send("goback");
             else if (id == "fr:steamguide") _screen = "steamguide";
             else if (id == "fr:steamfile")
             {   // (the folder opens with the right file marked)

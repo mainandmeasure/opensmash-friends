@@ -1,0 +1,71 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * route\drop.c without a game: what opens the friends' drop-down, what its presses become, and what the game gets meanwhile. */
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+static void say(const char *t) { (void)t; }
+static struct { void (*log)(const char *); } api_ = {say}, *api = &api_;
+static int peek(uint64_t a, void *to, size_t n) { (void)a; (void)to; (void)n; return 0; }
+#include "../route/drop.c"
+static int bad;
+#define CHECK(c, t) do { int ok_ = !!(c); bad += !ok_; printf("%s %s\n", ok_ ? "ok  " : "FAIL", t); } while (0)
+static DropShared mem;
+static uint32_t now;
+static int fight, silent;
+static uint64_t x[6];
+static uint32_t go(uint64_t pad, uint32_t buttons, int across, int up, uint32_t ms) {   /* held for that long, read each frame; what the game gets at the end */
+    for (uint32_t end = now + ms; now < end; now += 16) {
+        x[0] = pad; x[1] = buttons; x[2] = (uint64_t)(int64_t)across; x[3] = (uint64_t)(int64_t)up; x[4] = x[5] = 0;
+        if (!silent) mem.there_at = (LONG)(now | 1);
+        drop_step(x, fight, now);
+    }
+    return (uint32_t)x[1];
+}
+static void fresh(void) { memset(&mem, 0, sizeof mem); memset(&drop, 0, sizeof drop); drop.shared = &mem; now = 100000; fight = silent = 0; mem.may = 1; go(1, 0, 0, 0, 32); }
+static int is_open(void) { return mem.open & 1; }
+static int last(void) { return mem.events ? mem.event[(mem.events - 1) % D_EVENTS] : 0; }
+static void opened(void) { fresh(); go(1, DB_MINUS, 0, 0, 64); go(1, 0, 0, 0, 64); }
+int main(void) {
+    fresh();
+    CHECK(go(1, DB_MINUS, 0, 0, 16) == 0 && is_open(), "- opens it, and the game does not get the press");
+    go(1, DB_MINUS, 0, 0, 1000);
+    CHECK(is_open() && !mem.events, "held on: it stays open, nothing is pressed");
+    go(1, 0, 0, 0, 32);
+    CHECK(go(1, DB_A, 0, 0, 64) == 0 && last() == DE_YES && mem.events == 1, "A is one yes, not the game's");
+    go(1, 0, 0, 0, 32); go(1, DB_B, 0, 0, 32); CHECK(last() == DE_BACK, "B");
+    go(1, 0, 0, 0, 32); go(1, DB_X, 0, 0, 32); CHECK(last() == DE_MORE, "X");
+    go(1, 0, 0, 0, 32); go(1, DB_L, 0, 0, 32); CHECK(last() == DE_PREV, "L");
+    go(1, 0, 0, 0, 32); go(1, DB_R, 0, 0, 32); CHECK(last() == DE_NEXT, "R");
+    go(1, 0, 0, 0, 32); LONG n = mem.events; go(1, DB_DOWN, 0, 0, 200);
+    CHECK(last() == DE_DOWN && mem.events == n + 1, "down: one step");
+    go(1, DB_DOWN, 0, 0, 800); CHECK(mem.events >= n + 4 && mem.events <= n + 7, "held: it goes on");
+    go(1, 0, 0, 0, 32); n = mem.events; go(1, 0, 0, 30000, 64);
+    CHECK(last() == DE_UP && mem.events == n + 1 && !x[3], "the stick is a way too, and not the game's");
+    go(1, 0, 0, 0, 32); go(1, 0, -30000, 2000, 64); CHECK(last() == DE_LEFT, "the stick to the left");
+    go(1, 0, 0, 0, 32); n = mem.events; go(1, 0, 5000, 5000, 200); CHECK(mem.events == n, "a stick that is not quite in its middle is nothing");
+    go(1, 0, 0, 0, 32);
+    CHECK(go(2, DB_A, 0, 0, 64) == DB_A && mem.events == n, "another controller is the game's");
+    go(1, DB_MINUS, 0, 0, 32); CHECK(!is_open(), "- closes it");
+    CHECK(go(1, DB_MINUS, 0, 0, 200) == 0 && !is_open(), "held on: neither the game nor a new opening gets it");
+    go(1, 0, 0, 0, 32); CHECK(go(1, DB_A, 0, 0, 32) == DB_A, "then the controller is the game's again");
+    opened(); mem.close++; go(1, DB_A, 0, 0, 32);
+    CHECK(!is_open(), "the companion closes it");
+    CHECK(go(1, DB_A, 0, 0, 100) == 0, "the press that did it does not reach the game");
+    opened(); n = mem.events; mem.pass = 1;
+    CHECK(go(1, DB_A, 0, 0, 400) == 0 && mem.events == n && is_open(), "the keyboard is there: neither the menu nor the game behind it gets a press");
+    now += D_IDLE_MS + 5000; go(1, 0, 0, 0, 32); CHECK(is_open(), "however long somebody writes");
+    mem.pass = 0; go(1, DB_A, 0, 0, 100); CHECK(mem.events == n, "what is still held as it goes is no press");
+    opened(); fight = 1; CHECK(go(1, 0, 0, 0, 32) == 0 && !is_open(), "a match begins: closed");
+    CHECK(go(1, DB_MINUS, 0, 0, 64) == DB_MINUS && !is_open(), "in a match - is the game's");
+    opened(); silent = 1; now += 4000; go(1, 0, 0, 0, 32); CHECK(!is_open(), "the companion is gone: closed");
+    CHECK(go(1, DB_MINUS, 0, 0, 64) == DB_MINUS && !is_open(), "and it does not open without it");
+    fresh(); mem.may = 0; CHECK(go(1, DB_MINUS, 0, 0, 64) == DB_MINUS && !is_open(), "on another screen - is the game's");
+    fresh(); CHECK(go(1, DB_L | DB_R | DB_MINUS, 0, 0, 64) == (DB_L | DB_R | DB_MINUS) && !is_open(), "with L and R it is something else of the game's");
+    fresh(); go(3, DB_MINUS, 0, 0, 64); CHECK(!is_open(), "held since before the controller was seen: nothing");
+    opened(); now += D_IDLE_MS + 100; go(1, 0, 0, 0, 16); CHECK(!is_open(), "left alone for two minutes: closed");
+    mem.sound = 2; CHECK(!strcmp(drop_sound(), "se_system_fixed") && !*drop_sound(), "a sound is played once");
+    mem.sound = 99; CHECK(!*drop_sound(), "an unknown one never");
+    puts(bad ? "SOMETHING FAILED" : "ALL PASS");
+    return bad != 0;
+}

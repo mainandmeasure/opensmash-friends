@@ -11,6 +11,8 @@
 # stopped half way could not be taken back, so nothing was built or started; 8 another OpenSmash folder uses Friends now. The reason is written out with -NoStart and -Check.
 param([switch]$NoStart, [switch]$Retry, [switch]$Check, [int]$Wait = 600)
 $ErrorActionPreference = 'Stop'
+# (started again by the companion, it inherits what the start before decided about OpenSmash's own update)
+if ($env:OSF_KEEP) { $env:OSF_KEEP = $null; $env:OSF_UPDATE_OK = $null; $env:OPENSMASH_FORCED_UPDATE = $null }
 # (started from PowerShell 7, Windows PowerShell inherits its module path and loses Get-FileHash)
 $env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\system32\WindowsPowerShell\v1.0\Modules"
 $addon = $PSScriptRoot
@@ -362,7 +364,22 @@ try {
             if ($lines.Count -ge 2 -and $lines[0] -match '^(back\|[^|]*\|)it is not built yet\.$' -and $lines[1].TrimEnd('\') -eq $addon.TrimEnd('\')) { [IO.File]::WriteAllText($result, $Matches[1] + $(if ($lacks -or -not $can) { "$lacks" -replace '\s+', ' ' }) + "`r`n$($lines[1])`r`n") }
         }
     } catch { Write-Log "the result was not written: $_" }
+    # OpenSmash's next version (core\Keep.cs): it goes in only when it was tried with Friends, and what does not work is taken back.
+    # (OSF_UPDATE_OK is empty then, and a variable that is empty is none: OSF_KEEP says that somebody looked)
+    $may = 'own'; $closed = -not (Get-Process OpenSmash, ssbu -ErrorAction SilentlyContinue)
+    if (-not $NoStart -and $can -and $closed) {
+        $held = Join-Path $root 'friends_good\state.json'
+        if ((Test-Path $held) -and (Get-Content $held -Raw) -match '"(To|Back)":"[^"]') { Say 'Finishing the OpenSmash update. It takes a minute.' 6 }
+        $may = "$(& $app --keep start --root $root --addon $addon | Select-Object -First 1)"
+        if ($may -ne 'hold') { Write-Log "OpenSmash's version: $may" }
+        if ($may -match '^(back|good|stuck) (.+)') { Say $Matches[2] 8 }
+    }
     try { $why = Update-Tab } catch { $why = "$_"; Write-Log "FAILED: $_" }
+    $s = if (Test-Path $stateFile) { Get-Content $stateFile -Raw | ConvertFrom-Json } else { $null }
+    if (-not $NoStart -and $can -and $closed -and $why -and $s -and $s.failed -eq $why) {   # (the tab does not fit this version: the one before comes back, if it is kept)
+        $may = "$(& $app --keep failed --why ($why -replace '["\\]', '') --root $root --addon $addon | Select-Object -First 1)"
+        if ($may -match '^back (.+)') { Write-Log "OpenSmash's version: $may"; Say $Matches[1] 8; try { $why = Update-Tab } catch { $why = "$_"; Write-Log "FAILED: $_" } }
+    }
 }
 finally { $one.ReleaseMutex(); if ($busy) { $busy.ReleaseMutex() } }
 if ($NoStart) {
@@ -384,6 +401,7 @@ if (Get-Process OpenSmash -ErrorAction SilentlyContinue) {   # (open already: it
     if ($p.WaitForExit(10000) -and $p.ExitCode -eq 3) { Say 'Friends is in use by another OpenSmash folder. Close that OpenSmash first, then open this one.' 15; exit 8 }
     return
 }
+if ($may -match '^go (\S+)') { $env:OSF_KEEP = '1'; $env:OSF_UPDATE_OK = $Matches[1] } elseif ($may -and $may -ne 'own') { $env:OSF_KEEP = '1'; $env:OSF_UPDATE_OK = ''; $env:OPENSMASH_FORCED_UPDATE = '0' }
 $env:OPENSMASH_FRIENDS_APP = $app; $env:OPENSMASH_FRIENDS_ROOT = $root; $env:OPENSMASH_FRIENDS_ADDON = $addon
 $say = ''
 if ($why) {

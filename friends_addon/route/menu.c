@@ -2,11 +2,10 @@
  * The friends in Smash's own menus. A native mod for OpenSmash's own mod switch (as route\route.c, built beside it).
  *
  * Smash's menus are Lua scripts that the game brings with it. Before each of them this runs menu.lua (our own, from this folder),
- * which gives "Shared Content" in the Online menu to the friends and shows their pages on the game's own Options screen. Nothing of
- * the game's files is changed or copied: a mod file would put its player into other lobbies.
+ * which walks into an arena, plays the game's own sounds and asks for its keyboard. The friends' drop-down is drawn by hud.c and
+ * read by drop.c. Nothing of the game's files is changed or copied: a mod file would put its player into other lobbies.
  *
- * What the pages say comes from the companion through shared memory; what was pressed goes back the same way. The game never waits
- * for it. Every address is checked by the code found there, and with anything else in the game nothing is hooked at all. */
+ * All of it is the companion's, through shared memory. The game never waits for it. Every address is checked by the code found there, and with anything else in the game nothing is hooked at all. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,16 +32,13 @@ typedef struct HookApi {
 #define RUN 0x710372d730ull        /* (lua_State, script, its size, its name, flag): a menu script's start */
 #define REQUIRE2 0x7103375640ull   /* UiScriptPlayer.require2, as Lua calls it: (lua_State) */
 #define LABEL 0x71037a4450ull      /* (messages, label): its text, UTF-16 */
-#define OPTIONS 0x7102367240ull    /* the Options scenes' start; [[x1+0xa8]+0x54]: which screen */
 #define JPEG 0x710377b8b0ull       /* (shared pointer, JPEG, its size, sRGB): a picture */
-#define PICTURE 0x7103779480ull    /* (pane, what holds the shared pointer at +8): shows it there */
-#define DRAW 0x710379e300ull       /* (picture pane, ...): it is drawn */
 #define PUSH 0x71038f4b20ull       /* lua_pushstring */
 static const struct { uint64_t at; uint32_t code[4]; } CODE[] = {
     {RUN, {0xa9bd57fc, 0xa9014ff4, 0xa9027bfd, 0x910083fd}},      {REQUIRE2, {0xb0008661, 0x9104d821, 0x17fffe66, 0}},
-    {LABEL, {0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd}},    {OPTIONS, {0xd10143ff, 0xa9015ff8, 0xa90257f6, 0xa9034ff4}},
-    {JPEG, {0xd10383ff, 0xf9004bf9, 0xa90a5ff8, 0xa90b57f6}},     {PICTURE, {0xf81d0ff5, 0xa9014ff4, 0xa9027bfd, 0x910083fd}},
-    {PUSH, {0xa9bc5ff8, 0xa90157f6, 0xa9024ff4, 0xa9037bfd}},     {DRAW, {0xa9bc5ff8, 0xa90157f6, 0xa9024ff4, 0xa9037bfd}},
+    {LABEL, {0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd}},
+    {JPEG, {0xd10383ff, 0xf9004bf9, 0xa90a5ff8, 0xa90b57f6}},
+    {PUSH, {0xa9bc5ff8, 0xa90157f6, 0xa9024ff4, 0xa9037bfd}},
 };
 
 /* Shared with the companion (companion\NativeMenu.cs): Local\osf_page_<process> */
@@ -52,17 +48,16 @@ typedef struct Shared {
     volatile LONG page_turn;   /* odd while the companion writes */
     volatile LONG page_size;
     volatile LONG pressed;     /* events written so far */
-    volatile LONG open_at;     /* a tick, said again each frame while a page of ours is on the screen */
+    LONG was;
     volatile LONG there_at;    /* the companion's own tick */
-    volatile LONG scene;       /* 0 another, 1 the main menu, 2 a page of ours */
-    LONG spare[9];
+    LONG spare[10];
     char event[EVENTS][EVENT];
     char page[PAGE];
 } Shared;
 
 static const HookApi *api;
 static Shared *shared;
-static HookOrig run_o, require_o, label_o, options_o, draw_o;
+static HookOrig run_o, require_o, label_o;
 static char *script;
 static size_t script_size;
 static char folder[MAX_PATH];
@@ -125,11 +120,6 @@ static void run(Ctx *c, void *user) {
     chunk(c, L, script, script_size, "menu.lua");
     inside--;
     run_o(c);
-    uint64_t r = c->x[0];
-    inside++;
-    chunk(c, L, "if osf then osf.after() end", 27, "after");
-    inside--;
-    c->x[0] = r;
     (void)user;
 }
 
@@ -159,109 +149,9 @@ static void label(Ctx *c, void *user) {
     (void)user;
 }
 
-/* ---- pictures: small JPEG files of the companion's, read by a thread of their own and kept while the game runs */
-
-enum { PICTURES = 160 };
-static struct { char path[300]; FILETIME of; void *data; DWORD size; uint64_t made[2], holder[2]; uint32_t at; volatile LONG state; } picture[PICTURES];   /* 1 asked 2 read 3 made 4 none */
-static volatile LONG pictures;
-static HANDLE wanted;
-static DWORD WINAPI reader(void *user) {
-    for (;;) {
-        WaitForSingleObject(wanted, INFINITE);
-        for (int i = 0; i < pictures; i++) {
-            if (picture[i].state != 1) continue;
-            wchar_t w[300];
-            MultiByteToWideChar(CP_UTF8, 0, picture[i].path, -1, w, 300);
-            HANDLE f = CreateFileW(w, GENERIC_READ, 7, NULL, OPEN_EXISTING, 0, NULL);
-            DWORD size = f == INVALID_HANDLE_VALUE ? 0 : GetFileSize(f, NULL), got = 0;
-            void *data = size > 100 && size < 400000 ? malloc(size) : NULL;
-            int ok = data && ReadFile(f, data, size, &got, NULL) && got == size && !memcmp(data, "\xff\xd8\xff", 3);
-            if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
-            if (!ok) free(data); else { picture[i].data = data; picture[i].size = size; }
-            InterlockedExchange(&picture[i].state, ok ? 2 : 4);
-        }
-    }
-    (void)user;
-}
-/* "" shown, "wait" not read yet, "none" */
-static const char *show_picture(Ctx *c, uint64_t pane, const char *path) {
-    int i = 0;
-    if (!pane || !path[0] || strlen(path) >= sizeof picture[0].path) return "none";
-    while (i < pictures && strcmp(picture[i].path, path)) i++;
-    if (i == pictures) {
-        if (i == PICTURES) return "none";
-        strcpy(picture[i].path, path);
-        picture[i].state = 1;
-        InterlockedIncrement(&pictures);
-        SetEvent(wanted);
-    }
-    LONG state = picture[i].state;
-    if (state == 4) {   /* (asked again at the next page: it can be there by then) */
-        if ((uint32_t)GetTickCount64() - picture[i].at > 2000) { picture[i].at = (uint32_t)GetTickCount64(); picture[i].state = 1; SetEvent(wanted); return "wait"; }
-        return "none";
-    }
-    if (state == 1) return "wait";
-    uint64_t keep[31];
-    memcpy(keep, c->x, sizeof keep);
-    if (state == 2) {
-        c->x[0] = (uint64_t)picture[i].made; c->x[1] = (uint64_t)picture[i].data; c->x[2] = picture[i].size; c->x[3] = 1;
-        api->call(c, JPEG);
-        picture[i].holder[1] = (uint64_t)picture[i].made;
-        picture[i].state = 3;   /* (the file's bytes stay: the game may still read them) */
-    }
-    c->x[0] = pane; c->x[1] = (uint64_t)picture[i].holder;
-    api->call(c, PICTURE);
-    memcpy(c->x, keep, sizeof keep);
-    return "";
-}
-
-/* The size of a text pane's letters, 1 its own: each new text is written in its size times what is at +0x250 (across, down), and
- * only then squeezed to its width. The space between its lines is at +0x22c (a tile's own: -48). The next text that is set has it. */
-static void font(uint64_t pane, float size) {
-    uint64_t p = 0, kind = 0;
-    float now[2], space;
-    if (!pane || !peek(pane + 8, &p, 8) || !peek(p + 0x10, &p, 8) || !peek(p, &kind, 8) || kind != 0x7105241320ull || !peek(p + 0x250, now, 8) || !peek(p + 0x22c, &space, 4)) return;
-    if (!(now[0] > 0.1f && now[0] < 4 && now[1] > 0.1f && now[1] < 4 && size > 0.1f && size < 2 && space <= 0 && space >= -48)) return;
-    now[0] = now[1] = size;
-    space = -44 * size;
-    memcpy((void *)(uintptr_t)(p + 0x250), now, 8);
-    memcpy((void *)(uintptr_t)(p + 0x22c), &space, 4);
-}
-
-/* The tiles tint their icons (dark until chosen), and their animation says so each frame. A photograph keeps its own colours:
- * they are said last, when the pane is drawn. A picture pane's material is at +0xd8, its black and white are at +8 and +12 there. */
-static struct { volatile uint64_t pane; volatile uint32_t until; } tinted[12];
-static int draw_id;           /* on only while a page of ours is there */
-static volatile LONG draw_on;
-static void tint(uint64_t pane) {
-    uint64_t p = 0, m = 0, kind = 0;
-    uint32_t now = (uint32_t)GetTickCount64();
-    int free_ = -1;
-    if (draw_id && !InterlockedExchange(&draw_on, 1)) api->enable(draw_id);
-    if (!pane || !peek(pane + 8, &p, 8) || !peek(p, &p, 8) || !peek(p, &kind, 8) || kind != 0x7105240748ull || !peek(p + 0xd8, &m, 8)
-        || !peek(m, &kind, 8) || kind != 0x7104f3f7a8ull) return;
-    for (int i = 0; i < 12; i++) {
-        if (tinted[i].pane == p) { tinted[i].until = now + 300; return; }
-        if (free_ < 0 && (int32_t)(tinted[i].until - now) < 0) free_ = i;
-    }
-    if (free_ >= 0) { tinted[free_].until = now + 300; tinted[free_].pane = p; }
-}
-
+#include "drop.c"
 #include "hud.c"
 #include "quick.c"
-
-static void draw(Ctx *c, void *user) {
-    for (int i = 0; i < 12; i++) if (tinted[i].pane == c->x[0]) {
-        static const uint32_t colours[2] = {0, 0xffffffffu};
-        uint64_t m = 0;
-        if ((int32_t)(tinted[i].until - (uint32_t)GetTickCount64()) > 0 && peek(c->x[0] + 0xd8, &m, 8)) memcpy((void *)(uintptr_t)(m + 8), colours, 8);
-        break;
-    }
-    draw_o(c);
-    (void)user;
-}
-
-/* ---- the console's own keyboard on the screen */
 
 static const char *keyboard(Ctx *c, const char *title, const char *before) {
     static uint8_t ask[0x600];
@@ -345,17 +235,18 @@ static void event(const char *text) {
     InterlockedIncrement(&shared->pressed);
 }
 
-/* the page when it is another than `turn`: its number, then itself */
-static const char *page(const char *turn) {
-    static char out[PAGE + 32], read[PAGE];
-    LONG before = shared->page_turn, size = shared->page_size;
-    if (!before || (before & 1) || atoi(turn) == before || size <= 0 || size >= PAGE) return "";
+/* a text the companion wants written with the game's keyboard: "title\x1fwhat is there already", said once; empty: not any more */
+static const char *wants(void) {
+    static LONG taken;
+    static char read[PAGE];
+    LONG turn = shared->page_turn, size = shared->page_size;
+    if (!turn || turn & 1 || turn == taken || size < 0 || size >= PAGE) return "";
     memcpy(read, shared->page, (size_t)size);
     MemoryBarrier();
-    if (shared->page_turn != before) return "";
+    if (shared->page_turn != turn) return "";
+    taken = turn;
     read[size] = 0;
-    snprintf(out, sizeof out, "%ld\n%s", before, read);
-    return out;
+    return read;
 }
 
 #ifdef OSF_DEV
@@ -373,15 +264,11 @@ static void require2(Ctx *c, void *user) {
     else if (!strcmp(op, "label")) r = say_as_label(a);
     else if (!strcmp(op, "event")) event(a);
     else if (!strcmp(op, "walk")) r = walk(a);
-    else if (!strcmp(op, "page")) { InterlockedExchange(&shared->open_at, (LONG)(GetTickCount64() | 1)); r = page(a); }
+    else if (!strcmp(op, "walkon")) { InterlockedExchange(&walk_ended, 0); InterlockedExchange(&walk_press, 0); }
+    else if (!strcmp(op, "wants")) r = wants();
+    else if (!strcmp(op, "sound")) r = drop_sound();
+    else if (!strcmp(op, "top")) { if (drop.shared) InterlockedExchange(&drop.shared->top, (LONG)((uint32_t)GetTickCount64() | 1)); }
     else if (!strcmp(op, "there")) r = shared->there_at && (uint32_t)GetTickCount64() - (uint32_t)shared->there_at < 5000 ? "1" : "";
-    else if (!strcmp(op, "scene")) {
-        InterlockedExchange(&shared->scene, atoi(a));
-        if (atoi(a) != 2 && InterlockedExchange(&draw_on, 0)) api->remove(draw_id);
-    }
-    else if (!strcmp(op, "picture")) r = show_picture(c, object_arg(L, 4), a);
-    else if (!strcmp(op, "font")) font(object_arg(L, 4), (float)atof(a));
-    else if (!strcmp(op, "tint")) tint(object_arg(L, 4));
     else if (!strcmp(op, "type")) r = keyboard(c, a, b);
     else if (!strcmp(op, "rename")) {   /* a label of the game's, and what it says now */
         int i = 0;
@@ -409,14 +296,6 @@ static void require2(Ctx *c, void *user) {
     c->x[1] = (uint64_t)r;
     api->call(c, PUSH);
     c->x[0] = 1;
-    (void)user;
-}
-
-/* a page of ours was asked for: the Options start on their first screen, whose tiles it uses */
-static void options(Ctx *c, void *user) {
-    uint64_t p = *(uint64_t *)(c->x[1] + 0xa8);
-    if (p && kept_at("page", 0)[0]) *(uint32_t *)(p + 0x54) = 0;
-    options_o(c);
     (void)user;
 }
 
@@ -521,21 +400,19 @@ __declspec(dllexport) void mod_init(const HookApi *a) {
     shared = map ? MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)) : NULL;
     if (!shared) return;
     memcpy(shared->mark, "OSP1", 4);
+    const char *me = getenv("SSBU_NET_NAME");
+    snprintf(arena_name, sizeof arena_name, "%.60s", me && *me ? me : "Friends");
     if (getenv("OSF_ARENA_MENU")) {
-        const char *way = getenv("OSF_ARENA_MENU"), *me = getenv("SSBU_NET_NAME");
+        const char *way = getenv("OSF_ARENA_MENU");
         strcpy(kept_at("arena", 1), "1");
         if (!strcmp(way, "host") || !strcmp(way, "join")) strcpy(kept_at("walk", 1), way);
-        snprintf(arena_name, sizeof arena_name, "%.60s", me && *me ? me : "Friends");
         SetEnvironmentVariableA("OSF_ARENA_MENU", NULL);
     }
-    wanted = CreateEventA(NULL, FALSE, FALSE, NULL);
-    CloseHandle(CreateThread(NULL, 0, reader, NULL, 0, NULL));
     int ok = a->install(RUN, run, NULL, &run_o) && a->install(REQUIRE2, require2, NULL, &require_o)
-          && a->install(LABEL, label, NULL, &label_o) && a->install(OPTIONS, options, NULL, &options_o);
-    draw_id = a->install(DRAW, draw, NULL, &draw_o);
-    if (draw_id) a->remove(draw_id);
+          && a->install(LABEL, label, NULL, &label_o);
+    drop_start();
     hud_start();
-    if (*kept_at("walk", 0)) a->install_name("_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE", show_keys, NULL, &show_keys_o);
+    a->install_name("_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE", show_keys, NULL, &show_keys_o);
     quick_start();
 #ifdef OSF_DEV
     CreateThread(NULL, 0, quick_try, NULL, 0, NULL);

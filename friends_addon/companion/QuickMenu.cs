@@ -216,7 +216,7 @@ namespace OpenSmash.Launcher
     sealed class QuickPanel
     {
         const int First = HudLink.Shared, Title = First, Row = First + 1, On = First + 7, Off = First + 8, Foot = First + 9, People = First + 10, NoMic = First + 11, Later = First + 12, Hint = First + 13, Name = First + 14, Mics = Name + QuickRows.Seen;
-        const int MicPictures = HudLink.Images - Mics;   // (more microphones than that: their pictures take turns)
+        const int MicPictures = HudLink.Quick - Mics;   // (more microphones than that: their pictures take turns)
         const float Wide = 620, X = 960 - Wide / 2, Top = 380, Step = 92, RowHigh = 84, High = 742, Middle = 76;
         readonly HudLink _link;
         readonly IQuickHost _host;
@@ -237,12 +237,12 @@ namespace OpenSmash.Launcher
         /// anybody asks for them, and none is made in a match.</summary>
         public bool Ready(List<HudSprite> to)
         {
-            if (_ready >= HudLink.Images - First) return false;
+            if (_ready >= HudLink.Quick - First) return false;
             long now = Environment.TickCount64;
             if (_ready == 0) { Pictures(_host.Quick, false); Need(Hint, "h" + _host.QuickButton, () => HintOf(_host.QuickButton)); }
-            while (_ready > 0 && _ready < HudLink.Images - First && _drawn[First + _ready] == null) _ready++;   // (nothing there to show)
+            while (_ready > 0 && _ready < HudLink.Quick - First && _drawn[First + _ready] == null) _ready++;   // (nothing there to show)
             if (now >= _next) { _ready++; _next = now + 700; }
-            to.Add(HudSprite.Still(First + Math.Clamp(_ready - 1, 0, HudLink.Images - First - 1), 0, 0, 8, 8, alpha: 0));   // (not seen)
+            to.Add(HudSprite.Still(First + Math.Clamp(_ready - 1, 0, HudLink.Quick - First - 1), 0, 0, 8, 8, alpha: 0));   // (not seen)
             return true;
         }
 
@@ -294,7 +294,7 @@ namespace OpenSmash.Launcher
         public void Holding(List<HudSprite> to, float held, int hold, bool match)
         {
             Pictures(_host.Quick, match);
-            if (!match) for (int i = First; i < HudLink.Images; i++) if (_drawn[i] != null && i != Hint) to.Add(HudSprite.Still(i, 0, 0, 8, 8, alpha: 0));   // (not seen: the game makes them now)
+            if (!match) for (int i = First; i < HudLink.Quick; i++) if (_drawn[i] != null && i != Hint) to.Add(HudSprite.Still(i, 0, 0, 8, 8, alpha: 0));   // (not seen: the game makes them now)
             if (held * hold < 400) return;
             float done = Math.Clamp((held * hold - 400) / Math.Max(1, hold - 500), 0, 1);
             Pill(to, 1);

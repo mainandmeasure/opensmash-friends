@@ -17,6 +17,7 @@ namespace OpenSmash.Launcher
         {
             string Arg(string name) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : ""; }
             if (args.Length == 1 && args[0] == SteamNow.Word) return SteamNow.Say();   // (a moment's errand of the one that runs)
+            if (args.Contains("--keep")) return KeepNow.Errand(Arg("--root"), Arg("--addon"), Arg("--keep"), Arg("--why"));   // (friends.ps1, before the launcher opens)
             if (args.Contains("--check")) return Check();   // (before the mutex: a running companion does not matter)
             if (!args.Contains("--quit") && SteamShow.StepOut(args)) return 0;
             using var one = new Mutex(false, "Local\\" + FriendsPlace.Name);
@@ -141,9 +142,9 @@ namespace OpenSmash.Launcher
                 _ = Task.Run(() => Sounds.MakeKart(_root, _addon, FriendsPlace.Folder, exe));
             };
             _kartTimer.Start();
-            _gameMenu = new NativeMenu(this, FriendsPlace.Folder);
+            _gameMenu = new NativeMenu(this);
             if (!Quiet) _discord = new DiscordSwitch(new DiscordButton(), Path.Combine(FriendsPlace.Folder, "discordbutton.txt"));
-            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
+            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
             _front.Tick += (s, e) => Front();
             if (!Quiet) { _front.Start(); _switched = (_, _, _, _, _, _, _) => Front(); _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
@@ -307,6 +308,21 @@ namespace OpenSmash.Launcher
             return _engine.Talk.Chat(friend).TakeLast(3).Select(l => (l.Mine ? "" : friend, l.Text)).ToList();
         }
 
+        public (string From, string Text, DateTime At) Last(string friend) => _engine.Talk.Chat(friend).LastOrDefault() is { } l ? (l.Mine ? "" : friend, l.Text, l.At) : ("", "", default);
+        void IGameMenuHost.Mic(bool on) => ((IQuickHost)this).QuickMic(on);
+        // a friend's picture for the game's menu
+        Bitmap? Face(string picture, bool dim, int side)
+        {
+            var b = new Bitmap(side, side, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(b);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var letter = Theme.Body(side / 2f, true);
+            using (var back = new SolidBrush(Color.FromArgb(54, 60, 72))) g.FillRectangle(back, 0, 0, side, side);
+            Avatar.Draw(g, picture, "", _root, 0, 0, side, true, Color.Transparent, letter, c => c);
+            if (dim) { using var grey = new SolidBrush(Color.FromArgb(120, 200, 202, 208)); g.FillRectangle(grey, 0, 0, side, side); }
+            return b;
+        }
+
         /// <summary>other devices, or the same with what Voice.Tuned says now</summary>
         public void Choose(string mic, string speakers)
         {
@@ -323,6 +339,7 @@ namespace OpenSmash.Launcher
             TellPort();
             Run(LookAtSteam(false));
             Run(LookAtGames());
+            Run(TendKeep());
             if (!_engine.Data.Sound) Chime.Stop();
             if (_tidy && _window == null) { _tidy = false; GC.Collect(2, GCCollectionMode.Aggressive, true, true); }   // (Steam's and the game's files were read: their memory goes back)
             if (_engine.Net.Result == "checking" && !_checking) Run(Check());
@@ -733,6 +750,29 @@ namespace OpenSmash.Launcher
             });
             if (news.Count == 0) return;
             Card("gamenews", news.Count == 1 ? news[0].Name : news.Count + " games", news.Count == 1 ? "has an update" : "have updates", news.Count == 1 ? "Version " + news[0].Newer.TrimStart('v') + " is out" : string.Join(", ", news.Select(g => g.Name)), "SHOW", "LATER", Sounds.Info, 12, word => { if (word is "open" or "yes") OpenLauncher(); });
+        }
+
+        // ---- OpenSmash's next version (KeepNow.cs)
+
+        KeepNow? _keep;
+        KeepNow Keep { get { if (_keep == null) { _keep = new KeepNow(_root, _addon); _keep.Read(); } return _keep; } }
+        public (string Why, string Says, string Back) Kept => (Keep.Why, Keep.Says, Keep.Back);
+        async Task TendKeep()
+        {
+            if (Quiet && Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_KEEP") != "1" || GameChat.Smash() != 0) return;
+            string word = await Keep.Tend(_server.Clients.Any(c => c.IsLauncher && c.Busy) || _engine.View().Playing);
+            if (word == "again") { await Keep.Reopen(); return; }
+            if (word.Length == 0) return;
+            Changed();
+            string to = word.Split(' ')[1];
+            if (word.StartsWith("ready ")) Card("keep", "OpenSmash " + to, "is ready", "It was checked with Friends. Your saves stay", "UPDATE", "LATER", Sounds.Info, 20, w => { if (w == "yes") KeepReopen(false); else if (w == "open") ShowFriends(); });
+            else Card("keep", "OpenSmash " + to, "is out", "It goes in once it is checked with Friends. You can go on playing", "OK", "", Sounds.Info, 12, w => { if (w == "open") ShowFriends(); });
+        }
+        public void KeepReopen(bool back) => Run(KeepAgain(back));
+        async Task KeepAgain(bool back)
+        {
+            if (back && !Keep.GoBack()) { _engine.Message = "There is no version to go back to."; Changed(); return; }
+            if (!await Keep.Reopen()) { _engine.Message = "The launcher did not close. Close it and open it again."; Changed(); }
         }
 
         // ---- Smash in the Steam library

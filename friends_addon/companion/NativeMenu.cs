@@ -563,8 +563,8 @@ namespace OpenSmash.Launcher
                 case "under": case "side": case "cup": PlanTiles(tiles); break;
                 case "arena":
                 {
-                    int online = v.Friends.Count(f => f.Up && !f.Pending), unread = v.Friends.Sum(f => f.Unread);
-                    Add("friends", "Invite Friends", online == 0 ? "nobody is online" : online + " online", "", ">", () => Go("invite"));
+                    int online = v.Friends.Count(f => f.Up && !f.Pending && !IsHere(f.Name)), unread = v.Friends.Sum(f => f.Unread);
+                    Add("friends", "Invite Friends", online > 0 ? online + " online" : v.Friends.Any(f => f.Up && !f.Pending) ? "Everybody online is here" : "nobody is online", "", ">", () => Go("invite"));
                     if (Tv is { } tv) Add("tv", "TV Remote", tv.Place == TvPlace.Off ? "Off" : tv.Channel.Name, "", ">", () => Go("tv"));
                     ArenaTiles(tiles);
                     PlanTiles(tiles);
@@ -598,8 +598,8 @@ namespace OpenSmash.Launcher
 
                 case "invite":
                     _sub = AtMenu ? "Your arena opens, and they come in" : "They come into this arena";
-                    foreach (var f in v.Friends.Where(f => f.Up && !f.Pending)) Person("i" + f.Name, f, Short(f), "", "Invite", () => Invite(f.Name));
-                    if (tiles.Count == 0) Nothing("Nobody is online", "Try again later");
+                    foreach (var f in v.Friends.Where(f => f.Up && !f.Pending && (AtMenu || !IsHere(f.Name)))) Person("i" + f.Name, f, Short(f), "", "Invite", () => Invite(f.Name));
+                    if (tiles.Count == 0) { if (!AtMenu && v.Friends.Any(f => f.Up && !f.Pending)) Nothing("Everybody online is here", ""); else Nothing("Nobody is online", "Try again later"); }
                     break;
 
                 case "add":

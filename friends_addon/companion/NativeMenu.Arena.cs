@@ -7,6 +7,7 @@ namespace OpenSmash.Launcher
     sealed partial class NativeMenu
     {
         ArenaRoom? Room => _host.ArenaEngine?.ArenaState;
+        bool IsHere(string name) => Room?.People.Contains(name) == true;
         int _seconds;
         long _refresh;
         internal bool ArenaTick(int game, int phase, bool back)

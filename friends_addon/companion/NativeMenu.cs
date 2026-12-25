@@ -565,11 +565,11 @@ namespace OpenSmash.Launcher
                 {
                     int online = v.Friends.Count(f => f.Up && !f.Pending), unread = v.Friends.Sum(f => f.Unread);
                     Add("friends", "Invite Friends", online == 0 ? "nobody is online" : online + " online", "", ">", () => Go("invite"));
+                    if (Tv is { } tv) Add("tv", "TV Remote", tv.Place == TvPlace.Off ? "Off" : tv.Channel.Name, "", ">", () => Go("tv"));
                     ArenaTiles(tiles);
                     PlanTiles(tiles);
                     Add("inbox", "Messages", unread == 0 ? "" : unread + " new", "", ">", () => Go("inbox"));
                     if (_host.Muted is { } muted) Add("mic", "My Mic", "", "Your friends in the voice chat hear you", muted ? "Off" : "On", () => _host.Mic(muted));
-                    if (Tv is { } tv) Add("tv", "TV Remote", tv.Place == TvPlace.Off ? "Off" : tv.Channel.Name, "", ">", () => Go("tv"));
                     Add("settings", "Settings & Controls", "", "", ">", () => Go("settings"));
                     LeaveTile(tiles);
                     break;

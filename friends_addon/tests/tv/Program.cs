@@ -204,7 +204,12 @@ static class Program
         Press("tvoff"); Go(700); Check(!tv.On && pages[1].Gone && menu.Tiles.Any(t => t.Key == "tvon"), "off: nothing of it runs");
         tv.Heard("P2", new TvState(tv.Show.Now.Number + 1, A, 0, true, Array.Empty<string>()).Text); Go(300); Check(pages.Count == 2 && !tv.On, "off stays off, whatever a friend plays");
         Press("tvon"); var own = new Colour { Newest = Colour.Of(1280, 720, 1, 9, 9, 9) }; tv.Add(own); tv.Tune(own); Go(700); Check(own.Starts > 0 && Pixel(v, v.ReadInt32(20) - 1, 9, 9) == 0xff090909 && own.Volume == 50, "another builder's channel plugs in");
+        tv.Tune(tv.Scores); ITvSource? fight = own; tv.Fight = () => fight; Go(400); Check(tv.Channel == own, "a friend fights: it comes on by itself where the scoreboard was");
+        fight = null; Go(400); Check(tv.Channel == tv.Scores, "it is over: the scoreboard again");
+        fight = own; Go(400); tv.Tune(tv.Scores); Go(600); Check(tv.Channel == tv.Scores, "who put the scoreboard back keeps it for that match"); fight = null; Go(400); tv.Tune(own);
         tv.Remove(own); Check(own.Stops > 0 && tv.Channel == tv.Scores, "and out");
+        tv.Heard("P2", "2 4"); tv.Heard("P2", "2 1"); foreach (string bad in new[] { "2 ", "2 -1", "2 9999", "2 x" }) tv.Heard("P3", bad); Check(tv.Scores.Wins["P2"] == 4 && !tv.Scores.Wins.ContainsKey("P3"), "a friend says how often they won: never fewer, and nothing odd");
+        tv.Me = () => "P1"; tv.Scores.Told("P1", 2); told.Clear(); Go(700); Check(told.Count(t => t == "2 2") == 1, "one's own wins are told, once");
         tv.Step(0, false, 0); Check(!tv.On && tv.Show.Now.Id == "", "the game ended: all of it");
         var n = Tv.Noise(.5f); int top = 0; for (int i = 44; i < n.Length; i += 2) top = Math.Max(top, Math.Abs((int)BitConverter.ToInt16(n, i))); Check(n.Length == 44 + 22050 * 420 / 1000 * 2 && top is > 500 and < 9000, "the static's sound is a quiet one: " + top);
     }

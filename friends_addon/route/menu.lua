@@ -186,6 +186,7 @@ function osf.walk()
   elseif panel == "search" then w.answers = answers press("A")
   elseif panel == "search_list" then
     if answers == w.answers then return end
+    if not w.answers then w.answers = answers press("X") return end   -- (begun on this very screen: its list is from before)
     if shown == 1 and not w.took then if now - w.since > 1000 and now - w.pressed > 1000 then w.took = true press("A") end
     elseif shown == 1 then   -- (an arena that opened this moment is in the answer, but not on the screen yet: once more)
       if now - w.pressed > 2500 then w.took = nil w.answers = answers press("X") end

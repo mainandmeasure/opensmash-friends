@@ -152,6 +152,8 @@ namespace OpenSmash.Launcher
             _share = new ArenaShare(() => _engine.Video, () => GameId.Windows(_gameMenu?.Game ?? 0).FirstOrDefault(), Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_DIR") is { Length: > 0 } test ? Path.Combine(test, "clips") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "OpenSmash Friends")) { ShareMatch = _engine.Data.ShareMatch, Voice = () => _engine.Group, Quiet = Quiet, Showing = () => _gameMenu.Tv.Showing };
             _share.Changed = () => _home.Post(_ => { _engine.SetShareMatch(_share.ShareMatch); Changed(); }, null);
             foreach (var c in _share.Channels) _gameMenu.Tv.Add(c);
+            _gameMenu.Tv.Me = MyRow;
+            _gameMenu.Tv.Fight = () => _share.Fight;
             _gameMenu.Share = _share;
             if (!Quiet) _discord = new DiscordSwitch(new DiscordButton(), Path.Combine(FriendsPlace.Folder, "discordbutton.txt"));
             _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Tv = _gameMenu.Tv, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
@@ -168,6 +170,7 @@ namespace OpenSmash.Launcher
 
         // OpenSmash's own launcher came up: it goes, and ours opens
         bool _swaps;
+        bool _openLater;   // the old launcher is closed, and ours waits until the game that began meanwhile is over
         async Task Swap(int old, bool atWork = false)
         {
             if (_swaps || GameChat.Smash() != 0 || OurGames.Others() || !OldLauncher.Ours(_addon) || !atWork && _engine.NoTab.Length > 0 && !OwnUpdate) return;   // (no launcher with Friends on this PC: this one is wanted)
@@ -182,7 +185,7 @@ namespace OpenSmash.Launcher
                 return;
             }
             _swaps = true;
-            try { if (await OldLauncher.Close(old, atWork)) OpenLauncher(); }
+            try { if (await OldLauncher.Close(old, atWork)) { if (OurGames.Any()) _openLater = true; else OpenLauncher(); } }   // (closing takes some seconds: a game may have begun meanwhile)
             finally { _swaps = false; }
         }
 
@@ -383,6 +386,7 @@ namespace OpenSmash.Launcher
             TellPort();
             _gameIcon.Look();
             if (OwnUpdate) TendUpdate();
+            if (_openLater && !_swaps && !OurGames.Any()) { _openLater = false; if (!LauncherRuns()) OpenLauncher(); }
             else { _updates = default; if (OldLauncher.Running(_root, _addon) is { Count: > 0 } old) Run(Swap(old[0])); }   // (one that did not come to the front)
             if (_steamFix.State == "restart") Run(SteamAlone());
             Run(LookAtSteam(false));
@@ -1058,7 +1062,8 @@ namespace OpenSmash.Launcher
         }
 
         // who each fighter is, for the TV's scoreboard
-        Dictionary<int, string> TvSeats() { var all = _engine.Group?.SlotNames() ?? new(); if (_voice?.Scene.Local is >= 0 and var me) all[me] = View.MyName.Length > 0 ? View.MyName : "You"; return all; }
+        Dictionary<int, string> TvSeats() { var all = _engine.Group?.SlotNames() ?? new(); if (_voice?.Scene.Local is >= 0 and var me) all[me] = MyRow(); return all; }
+        string MyRow() => View.MyName.Length > 0 ? View.MyName : "You";
         ArenaShare? _share;   // the arena TV's pictures from and to friends
         Near.Scene CurrentScene()
         {

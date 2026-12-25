@@ -24,6 +24,7 @@ namespace OpenSmash.Launcher
         readonly Func<(uint Arena, Near.Scene Scene, IReadOnlyDictionary<int, string> Names)> _who;
         readonly Func<string> _clipboard;
         readonly bool _quiet;
+        readonly Action<string> _tell;
         readonly AutoResetEvent _wake = new(false);
         readonly TvYouTube _tube;
         TvSprite[] _sprites = Array.Empty<TvSprite>();
@@ -53,7 +54,7 @@ namespace OpenSmash.Launcher
         /// <param name="page">opens the unseen browser with that page: null when this build has none</param>
         public Tv(bool quiet, Action<string> tell, Func<string> clipboard, Func<(uint, Near.Scene, IReadOnlyDictionary<int, string>)> who, Func<string, Func<int>, Action<string>, ITvPage?> page, Func<long>? clock = null)
         {
-            (_quiet, _clipboard, _who) = (quiet, clipboard, who);
+            (_quiet, _clipboard, _who, _tell) = (quiet, clipboard, who, tell);
             Show = new TvShow(tell, clock);
             _tube = new TvYouTube(Show, heard => page(TvYouTube.Page, () => _link.Told.EveryMs, heard));
             _channels.Add(Scores); _channels.Add(_tube);
@@ -70,11 +71,25 @@ namespace OpenSmash.Launcher
         public void Tune(ITvSource to)
         {
             if (to == Channel || !_channels.Contains(to)) return;
+            _byItself = false;
             Channel.Stop();
             Channel = to;
             Hear();
             if (_on) { Static(); to.Start(); }
             Changed();
+        }
+        /// <summary>a friend's match that can be watched now: it comes on by itself where the scoreboard was, and goes when it is over</summary>
+        public Func<ITvSource?> Fight { get; set; } = () => null;
+        /// <summary>the player's own name on the scoreboard</summary>
+        public Func<string> Me { get; set; } = () => "";
+        int _said; long _saidAt;
+        ITvSource? _fight; bool _byItself;
+        void LookToFight()
+        {
+            var now = Fight();
+            if (now != null && _fight == null && Channel == Scores && Place != TvPlace.Off) { Tune(now); _byItself = true; }
+            else if (now == null && _byItself) { _byItself = false; if (Channel == _fight) Tune(Scores); }
+            _fight = now ?? (_byItself ? _fight : null);
         }
         public void Next() => Tune(_channels[(_channels.IndexOf(Channel) + 1) % _channels.Count]);
 
@@ -109,6 +124,7 @@ namespace OpenSmash.Launcher
         /// <summary>a friend in this arena said something about it</summary>
         public void Heard(string friend, string text)
         {
+            if (text.StartsWith("2 ", StringComparison.Ordinal)) { if (text.Length is 3 or 4 or 5 && int.TryParse(text.AsSpan(2), System.Globalization.NumberStyles.None, null, out int wins)) Scores.Told(friend, wins); return; }
             if (!_there) return;
             string before = Show.Now.Id;
             Show.Hear(friend, text);
@@ -140,6 +156,8 @@ namespace OpenSmash.Launcher
             if (now < _tick) return;
             _tick = now + 250;
             Show.Tick();
+            if (_there && Me() is { Length: > 0 } me && Scores.Wins.GetValueOrDefault(me) is > 0 and < 1000 and var wins && (wins != _said || now - _saidAt >= 10000)) { (_said, _saidAt) = (wins, now); _tell("2 " + wins); }
+            if (_on) LookToFight();
             if (_on && Channel == _tube && Place != TvPlace.Off) _tube.Tick();
         }
 
@@ -161,6 +179,8 @@ namespace OpenSmash.Launcher
         void Leave()
         {
             _on = false; _runs = false;
+            if (_byItself) { _byItself = false; Channel.Stop(); Channel = Scores; }
+            _fight = null;
             _link.On(false);
             _wake.Set();
             _pump?.Join(500);

@@ -24,6 +24,9 @@ static class ArenaAudioTests
         wav.SetLength(wav.Length - 1); wav.Position = 0;
         check(ArenaSounds.Wave(wav).Length == 0, "truncated song refused");
         Near.Scene Scene(int a, int b) => new(0, 3, 0, 0, [], false, null, [(byte)a, (byte)b, 255, 255, 255, 255, 255, 255]);
+        var seats = new Near.Scene(2, 6, 6, 4, [0, 0, 11, 12, 21, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], true, null, [255, 3, 2, 255, 255, 255, 255, 255]).Packed();
+        check(seats is { Local: 1, Present: 3, Positioned: 3, Silent: 2 } && seats.XY[0] == 11 && seats.XY[3] == 22 && seats.StocksOf(0) == 3 && seats.StocksOf(1) == 2, "seats 1 and 2 fight: places 0 and 1");
+        check(new Near.Scene(-1, 6, 0, 0, []).Packed() is { Local: -1, Present: 3 } && Scene(1, 1).Packed().Local == 0, "a watcher, and places without a gap");
         var finish = new ArenaFinish();
         finish.Look(Scene(1, 0), 2);
         check(!finish.Won, "no win from an isolated frame");

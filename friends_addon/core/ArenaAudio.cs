@@ -219,7 +219,7 @@ namespace OpenSmash.FriendsCore
             {
                 if (_finish == null) { g.BeginFight(); _finish = new(); }
                 var scene = g.Scene;
-                _finish.Look(scene, _lobbyLog.Players > 0 ? _lobbyLog.Players : System.Numerics.BitOperations.PopCount((uint)scene.Present));
+                _finish.Look(scene, Fighters.Players > 0 ? Fighters.Players : System.Numerics.BitOperations.PopCount((uint)scene.Present));
                 return;
             }
             if (phase == 1) _finish = null;

@@ -27,6 +27,8 @@ namespace OpenSmash.Launcher
         public void Start() { _on = true; if (_stale) Draw(); }
         public void Stop() => _on = false;
         public IReadOnlyDictionary<string, int> Wins => _wins;
+        /// <summary>a friend says how often they won in this arena: who only watched has it from them. It never goes down</summary>
+        public void Told(string friend, int wins) { if (wins is >= 0 and <= 999 && (!_wins.TryGetValue(friend, out int was) || wins > was)) { _wins[friend] = wins; Changed(); } }
 
         /// <param name="phase">0 no match, 1 it is about to begin, 2 the fight, 3 it is over</param>
         /// <param name="names">who each fighter is, as far as it is known</param>

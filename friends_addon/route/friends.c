@@ -237,10 +237,11 @@ static size_t host_at(const unsigned char *d, size_t n) {
 }
 
 /* The answer to 52, and the same as an answer to 51 with the friends' arenas only: how long that is, 0 when it is not understood */
+static int cut_arenas;   /* how many arenas those are: friends in the same one count once */
 static size_t cut_answer(const unsigned char *d, size_t n, const Known *who, int whos, unsigned char *to, size_t room, int *kept) {
     uint32_t sessions, length;
     size_t at = 4, end = 4;
-    *kept = 0;
+    *kept = cut_arenas = 0;
     if (n < 4 || room < 4) return 0;
     memcpy(&sessions, d, 4);
     for (uint32_t i = 0; i < sessions; i++) {
@@ -253,6 +254,7 @@ static size_t cut_answer(const unsigned char *d, size_t n, const Known *who, int
         if (!(k = part(d + at, n - at, &length))) return 0;
         size_t contents = at + 5, host = host_at(d + contents, length);
         at += k;
+        int before = *kept;
         for (int w = 0; w < whos; w++) {
             if (who[w].arena != gathering) continue;   /* (two friends in one arena: an entry for each) */
             uint32_t whole = (uint32_t)(8 + at - from);
@@ -262,6 +264,7 @@ static size_t cut_answer(const unsigned char *d, size_t n, const Known *who, int
             end += 5 + (size_t)whole;
             ++*kept;
         }
+        cut_arenas += *kept != before;
     }
     memcpy(to, kept, 4);
     return end;
@@ -296,7 +299,7 @@ static void read_arenas(Ctx *c, void *user) {
     b[2] = where; b[3] = end; b[5] = begin; m[3] = end;
     free(to);
     free(who);
-    osf_shown(kept);
+    osf_shown(kept ? cut_arenas : 0);
     char t[40]; snprintf(t, sizeof t, "%d", kept); say("friends' arenas shown: ", t);
 }
 

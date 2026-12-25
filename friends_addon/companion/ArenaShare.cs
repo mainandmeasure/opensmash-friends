@@ -56,6 +56,8 @@ namespace OpenSmash.Launcher
         /// <summary>something the remote shows is another now</summary>
         public Action Changed { get; set; } = () => { };
         /// <summary>Live Match, Screen Share, Instant Replay, Highlights: for Tv.Add</summary>
+        /// <summary>the live match's channel, while a friend here fights and shows it</summary>
+        public ITvSource? Fight => _line()?.Offers().Any(o => o.Kind == VideoKind.Match) == true ? _live : null;
         public ITvSource[] Channels => new ITvSource[] { _live, _screen, _replay, _highlights };
         /// <summary>the friends see this player's matches (kept in the settings by whoever sets it)</summary>
         public bool ShareMatch { get => _shareMatch; set => _shareMatch = value; }

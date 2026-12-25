@@ -133,7 +133,7 @@ namespace OpenSmash.FriendsCore
             long now = Environment.TickCount64;
             if (phase == 2)
             {
-                int slot = _lobbyLog.Local, players = _lobbyLog.Players;
+                var (slot, players) = Fighters;
                 if (_fightAt == 0) _fightAt = now;
                 if (slot < 0 || slot >= players || players is < 2 or > 8 || now - _fightAt < 2000) return;   // (a watcher; or the log still says the last fight)
                 if (!_myFight) { _myFight = true; plan.Fight(); }

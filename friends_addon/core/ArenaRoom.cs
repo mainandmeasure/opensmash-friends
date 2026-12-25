@@ -245,9 +245,9 @@ namespace OpenSmash.FriendsCore
             ArenaAudio(phase, back, room);
             if (phase == 2)
             {
-                int players = _lobbyLog.Players;
+                var (slot, players) = Fighters;
                 if (players == 0 && Group is { } group) players = System.Numerics.BitOperations.PopCount((uint)group.Scene.Present);
-                room.Fight(_lobbyLog.Local, players);
+                room.Fight(slot, players);
             }
             else if (phase == 0 && back && room.PendingFight) room.Returned(Group?.Seats());
             room.Tick();

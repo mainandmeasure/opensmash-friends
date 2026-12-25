@@ -113,6 +113,7 @@ namespace OpenSmash.FriendsCore
             }
             RefreshArena(game);
             KeepArena(game);
+            RefreshPlan(game);
             foreach (string old in _rooms.Where(a => DateTime.UtcNow - a.Value.At > ArenaFor || !Data.List.Any(f => f.Code == a.Key)).Select(a => a.Key).ToList()) _rooms.Remove(old);
             if (game != 0)
                 SmashList.Write(game, SmashList.Text(Data.Sorted().Where(f => !Data.IsBlocked(f.Name) && !Data.BlockedAddress(f.Code)).Select(f =>

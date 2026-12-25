@@ -371,7 +371,9 @@ static void hud_pad(Ctx *c, void *user) {   /* (only while something is asked, b
     walk_pad(c);
     if (drop.shared && !walk_holds()) {
         AcquireSRWLockExclusive(&drop_lock);
+        uint32_t slot = 1;
         drop_step(c->x, hud && hud->phase, (uint32_t)GetTickCount64());
+        if (press_.want && peek(c->x[0] + 8, &slot, 4)) press_step(c->x, slot, !hud || hud->phase || drop.owner, (uint32_t)GetTickCount64());
         ReleaseSRWLockExclusive(&drop_lock);
     }
     LONG bit = hud ? hud->asks : 0;
@@ -393,6 +395,7 @@ static DWORD WINAPI hud_watch(void *user) {
         int phase = hud_phase(hud->phase);
         drop_scene();
         mouse_watch();
+        if (drop.shared) press_look(&shared->page_turn, &shared->page_size, shared->page, drop.shared->scene, (uint32_t)GetTickCount64());
         none = phase ? 0 : none + 1;
         if (none && none < 4) phase = hud->phase;   /* (one look that failed is not the end of a match) */
         if (phase != hud->phase) { hud->phase_at = (LONG)((uint32_t)GetTickCount64() | 1); InterlockedExchange(&hud->phase, phase); }

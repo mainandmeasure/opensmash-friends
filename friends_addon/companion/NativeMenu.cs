@@ -222,6 +222,7 @@ namespace OpenSmash.Launcher
         {
             if (!Open || Typing) return true;
             if (Page == "vote" && key == DropKey.Back) { Room?.Vote(false); return false; }
+            if (Page == "side" && key == DropKey.Back) { Plan?.AnswerSide(false); return false; }
             var free = Enumerable.Range(0, _tiles.Count).Where(i => _tiles[i].Look != TileLook.Said).ToList();
             int at = free.IndexOf(Chosen);
             var t = at >= 0 ? _tiles[Chosen] : null;
@@ -287,6 +288,7 @@ namespace OpenSmash.Launcher
             else if (e[0] == "close")
             {
                 if (Page == "vote") Room?.Vote(false);
+                if (Page == "side") Plan?.AnswerSide(false);
                 _tiles.Clear();
                 _path.Clear();
                 if (_type != null) _link.Ask("");
@@ -349,7 +351,7 @@ namespace OpenSmash.Launcher
             {
                 "sounds" => "Soundboard", "song" => "Victory Song",
                 "people" => "Player List", "ear" => Page[4..],
-                "vote" => "Rematch?", "rules" => "Rematch",
+                "vote" => "Rematch?", "rules" => "Rematch", "under" => "Undercard", "side" => "Side Match?", "cup" => "Tournament",
                 "setup" => "My Setup",
                 "friend" or "player" or "chat" => Page[(Page.IndexOf(':') + 1)..],
                 "add" => "Add a Friend", "steam" => "Steam Friends", "settings" => "Settings", "blocked" => "Blocked", "new" => "New Message", "recents" => "Recents", "inbox" => "Inbox", "invite" => "Invite Friends", "myarena" => "My Arena", "join" => "Join Friends", "arena" => "Arena Menu", "tv" => "TV Remote", _ => "Friends",
@@ -558,11 +560,13 @@ namespace OpenSmash.Launcher
                 }
 
                 case "sounds": case "song": case "people": case "ear": case "vote": case "rules": ArenaTiles(tiles); break;
+                case "under": case "side": case "cup": PlanTiles(tiles); break;
                 case "arena":
                 {
                     int online = v.Friends.Count(f => f.Up && !f.Pending), unread = v.Friends.Sum(f => f.Unread);
                     Add("friends", "Invite Friends", online == 0 ? "nobody is online" : online + " online", "", ">", () => Go("invite"));
                     ArenaTiles(tiles);
+                    PlanTiles(tiles);
                     Add("inbox", "Messages", unread == 0 ? "" : unread + " new", "", ">", () => Go("inbox"));
                     if (_host.Muted is { } muted) Add("mic", "My Mic", "", "Your friends in the voice chat hear you", muted ? "Off" : "On", () => _host.Mic(muted));
                     if (Tv is { } tv) Add("tv", "TV Remote", tv.Place == TvPlace.Off ? "Off" : tv.Channel.Name, "", ">", () => Go("tv"));
@@ -583,6 +587,7 @@ namespace OpenSmash.Launcher
                     Add("friends", "Join Friends", open > 0 ? open + (open == 1 ? " is" : " are") + " in an arena" : up > 0 ? up + " online" : "nobody is online", "", ">", () => Go("join"));
                     Add("ask", "Invite Friends", "They get Join, your arena opens", "", ">", () => Go("invite"));
                     tiles.Add(ReplaysRow());
+                    Add("cup", "Tournament", "Bracket with your friends", "", ">", () => Go("cup"));
                     Add("vault", "Vault", "Records and music", "The game's own Vault", "Open", () => { _link.Ask("vault"); Leave?.Invoke(); });
                     break;
                 }

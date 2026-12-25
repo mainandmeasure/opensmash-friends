@@ -12,6 +12,9 @@ function osf.set(k, v) ask("osf", "set", k, tostring(v)) end
 function osf.label(t) return ask("osf", "label", t) end
 function osf.event(...) ask("osf", "event", table.concat({...}, "\31")) end
 
+-- the ways to somewhere else than an arena, by the game's own names
+local AWAY = {training = "SEQUENCE_OTHER_TRAINING", bracket = "SEQUENCE_MELEE_TOURNAMENT"}
+
 local dev = osf.get("dev") ~= ""   -- (a build for tests only)
 function osf.tick()
   local sound = osf.do_("sound")
@@ -23,7 +26,7 @@ function osf.tick()
   if way then   -- (into an arena from the game's menus: as when the game starts with it)
     osf.do_("walkon")
     osf.set("walk", way) osf.set("walked", "")
-    if osf.online then osf.set("arena", "1") end
+    if osf.online and not AWAY[way] then osf.set("arena", "1") end
   end
   if title then
     osf.event("typing")
@@ -85,6 +88,11 @@ osf.patch["menu/main/main_menu_footer"] = function(m)
       osf.set("go", "")
       if to then root_type = to state:set(STATE_TERM) end
     end
+    if osf.online and AWAY[osf.get("walk")] and state and STATE_TERM then   -- (as "go" above, but it needs no connection)
+      local to = _G[AWAY[osf.get("walk")]]
+      osf.set("walk", "")
+      if to then root_type = to state:set(STATE_TERM) else osf.log("the game has no such place") end
+    end
     if layer and layer == osf.first and osf.get("vault") ~= "" then
       local replay = osf.get("vault") == "replays" and SEQUENCE_COLLECTION_REPLAY and STATE_TERM
       osf.set("vault", "")
@@ -140,6 +148,15 @@ function osf.walk()
     if osf.get("walked") ~= "" then return finish("it was walked already") end
     osf.set("walked", "1")
     w.began = now
+  end
+  if AWAY[way] then   -- (from the arenas' door back to the main menu, which takes it from there)
+    if now - w.began > 30000 then return finish("it took too long") end
+    osf.do_("walk", "-")
+    if panel == "" or now - w.since < 500 or now - w.pressed < 1500 then return end
+    if panel ~= "top" or w.count > 3 then return finish("another screen: " .. panel) end
+    w.count, w.pressed = w.count + 1, now
+    osf.do_("walk", "B")
+    return
   end
   local waits = way == "join" and panel == "top" and open == 0
   if waits then   -- (the friend's arena is not there yet; the player may do something else)

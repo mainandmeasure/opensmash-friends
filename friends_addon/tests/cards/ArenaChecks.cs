@@ -54,5 +54,48 @@ static class ArenaChecks
         Field("<ArenaState>k__BackingField", new ArenaRoom(false, (_, _) => { }));
         Press("open", "arena");
         check(!Has("Rematch") && !Has("Kick"), "guest cannot change host rules");
+
+        // ---- while you wait: Training, a side match, the tournament
+        void Plan(ArenaPlan plan) => Field("<Plan>k__BackingField", plan);
+        bool Buttons(params string[] all) => all.All(Has);
+        string Under() => (string)type.GetProperty("Under")!.GetValue(menu)!;
+        var told = new List<string>();
+        var guest = new ArenaPlan(false, "P1", (to, word) => told.Add(to + ":" + word));
+        guest.Members(["guest", "third"], "guest");
+        Plan(guest);
+        Press("open", "arena");
+        check(Buttons("Training While You Wait", "Undercard", "Tournament"), "who waits has all three");
+        Pick("under");
+        row = Rows().Single(r => r[6] == "Ask");
+        check(row[2] == "third", "a side match with who waits, not with the arena's host");
+        Pick(row[1]);
+        check(told[^1] == "third:?" && Under() == "Asking third" && Rows().All(r => r[6] != "Ask"), "asked once");
+        Press("back");
+        check(!Has("Training While You Wait"), "one thing at a time");
+        guest = new ArenaPlan(false, "P1", (to, word) => told.Add(to + ":" + word));
+        guest.Members(["guest", "third"], "guest"); guest.Fight();
+        Plan(guest);
+        Press("open", "arena");
+        check(!Has("Training While You Wait") && !Has("Undercard") && Has("Tournament"), "not for who is in the ring");
+        guest.Hear("guest", "W"); guest.Hear("third", "?");
+        Press("open", "arena"); Frame();
+        check((string)type.GetProperty("Title")!.GetValue(menu)! == "Side Match?" && Rows()[(int)type.GetProperty("Chosen")!.GetValue(menu)!][2] == "No", "a side match asks, No is chosen first");
+        Pick("yes");
+        check(told[^1] == "third:Y", "yes goes back");
+        var owner = new ArenaPlan(true, "P1", (to, word) => told.Add(to + ":" + word));
+        owner.Members(["guest", "third"], "");
+        Plan(owner);
+        Press("open", "arena"); Pick("cup"); Pick("start");
+        check(owner.Now != null && Under().StartsWith("Now: ") && Rows().Count(r => r[2].Contains(" vs ")) == 2 && Buttons("Undo", "End"), "three players: two matches");
+        string who = Rows().First(r => r[2].EndsWith(" won"))[2];
+        Pick(Rows().First(r => r[2] == who)[1]);
+        Pick(Rows().First(r => r[2].EndsWith(" won"))[1]);
+        check(Under().EndsWith("wins the tournament!") && Rows().All(r => !r[2].EndsWith(" won")), "one press for each result, and it ends");
+        Field("<Plan>k__BackingField", null!);
+        Press("open", "myarena"); Pick("cup");
+        check(!Has("On This PC"), "the game's own bracket: only from its main menu");
+        type.GetProperty("Scene")!.SetValue(menu, "MainMenuScene");
+        Press("open", "myarena"); Pick("cup");
+        check(Has("On This PC"), "there it is");
     }
 }

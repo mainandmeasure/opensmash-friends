@@ -8,6 +8,7 @@ static void say(const char *t) { (void)t; }
 static struct { void (*log)(const char *); } api_ = {say}, *api = &api_;
 static int peek(uint64_t a, void *to, size_t n) { (void)a; (void)to; (void)n; return 0; }
 #include "../route/drop.c"
+#include "../route/press.h"
 static int bad;
 #define CHECK(c, t) do { int ok_ = !!(c); bad += !ok_; printf("%s %s\n", ok_ ? "ok  " : "FAIL", t); } while (0)
 static DropShared mem;
@@ -26,7 +27,37 @@ static void fresh(void) { memset(&mem, 0, sizeof mem); memset(&drop, 0, sizeof d
 static int is_open(void) { return mem.open & 1; }
 static int last(void) { return mem.events ? mem.event[(mem.events - 1) % D_EVENTS] : 0; }
 static void opened(void) { fresh(); go(1, DB_MINUS, 0, 0, 64); go(1, 0, 0, 0, 64); }
+/* the one press in the arena's screen */
+static volatile LONG turn, size;
+static char page[64];
+static void asks(const char *t) { strcpy(page, t); size = (LONG)strlen(t); turn += 2; }
+static int pressed(const char *scene, uint32_t held, uint32_t slot, int busy, uint32_t ms) {   /* how many presses the game saw */
+    int n = 0; uint32_t was = held;
+    for (uint32_t end = now + ms; now < end; now += 16) {
+        press_look(&turn, &size, page, scene, now);
+        x[0] = 1; x[1] = held; press_step(x, slot, busy, now);
+        n += (uint32_t)x[1] & ~was ? 1 : 0; was = (uint32_t)x[1];
+    }
+    return n;
+}
+static void presses(void) {
+    const char *ring = "OnlineMeleeRoomScene";
+    now = 500000;
+    pressed(ring, 0, 0, 0, 100); asks("press:plus");
+    CHECK(pressed(ring, 0, 0, 0, 1300) == 0, "+ waits until the arena is calm");
+    CHECK(pressed(ring, 0, 0, 0, 30000) == 1, "then once, and never twice");
+    asks("press:out"); CHECK(pressed(ring, 0, 0, 0, 16) == 1 && (x[1] & 2), "B leaves, at once when it is calm already"); pressed(ring, 0, 0, 0, 200);
+    asks("press:plus"); CHECK(pressed("MainMenuScene", 0, 0, 0, 200) + pressed(ring, 0, 0, 0, 5000) == 0, "on another screen: never, also not later");
+    asks("press:plus"); CHECK(pressed(ring, 0, 0, 1, 3000) == 0 && pressed(ring, 0, 0, 0, 200) == 1, "a match or an open menu: it waits"); pressed(ring, 0, 0, 0, 200);
+    asks("press:plus"); CHECK(pressed(ring, 0, 0, 1, 11000) == 0 && pressed(ring, 0, 0, 0, 3000) == 0, "too late: not at all");
+    asks("press:plus"); CHECK(pressed(ring, 0, 1, 0, 1000) == 0, "not on another controller"); pressed(ring, 0, 0, 0, 200);
+    asks("press:plus"); CHECK(pressed(ring, P_PLUS, 0, 0, 100) == 0 && pressed(ring, 0, 0, 0, 3000) == 0, "the player pressed it first");
+    asks("press:plus"); CHECK(pressed(ring, 1, 0, 0, 1000) == 0 && pressed(ring, 0, 0, 0, 200) == 1, "never together with another button"); pressed(ring, 0, 0, 0, 200);
+    asks("press:other"); CHECK(pressed(ring, 0, 0, 0, 3000) == 0, "no other button");
+    asks("walk:join"); CHECK(pressed(ring, 0, 0, 0, 3000) == 0, "a walk is no press");
+}
 int main(void) {
+    presses();
     fresh();
     CHECK(go(1, DB_MINUS, 0, 0, 16) == 0 && is_open(), "- opens it, and the game does not get the press");
     go(1, DB_MINUS, 0, 0, 1000);

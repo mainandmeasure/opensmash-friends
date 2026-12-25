@@ -17,6 +17,8 @@ namespace OpenSmash.FriendsCore
     public sealed class Friend
     {
         public string Name { get; set; } = "";
+        public string TennisId { get; set; } = "";
+        public string TennisTag { get; set; } = "";
         public string KartId { get; set; } = "";
         /// <summary>who they are in Mario Kart, as their own PC told it: server|gamertag</summary>
         public string KartTag { get; set; } = "";
@@ -85,6 +87,8 @@ namespace OpenSmash.FriendsCore
         public bool SmartInvitesAsked { get; set; }
         public bool Ports { get; set; } = true;   // open the two ports in the router
         public bool Sound { get; set; } = true;   // for notifications
+        public string TennisExe { get; set; } = "";
+        public string TennisMe { get; set; } = "";
         public string KartExe { get; set; } = "";
         public string KartMe { get; set; } = "";   // this player in Mario Kart: server|gamertag
         public bool KartNotes { get; set; } = true;
@@ -142,6 +146,7 @@ namespace OpenSmash.FriendsCore
             if (!f.VoiceSet) f.AutoVoice = true;
             if (!f.SmartInvitesAsked) f.SmartInvites = true;
             f.List.RemoveAll(x => x == null || string.IsNullOrWhiteSpace(x.Name));
+            f.RepairTennisIds();
             foreach (var x in f.List) if (x.More != null && x.More.Remove("NotSteam", out var no) && no.ValueKind == JsonValueKind.Number && no.TryGetUInt64(out ulong not) && not != 0) (x.NotTheirs ??= new()).Add(not);   // (one number, in a version before)
             foreach (var x in f.List) { x.Code ??= ""; x.Note ??= ""; x.Room ??= ""; x.Mine ??= ""; x.Theirs ??= ""; x.KnownAs ??= ""; x.Plays ??= ""; x.By ??= ""; x.Sends ??= ""; x.ReportSays ??= ""; x.Report ??= ""; x.NotTheirs ??= new(); if (x.Picture is null || !Pictures.Valid(x.Picture)) x.Picture = ""; if (IsSecret(x.Room)) x.Room = ""; }   // (versions before 2.1 kept invites' rooms here)
             f.History.RemoveAll(x => x == null || string.IsNullOrWhiteSpace(x.Name));

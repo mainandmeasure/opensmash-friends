@@ -14,7 +14,7 @@ namespace OpenSmash.FriendsCore
     // Online dots and invites, launcher to launcher: small UDP messages straight between two friends, no server.
     // Only addresses the player saved as friends are answered or listened to (and who asks to be added: Meet.cs). Both sides ping each other from the
     // same port, which also lets the messages through most home routers and Windows Firewall.
-    public sealed class Presence : IDisposable
+    public sealed partial class Presence : IDisposable
     {
         public const int DefaultPort = 39421;
         static readonly TimeSpan Fresh = TimeSpan.FromSeconds(75);
@@ -207,7 +207,7 @@ namespace OpenSmash.FriendsCore
                 if (got.Buffer.Length > (got.Buffer.AsSpan().StartsWith("OSF3 "u8) ? 1200 : 128)) continue;
                 string ip = from.Address.ToString();
                 var words = Encoding.UTF8.GetString(got.Buffer).Split(' ');
-                if (words.Length < 2 || words[0] is not ("OSF1" or "OSF2" or "OSF3") || !Bulk(from.Address, words) && TooMany(ip, 100))   // (a picture is 15 of them, and 15 answers)
+                if (words.Length < 2 || words[0] is not ("OSF1" or "OSF2" or "OSF3") || !Bulk(from.Address, words) && TooMany(words[0] == "OSF3" && Tennis.Word(words[1]) ? ip + " tennis" : ip, 100))   // (a picture is 15 of them, and 15 answers)
                     continue;
                 _seen[ip] = DateTime.UtcNow;
                 if (words[0] == "OSF3")
@@ -235,7 +235,7 @@ namespace OpenSmash.FriendsCore
             if (words[1] == "got") { if (_sent.TryGetValue(words[2], out var said) && said.Ip.Equals(from.Address)) said.Answer.TrySetResult(words[3]); return; }
             if (_sent.ContainsKey(words[2])) return;   // (this PC's own words, sent back by the router to its own address: a friend behind the same one)
             bool meet = words[1] is "add" or "in" or "plays" or "move" || friend && (words[1] is "key" or "who" or "know" or "meet");
-            bool picture = friend && (words[1] is "kart" or "karthop" or "kartstate" or "kartcheck" or "karttag" or "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "room" or "vote1" or "keep" or "plan1" or "own" or "ses" or "bug" or "tv");
+            bool picture = friend && (Tennis.Word(words[1]) || words[1] is "kart" or "karthop" or "kartstate" or "kartcheck" or "karttag" or "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "room" or "vote1" or "keep" or "plan1" or "own" or "ses" or "bug" or "tv");
             if (!meet && !picture && !(friend && words[1] is "msg" or "call" or "yes" or "no" or "bye" or "typing")) return;
             string text;
             try { text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(words[3])); } catch (Exception e) when (e is FormatException or ArgumentException) { return; }

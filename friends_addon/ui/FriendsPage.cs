@@ -299,6 +299,7 @@ namespace OpenSmash.Launcher
             else if (id.StartsWith("fr:go:")) { Tab(0); _screen = id[6..]; if (_screen == "add") Send("enter"); else if (_screen is "games" or "menu" or "updates") LookForGames(); }
             else if (id == "fr:updatelook") { Send("update"); LookForGames(true); }
             else if (id.StartsWith("fr:page:")) _h.OpenPage(id[8..]);
+            else if (id == "fr:tennis" && Tennis.Executable(_link.View.TennisExe)) PlayTennis();
             else if (id == "fr:kartmod") _note = _kartMod is { } kart ? kart.Words().Why : "";
             else if (id == "fr:kartback") KartBack();
             else if (id.StartsWith("fr:kart") && id != "fr:kartnotes") PlayKart(row?.Name ?? "");

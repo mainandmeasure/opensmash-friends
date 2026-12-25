@@ -49,6 +49,8 @@ namespace OpenSmash.FriendsCore
         string ReadClipboard();
         void Open(string url);
         void Notify(Invite invite);
+        Process? StartTennis(string exe) => null;
+        bool TennisNotice(string friend, string id, int seconds, Action<bool> answer) => false;
         void StartKart(string exe) { }
         bool KartNotice(string friend, string id, int seconds, Action<bool> answer) => false;
         void CameOnline(string friend);   // after some minutes offline
@@ -120,6 +122,7 @@ namespace OpenSmash.FriendsCore
         {
             _root = root;
             _dir = dir;
+            _tennis = new Tennis(Path.Combine(dir, "tennis"), () => DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             _kart = new Kart(Path.Combine(dir, "kart"), () => DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             _shell = shell;
             _port = port;
@@ -201,6 +204,10 @@ namespace OpenSmash.FriendsCore
                 : _hosting.TryGetValue(code, out var up) && up == null ? "CHECKING" : "OFFLINE";
         }
 
+        // Only a handoff needs a live process check. The usual view's Playing flag is Smash-specific.
+        public bool CanReplaceCompanion(bool sameRoot, bool launcherOpen) =>
+            (sameRoot || !launcherOpen && View().Free) && !OurGames.Any();
+
         public FriendsView View()
         {
             static string When(DateTime t) => t.ToLocalTime().ToString("d MMM HH:mm");
@@ -236,7 +243,7 @@ namespace OpenSmash.FriendsCore
                 VoiceRoom = Group != null || _private && _ours != null ? _voiceId : "", GroupOn = Group != null, GroupMuted = Group?.Muted == true, GroupNames = _voiceNames, AutoVoice = Data.AutoVoice, OpenLobby = Data.OpenLobby, Discord = Data.Discord, DiscordMic = Data.DiscordMic, DiscordAsk = _discordAsks.FirstOrDefault().Key ?? "", DiscordAskName = _discordAsks.FirstOrDefault().Name ?? "", Logs = Data.Logs, GuideSeen = Data.GuideSeen, Funny = VoiceTune.Read(Data.VoiceTune).Funny,
                 CallWith = Talk.With, CallId = Talk.Number, Call = Talk.State == CallState.None ? "" : Talk.State.ToString(), Clip = Data.SmartInvites, ClipAsked = Data.SmartInvitesAsked,
                 GameRevision = _gameRevision, Playing = playing, Running = playing || _starting ? _running : "", Starting = _starting, CanAgain = Data.LastRoom.Length > 0 && !Data.LastEnded, LastHost = Data.LastHost, LastClassic = Data.LastClassic, LastRevision = Data.LastAt.Ticks,
-                InviteId = invite?.Id ?? "", InviteFrom = invite?.Name ?? "", LastMatch = _lastMatch, MyCode = MyCode(), MyName = MyName(), MyPicture = MyPicture(), KartExe = Data.KartExe,
+                InviteId = invite?.Id ?? "", InviteFrom = invite?.Name ?? "", LastMatch = _lastMatch, MyCode = MyCode(), MyName = MyName(), MyPicture = MyPicture(), KartExe = Data.KartExe, TennisExe = _selectedTennis ?? "",
                 RollbackOff = RollbackOff(), Message = Message.Length > 0 ? Message : Standing, Started = _startCount,
                 State = NoTab.Length > 0 ? FriendsState.Standalone : Net.Result == "ok" ? FriendsState.Integrated : FriendsState.Tab, StateWhy = NoTab,
                 NetState = Net.Result == "ok" ? FriendsState.NetOk : Net.Result == "incompatible" ? FriendsState.Incompatible
@@ -426,6 +433,14 @@ namespace OpenSmash.FriendsCore
         /// <summary>every 10 s: presence, and invites that waited for a game to end</summary>
         readonly Arrivals _arrivals = new();
 
+        void BindPresence(Presence line)
+        {
+            _presence = line;
+            _presence.Invited += r => _home.Post(_ => GotInvite(r), null);
+            _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "plays" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (w.Kind is "ask" or "rep" or "own" or "ses" or "bug") Reported(w); else if (Tennis.Word(w.Kind)) HearTennis(w); else if (w.Kind is "kart" or "karthop" or "kartstate" or "kartcheck" or "karttag") HearKart(w); else if (w.Kind == "knock") Knocked(w); else if (w.Kind == "keep") HearKeeper(w); else if (w.Kind == "tv") { if (!Unconfirmed(w.From.Address)) HearTv(w); } else if (w.Kind == "arena") { if (!Unconfirmed(w.From.Address)) Arena(w); } else if (w.Kind == "vote1") HearVote(w); else if (w.Kind == "plan1") HearPlan(w); else if (w.Kind == "room") { if (!Unconfirmed(w.From.Address)) Room(w); } else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
+            Talk.Line = _presence;
+        }
+
         public void Tick()
         {
             if (_disposed) return;
@@ -460,10 +475,7 @@ namespace OpenSmash.FriendsCore
                 if (_presence == null)
                     try
                     {
-                        _presence = new Presence(_port, ip => _ips.Contains(ip.ToString())) { Unsure = ip => _unsure.Contains(ip.ToString()) };
-                        _presence.Invited += r => _home.Post(_ => GotInvite(r), null);
-                        _presence.Heard += w => _home.Post(_ => { if (_disposed) return; if (w.Kind is "add" or "key" or "in" or "plays" or "move" or "who" or "know" or "meet") Met(w); else if (w.Kind is "pic" or "bit") Shown(w); else if (w.Kind is "ask" or "rep" or "own" or "ses" or "bug") Reported(w); else if (w.Kind is "kart" or "karthop" or "kartstate" or "kartcheck" or "karttag") HearKart(w); else if (w.Kind == "knock") Knocked(w); else if (w.Kind == "keep") HearKeeper(w); else if (w.Kind == "tv") { if (!Unconfirmed(w.From.Address)) HearTv(w); } else if (w.Kind == "arena") { if (!Unconfirmed(w.From.Address)) Arena(w); } else if (w.Kind == "vote1") HearVote(w); else if (w.Kind == "plan1") HearPlan(w); else if (w.Kind == "room") { if (!Unconfirmed(w.From.Address)) Room(w); } else if (!Unconfirmed(w.From.Address)) { Talk.Got(w); Changed(); } }, null);
-                        Talk.Line = _presence;
+                        BindPresence(new Presence(_port, ip => _ips.Contains(ip.ToString())) { Unsure = ip => _unsure.Contains(ip.ToString()) });
                     }
                     catch (SocketException) { Message = "Online status is unavailable: UDP port " + _port + " is in use. Copied invites still work."; }
                 if (_presence != null)
@@ -477,7 +489,7 @@ namespace OpenSmash.FriendsCore
                         if (AddressOf(f.Code, _port) is { } at && _presence.SeenAt(at.Address) is { } seen && (f.Seen is not { } was || seen - was > TimeSpan.FromMinutes(5) || !_presence.Online(at.Address) && seen > was)) { if (f.Seen == null && f.By.Length == 0 && !playing) Message = "You and " + f.Name + " are on each other's friends list now."; f.Seen = seen; gone = true; }
                     if (gone && !playing) Save();
                     foreach (var f in friends)   // (who comes during a match is seen on the page after it)
-                        if (AddressOf(f.Code, _port) is { } at && _arrivals.Came(f.Code, _presence.Online(at.Address), DateTime.UtcNow) && Data.OnlineNotes && f.By.Length == 0 && !_kart.Running && _kart.Notice("online " + f.Code)) _shell.CameOnline(f.Name);
+                        if (AddressOf(f.Code, _port) is { } at && _arrivals.Came(f.Code, _presence.Online(at.Address), DateTime.UtcNow) && Data.OnlineNotes && f.By.Length == 0 && !_kart.Running && !_tennis.Running && _kart.Notice("online " + f.Code)) _shell.CameOnline(f.Name);
                     if (!playing || _ticks % 3 == 0)   // (in a game: a third as often)
                         foreach (var f in friends)
                             if (AddressOf(f.Code, _port) is { } to)
@@ -507,6 +519,7 @@ namespace OpenSmash.FriendsCore
         {
             if (code.Length == 0 || Data.List.Any(f => f.Code == code)) return;
             _kart.Forget(code);
+            ForgetTennis(code);
             Talk.Tick();
             foreach (var i in _invites.Where(i => i.Code == code).ToList()) Drop(i);
             foreach (var key in _offered.Keys.Where(k => k.StartsWith(code + "|")).ToList()) _offered.Remove(key);
@@ -1129,7 +1142,7 @@ namespace OpenSmash.FriendsCore
                 case "remove": if (friend != null) { NotAgain(friend); Talk.Forget(friend.Name); _shell.CloseChat(friend.Name); _shell.EndReport(friend.Name); Data.List.Remove(friend); _coming.Remove(friend); TidyReports(); Release(friend.Code); TidyPictures(); Save(); Save(); Tick(); } break;
                 case "block":
                     if (c.Name.Length == 0) break;
-                    if (friend != null) { NotAgain(friend); _kart.Forget(friend.Code); }
+                    if (friend != null) { NotAgain(friend); _kart.Forget(friend.Code); ForgetTennis(friend.Code); }
                     Talk.Forget(friend?.Name ?? c.Name);
                     _shell.CloseChat(friend?.Name ?? c.Name);
                     Data.Block(c.Name, Data.History.FirstOrDefault(h => h.Name == c.Name)?.Code ?? "");   // (and the friend's address, when that is another)
@@ -1249,7 +1262,7 @@ namespace OpenSmash.FriendsCore
             if (f.SteamId != 0 && !(f.Claimed && called == name)) f.Named = SteamName(f.SteamId) is { Length: > 0 } steam ? steam != name : f.Named || called.Length > 0 && called != name;   // (another name than Steam's stays)
             if (called.Length > 0 && called != name) { if (f.Plays.Length == 0) f.Plays = called; Renamed(called, name); }
             f.Code = Friends.CodeOf(c.Code);
-            if (f.Code != before) { f.By = ""; f.Theirs = ""; f.KnownAs = ""; if (f.Claimed) { f.SteamId = 0; f.Claimed = false; } Release(before); NoReports(f); }
+            if (f.Code != before) { ResetTennis(f, before); f.By = ""; f.Theirs = ""; f.KnownAs = ""; if (f.Claimed) { f.SteamId = 0; f.Claimed = false; } Release(before); NoReports(f); }
             if (c.Claim && Link(f, c.SteamId, false)) f.Named = SteamName(f.SteamId) is { Length: > 0 } card && card != name;   // (a friend code's account: asked about when their PC says it too)
             if (c.Id.Length > 0 && _askers.Values.FirstOrDefault(a => a.Id == c.Id && a.Code == f.Code && a.Kind == "new") is { Steam: not 0 } q && Link(f, q.Steam, false)) Data.NoAuto.Remove(q.Steam);   // (ADD FRIEND on somebody who asked: with the account they name, which is asked about by itself when their PC says it too)
             if (f.Code.Length > 0) { Data.Refused.Remove(f.Code); _shell.EndAsk(f.Code); if (_numbers.Remove(f.Code, out var number)) f.Answer = number; }
@@ -1292,6 +1305,7 @@ namespace OpenSmash.FriendsCore
             _discord?.Dispose();
             _presence?.Dispose();
             _game?.Dispose();   // (the handles only: the game goes on)
+            _startedTennis?.Dispose();
             _log?.Dispose();
         }
     }

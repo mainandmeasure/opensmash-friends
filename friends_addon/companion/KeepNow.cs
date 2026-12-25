@@ -140,7 +140,11 @@ namespace OpenSmash.Launcher
                         if (p.MainModule?.FileName is not { } file || !file.StartsWith(_root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) continue;
                         for (int i = 0; i < 120 && !p.HasExited; i++)
                         {   // (each of its windows, now and then again: a question of its own that is open swallows the first)
-                            if (i % 30 == 0) CloseWindows((uint)p.Id);
+                            if (i % 30 == 0)
+                            {
+                                while (OurGames.Any() && !p.HasExited) await Task.Delay(1000);
+                                if (!p.HasExited) CloseWindows((uint)p.Id);
+                            }
                             await Task.Delay(100);
                         }
                         if (!p.HasExited) return false;
@@ -148,7 +152,9 @@ namespace OpenSmash.Launcher
                     catch (Exception e) when (e is Win32Exception or InvalidOperationException) { }
             var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _root };
             foreach (string a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", Path.Combine(_addon, "friends.ps1") }) psi.ArgumentList.Add(a);
+            psi.Environment["OSF_REOPEN"] = "1";
             foreach (string v in new[] { "SSBU_MODS", "OSF_ROUTE" }) psi.Environment.Remove(v);
+            while (OurGames.Any()) await Task.Delay(1000);
             try { Process.Start(psi)?.Dispose(); return true; } catch (Win32Exception) { return false; }
         }
     }

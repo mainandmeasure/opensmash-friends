@@ -110,6 +110,7 @@ static class KartTests
             k.Publish(new[] { (f, true) });
             k.Hopping(f, now + 90, "tag", "host.test", "1.0.0"); k.Hopping(f, now + 80, "tag", "host.test", "1.0.0");
             Check(File.ReadAllLines(FileOf("told")).Count(l => l.StartsWith("hop=")) == 1 && File.ReadAllText(FileOf("told")).Contains($"hop={id}|{now + 80}|tag|host.test|1.0.0|xy\n"), "one friend hops in once, the newest counts");
+            Check(k.Go(f, "tag", "host.test", false) && File.ReadAllText(FileOf("go")) == $"KART1\nhop={id}|{now + 300}|tag|host.test|xy\n", "Hop In on a friend without a room says so to the game");
             Check(k.Go(f, "tag", "host.test") && File.ReadAllText(FileOf("go")) == $"KART1\njoin={id}|{now + 300}|tag|host.test|xy\n" && !k.Go(f, "", "host.test"), "Join in the app is left for the game");
             File.Delete(FileOf("go"));
             now += 59;

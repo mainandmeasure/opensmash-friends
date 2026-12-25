@@ -200,11 +200,11 @@ public sealed class Kart(string folder, Func<long> clock)
         Add(hops, new Entry(f.KartId, end, $"hop={f.KartId}|{end}|{Clean(name)}|{server}|{version}|{Clean(f.Name)}\n"));
         Flush();
     }
-    /// <summary>into that friend's room, as soon as the game can: also when it is started after this</summary>
-    public bool Go(Friend f, string name, string server)
+    /// <summary>into that friend's room, as soon as the game can: also when it is started after this. room: false when they have none yet, theirs is asked for</summary>
+    public bool Go(Friend f, string name, string server, bool room = true)
     {
         try { Directory.CreateDirectory(folder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
-        return Clean(name).Length > 0 && Write("go.txt", $"KART1\njoin={f.KartId}|{Now + 300}|{Clean(name)}|{(Host(server) ? server : "")}|{Clean(f.Name)}\n");
+        return Clean(name).Length > 0 && Write("go.txt", $"KART1\n{(room ? "join" : "hop")}={f.KartId}|{Now + 300}|{Clean(name)}|{(Host(server) ? server : "")}|{Clean(f.Name)}\n");
     }
     public void Dismiss(Friend f, long end) => invites.RemoveAll(x => x.Id == f.KartId && x.End == end);
     void Flush()
@@ -315,7 +315,7 @@ public sealed partial class Engine
         if (Identify(f)) Save();
         string tag = Kart.Tag(f.KartTag), name = _kart.State(f.Code).Name;
         if (name.Length == 0 && tag.Length > 0) name = tag.Split('|')[1];
-        bool goes = _kart.Go(f, name, tag.Split('|')[0]);
+        bool goes = _kart.Go(f, name, tag.Split('|')[0], _kart.State(f.Code).Room);
         if (_kart.ReadGame() == null) _shell.StartKart(Data.KartExe);
         Message = goes ? "Mario Kart takes you to " + f.Name + "." : "Mario Kart is open. Hold Start there to find " + f.Name + ".";
     }

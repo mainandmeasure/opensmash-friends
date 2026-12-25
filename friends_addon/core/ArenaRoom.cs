@@ -200,7 +200,7 @@ namespace OpenSmash.FriendsCore
                 {
                     if (!_disposed && room == ArenaState && _game is { HasExited: false } current && current.Id == _seat.Game &&
                         room.People.All(n => _seats.TryGetValue(n, out var to) && Data.Find(n) is { } f && Seated(f, to)))
-                        RematchGo?.Invoke();
+                        { RematchGo?.Invoke(); Wish("press:plus"); }   // (route\press.h: the arena's own + button, once)
                 };
                 _words.Clear();
             }

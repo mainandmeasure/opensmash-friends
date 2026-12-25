@@ -96,6 +96,7 @@ static class ArenaTests
         Check(!ArenaRoom.ValidCode(code + "0") && !ArenaRoom.ValidCode(code[..4] + " ") &&
             ArenaRoom.FromLog("other " + line + "\n", gathering) == "", "no extra characters or embedded log text");
         ArenaAudioTests.Run(Check);
+        ArenaPlanTests.Run(Check);
         Console.WriteLine($"Arena: {checks} checks passed");
         return 0;
     }

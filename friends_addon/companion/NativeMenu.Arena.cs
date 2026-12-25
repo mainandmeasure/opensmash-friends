@@ -11,6 +11,7 @@ namespace OpenSmash.Launcher
         long _refresh;
         internal bool ArenaTick(int game, int phase, bool back)
         {
+            bool side = PlanTick(game, phase, back);
             _host.ArenaEngine?.ArenaFrame(game, phase, back);
             bool ask = back && Room is { Asking: true };
             if (Open && InArena && !Typing && _ask == null)
@@ -27,7 +28,7 @@ namespace OpenSmash.Launcher
                     else if (_seconds != Room!.Seconds) Show();
                 }
             }
-            return ask && !Open;
+            return ask && !Open || side;
         }
 
         bool _copying;

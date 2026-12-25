@@ -349,7 +349,7 @@ public static class NativeChecks
                     menuType!.GetProperty("Leave", instance)!.SetValue(menu, (Action)(() => left = true));
                     Press("open", "myarena");
                     Title("My Arena");
-                    Same("Everything of an arena, and the Vault", "Open My Arena", "Join Friends", "Invite Friends", "Vault");
+                    Same("Everything of an arena, and the Vault", "Open My Arena", "Join Friends", "Invite Friends", "Tournament", "Vault");
                     Choose("vault");
                     Record(left, "The Vault is still there: the menu goes and the game opens it");
                     Choose("friends");

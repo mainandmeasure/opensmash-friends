@@ -103,7 +103,7 @@ namespace OpenSmash.Launcher
     }
 
     /// <summary>all of it for the game that runs, asked 16 times a second and only while one does</summary>
-    sealed class GameHud : IDisposable
+    sealed partial class GameHud : IDisposable
     {
         const int Minus = 0x800, PanelImage = 0;
         const float PanelWide = 600, PanelHigh = 150, PanelY = 262;
@@ -179,7 +179,7 @@ namespace OpenSmash.Launcher
             }
             if (!on) { _shown = MutePanel.None; _panel.Clear(); _changed = true; return; }
             Tell(game);
-            if (Menu(game) || Drop(game)) return;
+            if (Menu(game) || Drop(game) || TripCard()) return;
             bool signs = (_dropped.Top || _inArena) && _link.Phase == 0 && Friends != null;
             if (signs != _signs) { _signs = signs; _changed = true; }
             if (_panel.RemoveAll(s => s.Gone != 0 && unchecked((int)((uint)Environment.TickCount - s.Gone)) > 0) > 0) _changed = true;
@@ -277,6 +277,7 @@ namespace OpenSmash.Launcher
             _inArena = arena && _link.Phase == 0;
             _dropped.Zl(arena);
             menu.AtMenu = main || scene == ArenaDoor;
+            menu.Scene = scene;
             _dropped.Beat(may, menu.Typing);
             _dropped.Rematch(menu.ArenaTick(game, _link.Phase, arena && may));
             _drop ??= new DropPanel(_link, menu, Face);

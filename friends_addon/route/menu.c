@@ -152,6 +152,7 @@ static void label(Ctx *c, void *user) {
 }
 
 #include "drop.c"
+#include "press.h"
 #include "hud.c"
 #include "quick.c"
 

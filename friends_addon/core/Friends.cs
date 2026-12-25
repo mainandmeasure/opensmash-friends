@@ -96,6 +96,7 @@ namespace OpenSmash.FriendsCore
         public string ChatLook { get; set; } = "";   // where, how big, how see-through: companion\ChatLook.cs
         public bool OpenLobby { get; set; } = true;  // JOIN LOBBY on a friend's PC gets into this player's private lobby without an invite
         public bool AutoVoice { get; set; } = true;   // voice chat starts by itself in every lobby and arena with friends
+        public bool ShareMatch { get; set; } = true;   // friends in the same arena can watch this player's matches on the Arena TV
         public bool LobbyMuted { get; set; }   // only an explicit unmute restores the lobby microphone
         public bool VoiceSet { get; set; }   // the player used that switch. (before 3.4 it was off until somebody turned it on: those who never did have it on now)
         public string Microphone { get; set; } = "";   // for calls; "": Windows' default

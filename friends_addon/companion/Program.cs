@@ -130,7 +130,7 @@ namespace OpenSmash.Launcher
             {
                 _engine.VoicePulse();
                 if (_voice is not { } v) return;
-                v.Scene = CurrentScene();
+                _share?.Pulse(v.Scene = CurrentScene());
             };
             _timer.Tick += (s, e) => Tick();
             _timer.Start();
@@ -144,6 +144,8 @@ namespace OpenSmash.Launcher
             };
             _kartTimer.Start();
             _gameMenu = new NativeMenu(this);
+            _share = new ArenaShare(() => _engine.Video, () => GameId.Windows(_gameMenu?.Game ?? 0).FirstOrDefault(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "OpenSmash Friends")) { ShareMatch = _engine.Data.ShareMatch };
+            _share.Changed = () => _home.Post(_ => { _engine.SetShareMatch(_share.ShareMatch); Changed(); }, null);
             if (!Quiet) _discord = new DiscordSwitch(new DiscordButton(), Path.Combine(FriendsPlace.Folder, "discordbutton.txt"));
             _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
             _front.Tick += (s, e) => Front();
@@ -1047,6 +1049,7 @@ namespace OpenSmash.Launcher
             ChatChanged();
         }
 
+        ArenaShare? _share;   // the arena TV's pictures from and to friends
         Near.Scene CurrentScene()
         {
             var scene = _engine.SoundScene(_near, Voice.Tuned.Near != 0);
@@ -1079,7 +1082,7 @@ namespace OpenSmash.Launcher
             if (_voice is { } voice) voice.Muted = muted;
         }
 
-        public void CloseSound() { _voice?.Dispose(); _still?.Dispose(); _voice = _still = null; _sendSound = null; _nearby.Stop(); _near.Dispose(); Voice.Distance = 1; if (_voiceForm != null) _home.Post(_ => { if (_voiceForm != null && _voice == null && _trial == null) Try(); }, null); }
+        public void CloseSound() { _share?.Gone(); _voice?.Dispose(); _still?.Dispose(); _voice = _still = null; _sendSound = null; _nearby.Stop(); _near.Dispose(); Voice.Distance = 1; if (_voiceForm != null) _home.Post(_ => { if (_voiceForm != null && _voice == null && _trial == null) Try(); }, null); }
 
         static string Short(string text) => text.Length > 63 ? text[..63] : text;
 
@@ -1128,7 +1131,7 @@ namespace OpenSmash.Launcher
                 foreach (var w in _chats.Values.ToList()) w.Close();
                 if (_switch != 0) UnhookWinEvent(_switch);
                 _front.Dispose();
-                try { _discord?.End().Wait(2500); } catch (AggregateException) { } _hud?.Dispose(); _gameMenu?.Dispose(); _moving?.Dispose();
+                try { _discord?.End().Wait(2500); } catch (AggregateException) { } _share?.Dispose(); _hud?.Dispose(); _gameMenu?.Dispose(); _moving?.Dispose();
                 _gameChat?.Dispose();
                 _voiceForm?.Close();
                 CloseSound();

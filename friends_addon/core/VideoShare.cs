@@ -546,6 +546,7 @@ namespace OpenSmash.FriendsCore
     {
         /// <summary>there as long as voice chat is, with the same friends: who leaves voice chat shows and sees nothing</summary>
         public VideoShare? Video { get; private set; }
+        public void SetShareMatch(bool on) { if (Data.ShareMatch == on) return; Data.ShareMatch = on; Save(); }
         void VideoOn() => _presence!.Video = Video = new VideoShare(_presence.SendGroup);
         void VideoPulse(Dictionary<IPEndPoint, string> friends, Dictionary<IPEndPoint, string>? secrets) => Video?.Refresh(friends, to => secrets == null ? _voiceRoom : secrets.GetValueOrDefault(to));
         void VideoOff() { if (_presence != null) _presence.Video = null; Video?.Dispose(); Video = null; }

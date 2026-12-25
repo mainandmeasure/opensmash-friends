@@ -288,7 +288,7 @@ namespace OpenSmash.Launcher
     static unsafe class VideoClip
     {
         /// <summary>null: written; else why not</summary>
-        public static string? Save(string file, IReadOnlyList<VideoFrame> frames)
+        public static string? Save(string file, IReadOnlyList<VideoFrame> frames, byte[][]? sound = null)
         {
             if (frames.Count < 2 || !frames[0].Key) return "There is nothing to save yet.";
             if (!Com.Ready) return "This Windows cannot save videos.";
@@ -305,10 +305,12 @@ namespace OpenSmash.Launcher
                 uint stream;
                 Com.Ok(((delegate* unmanaged[Stdcall]<nint, nint, uint*, int>)Com.Slot(writer, 3))(writer, type, &stream), "stream");
                 Com.Ok(((delegate* unmanaged[Stdcall]<nint, uint, nint, nint, int>)Com.Slot(writer, 4))(writer, stream, type, 0), "input");
+                var audio = sound is { Length: > 0 } ? new VideoAac(writer, frames[0].Ms, sound) : null;
                 Com.Ok(((delegate* unmanaged[Stdcall]<nint, int>)Com.Slot(writer, 5))(writer), "begin");
                 for (int i = 0; i < frames.Count; i++)
                 {
                     uint next = i + 1 < frames.Count ? frames[i + 1].Ms : frames[i].Ms + 33;
+                    audio?.Until(writer, next);
                     nint s = Com.Sample(frames[i].Data, (frames[i].Ms - frames[0].Ms) * 10000L, Math.Max(1u, next - frames[i].Ms) * 10000L);
                     try { if (frames[i].Key) Com.Set(s, Com.CleanPoint, 1u); Com.Ok(((delegate* unmanaged[Stdcall]<nint, uint, nint, int>)Com.Slot(writer, 6))(writer, stream, s), "write"); }
                     finally { Com.Free(ref s); }

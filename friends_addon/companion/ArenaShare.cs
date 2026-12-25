@@ -27,7 +27,27 @@ namespace OpenSmash.Launcher
         readonly ReplayChannel _replay, _highlights;
         Thread? _sender;
         volatile bool _end, _fights, _screenOn, _shareMatch = true;
-        volatile VideoFrame[] _last = Array.Empty<VideoFrame>();
+        volatile VideoTrack _last = new([], []);
+        readonly SoundTail _sound = new();
+        readonly Func<nint, IShareCapture> _capture;
+        readonly Func<ITvOutput> _output;
+        public Func<LobbyVoice?> Voice { get; init; } = () => null;
+        public bool Quiet { get; init; }
+        public Func<bool> Showing { get; init; } = () => true;
+        int _generation;
+
+        VideoPlayer Listen(Func<int> volume, Func<bool> on)
+        {
+            var speakers = new List<(string, int, int)>();
+            int Level()
+            {
+                if (!Showing()) return 0;
+                speakers.Clear();
+                Voice()?.Speakers(speakers);
+                return volume() / (speakers.Count == 0 ? 1 : 3);
+            }
+            return new VideoPlayer(Level, _output, () => !Quiet && !_fights && on());
+        }
         long _foughtAt, _next, _brokenUntil, _saidUntil;
         volatile string _said = "";
         volatile bool _saving;
@@ -42,19 +62,21 @@ namespace OpenSmash.Launcher
         /// <summary>this PC's screen is shared: the sign for it must be seen</summary>
         public bool ScreenOn => _screenOn;
         /// <summary>the last match's end is there to be played or kept</summary>
-        public bool HasReplay => _last.Length > 0;
+        public bool HasReplay => _last.Pictures.Length > 0;
 
         /// <param name="line">null whenever this player is with no friends in an arena or left voice chat</param>
         /// <param name="game">the game's window, 0: none</param>
         /// <param name="clips">the folder for kept clips</param>
-        public ArenaShare(Func<VideoShare?> line, Func<nint> game, string clips, Func<nint, IVideoGrab>? grab = null)
+        public ArenaShare(Func<VideoShare?> line, Func<nint> game, string clips, Func<nint, IVideoGrab>? grab = null, Func<nint, IShareCapture>? capture = null, Func<ITvOutput>? output = null)
         {
             (_line, _game, _clips) = (line, game, clips);
+            _capture = capture ?? (window => new ShareSound(window));
+            _output = output ?? (() => new VideoOutput());
             _grab = grab ?? (window => new VideoGrab(window, VideoGuard.Wide, VideoGuard.High));
-            _live = new LiveChannel("Live Match", VideoKind.Match, line, "NO MATCH NOW", "It starts by itself", _tail.Add);
-            _screen = new LiveChannel("Screen Share", VideoKind.Screen, line, "NOBODY SHARES", "Share yours with the remote", null);
-            _replay = new ReplayChannel("Instant Replay", () => new[] { _last }, "NO REPLAY YET", "Watch a match first");
-            _highlights = new ReplayChannel("Highlights", Kept, "NO HIGHLIGHTS YET", "Keep a replay first");
+            _live = new LiveChannel("Live Match", VideoKind.Match, line, "NO MATCH NOW", "It starts by itself", _tail.Add, _sound, Listen);
+            _screen = new LiveChannel("Screen Share", VideoKind.Screen, line, "NOBODY SHARES", "Share yours with the remote", null, null, Listen);
+            _replay = new ReplayChannel("Instant Replay", () => new[] { _last }, "NO REPLAY YET", "Watch a match first", Listen);
+            _highlights = new ReplayChannel("Highlights", Kept, "NO HIGHLIGHTS YET", "Keep a replay first", Listen);
         }
 
         // ---- on the window's thread
@@ -78,7 +100,14 @@ namespace OpenSmash.Launcher
         }
 
         // a match is over: its end is what Instant Replay shows
-        void Over() { _ended = true; var all = _tail.Copy(); _tail.Clear(); if (all.Length < VideoEncoder.Fps) return; _last = all; Changed(); }
+        void Over()
+        {
+            _ended = true;
+            var all = _tail.Copy(); _tail.Clear();
+            var sound = _sound.Finish(all);
+            if (all.Length < VideoEncoder.Fps) return;
+            _last = new(all, sound); Changed();
+        }
 
         /// <summary>no friends here any more: nothing is shared, and a screen does not come back by itself</summary>
         public void Gone()
@@ -103,14 +132,14 @@ namespace OpenSmash.Launcher
         public void Keep()
         {
             var all = _last;
-            if (all.Length == 0 || _saving) return;
+            if (all.Pictures.Length == 0 || _saving) return;
             _saving = true;
-            Task.Run(() =>
+            new Thread(() =>
             {
-                string? why = VideoClip.Save(Path.Combine(_clips, "Match " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + ".mp4"), all);
+                string? why = VideoClip.Save(Path.Combine(_clips, "Match " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + ".mp4"), all.Pictures, all.Sound);
                 (_said, _saidUntil, _saving) = (why ?? "Kept in Videos", Environment.TickCount64 + 6000, false);
                 Changed();
-            });
+            }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "save TV clip" }.Start();
         }
 
         /// <summary>the lines for the TV Remote, in this order</summary>
@@ -119,18 +148,22 @@ namespace OpenSmash.Launcher
             if (_line() is { } line)
             {
                 int eyes = line.Watchers(VideoKind.Screen);
-                yield return new("tvscreen", _screenOn ? "You share your screen" : "Share Screen", !_screenOn ? "" : eyes == 0 ? "Nobody watches now" : eyes == 1 ? "1 friend watches" : eyes + " friends watch", _screenOn ? "" : "Friends here see all that is on it", _screenOn ? "Stop" : "Share", () => Screen(!_screenOn));
+                yield return new("tvscreen", _screenOn ? "You share your screen" : "Share Screen", !_screenOn ? "" : eyes == 0 ? "Nobody watches now" : eyes == 1 ? "1 friend watches" : eyes + " friends watch", _screenOn ? "" : "Friends see and hear your PC", _screenOn ? "Stop" : "Share", () => Screen(!_screenOn));
                 yield return new("tvmatch", "Show My Matches", "", "Friends here can watch you fight", _shareMatch ? "On" : "Off", () => { _shareMatch = !_shareMatch; _next = 0; Changed(); });
             }
             if (HasReplay) yield return new("tvkeep", "Last Match", Environment.TickCount64 < _saidUntil ? _said : "", "Its last 15 seconds", _saving ? "..." : "Keep", Keep);
         }
 
-        IEnumerable<VideoFrame[]> Kept()
+        IEnumerable<VideoTrack> Kept()
         {
             string[] files;
             try { files = new DirectoryInfo(_clips) is { Exists: true } d ? d.GetFiles("Match *.mp4").OrderByDescending(f => f.LastWriteTimeUtc).Take(10).Select(f => f.FullName).ToArray() : Array.Empty<string>(); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { yield break; }
-            foreach (string f in files) yield return VideoClip.Load(f).ToArray();
+            foreach (string f in files)
+            {
+                var frames = VideoClip.Load(f).ToArray();
+                if (frames.Length > 1) yield return new(frames, VideoAac.Load(f));
+            }
         }
 
         // ---- the sender's thread: only while somebody watches
@@ -161,6 +194,11 @@ namespace OpenSmash.Launcher
                         if (kind == VideoKind.Match && window == 0) throw new VideoException("no game window", -1);
                         encoder = VideoEncoder.Open(VideoGuard.Wide, VideoGuard.High, line.Rate) ?? throw new VideoException("no encoder", -1);
                         grab = _grab(window);
+                        int generation = Interlocked.Increment(ref _generation);
+                        if (now == VideoKind.Match) _sound.Clear();
+                        if (!Quiet) ShareSound.Send(() => _capture(window),
+                            () => !_end && generation == Volatile.Read(ref _generation) && _line() == line && Wanted(line) == now,
+                            clock, now, p => { line.SendSound(now, p); if (now == VideoKind.Match) _sound.Add(p); });
                     }
                     double from = clock.Elapsed.TotalMilliseconds;
                     whole |= line.TakeKeyWanted();
@@ -189,7 +227,7 @@ namespace OpenSmash.Launcher
             }
             catch (Exception e) when (e is VideoException or OutOfMemoryException or DllNotFoundException or EntryPointNotFoundException or SEHException)
             { _brokenUntil = Environment.TickCount64 + 60000; }   // (offered again after a minute; a match does not notice)
-            finally { grab?.Dispose(); encoder?.Dispose(); _sender = null; }
+            finally { Interlocked.Increment(ref _generation); grab?.Dispose(); encoder?.Dispose(); _sender = null; }
         }
 
         public void Dispose()
@@ -252,6 +290,9 @@ namespace OpenSmash.Launcher
         readonly VideoKind _kind;
         readonly Func<VideoShare?> _line;
         readonly Action<VideoFrame>? _keep;
+        readonly SoundTail? _keepSound;
+        readonly Func<Func<int>, Func<bool>, VideoPlayer> _listen;
+        volatile VideoPlayer? _player;
         readonly string _big, _small;
         readonly ConcurrentQueue<VideoFrame> _came = new();
         readonly AutoResetEvent _wake = new(false);
@@ -263,10 +304,12 @@ namespace OpenSmash.Launcher
         VideoShare? _at;
         string _friend = "";
 
-        public LiveChannel(string name, VideoKind kind, Func<VideoShare?> line, string big, string small, Action<VideoFrame>? keep) => (Name, _kind, _line, _big, _small, _keep) = (name, kind, line, big, small, keep);
+        public LiveChannel(string name, VideoKind kind, Func<VideoShare?> line, string big, string small, Action<VideoFrame>? keep,
+            SoundTail? keepSound, Func<Func<int>, Func<bool>, VideoPlayer> listen) =>
+            (Name, _kind, _line, _big, _small, _keep, _keepSound, _listen) = (name, kind, line, big, small, keep, keepSound, listen);
         public string Name { get; }
         public TvPicture? Newest => _newest;
-        public int Volume { get; set; }   // (the pictures come without sound)
+        public int Volume { get; set; }
         /// <summary>a friend's picture is on it</summary>
         public bool Shows => _friend.Length > 0;
 
@@ -288,7 +331,7 @@ namespace OpenSmash.Launcher
                 if (_friend.Length > 0)
                 {
                     if (_bad) _refused[_friend] = Environment.TickCount64 + 60000;   // (their pictures cannot be shown: not asked for again at once)
-                    if (_at is { } old && old.Watched == (_friend, _kind)) { old.Watch("", VideoKind.None); old.Picture = null; }
+                    if (_at is { } old && old.Watched == (_friend, _kind)) { old.Watch("", VideoKind.None); old.Picture = null; old.Sound = null; }
                     End();
                 }
                 (_at, _bad) = (line, false);
@@ -302,11 +345,19 @@ namespace OpenSmash.Launcher
                 line.Picture = f => { if (_came.Count < 90) _came.Enqueue(f); _wake.Set(); };   // (three seconds behind at most, then a gap: see Work)
                 if (!line.Watch(name, _kind)) continue;
                 _friend = name;
+                _keepSound?.Clear();
+                var player = _player = _listen(() => Volume, () => _on && line.Watched == (name, _kind));
+                line.Sound = p =>
+                {
+                    if (player != _player || !VideoSound.Fine(p, _kind)) return;
+                    player.Put(p);
+                    _keepSound?.Add(p);
+                };
                 if (_thread == null) (_thread = new Thread(Work) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "arena TV picture" }).Start();
                 return;
             }
         }
-        void End() { _friend = ""; if (_on) _newest = _card; _wake.Set(); }
+        void End() { _player?.Dispose(); _player = null; _came.Clear(); _friend = ""; if (_on) _newest = _card; _wake.Set(); }
 
         void Work()
         {
@@ -324,7 +375,13 @@ namespace OpenSmash.Launcher
                     if (f.Ms < last) reel.Anew();   // (another friend's, or begun anew)
                     last = f.Ms;
                     _keep?.Invoke(f);
-                    if (reel.Next(f) is { } p && _on && _friend.Length > 0) _newest = p;
+                    var player = _player;
+                    if (reel.Next(f) is { } p && player != null)
+                    {
+                        long left = player.Picture(f.Ms) - Environment.TickCount64;
+                        if (left > 0) Thread.Sleep((int)Math.Min(150, left));
+                        if (_on && player == _player) _newest = p;
+                    }
                 }
                 catch (Exception e) when (e is VideoException or OutOfMemoryException) { reel.Anew(); _bad = true; whole = false; }
             }
@@ -336,7 +393,7 @@ namespace OpenSmash.Launcher
     /// <summary>encoded pictures that are there already, one row after another, over and over</summary>
     sealed class ReplayChannel : ITvSource, IDisposable
     {
-        readonly Func<IEnumerable<VideoFrame[]>> _all;
+        readonly Func<IEnumerable<VideoTrack>> _all;
         readonly string _big, _small;
         readonly AutoResetEvent _wake = new(false);
         volatile TvPicture? _newest;
@@ -344,7 +401,9 @@ namespace OpenSmash.Launcher
         volatile Thread? _thread;
         volatile int _run;
 
-        public ReplayChannel(string name, Func<IEnumerable<VideoFrame[]>> all, string big, string small) => (Name, _all, _big, _small) = (name, all, big, small);
+        readonly Func<Func<int>, Func<bool>, VideoPlayer> _listen;
+        public ReplayChannel(string name, Func<IEnumerable<VideoTrack>> all, string big, string small, Func<Func<int>, Func<bool>, VideoPlayer> listen)
+            => (Name, _all, _big, _small, _listen) = (name, all, big, small, listen);
         public string Name { get; }
         public TvPicture? Newest => _newest;
         public int Volume { get; set; }
@@ -364,20 +423,26 @@ namespace OpenSmash.Launcher
             while (run == _run)
             {
                 bool any = false;
-                foreach (var frames in _all())
+                foreach (var (frames, sound) in _all())
                 {
                     if (run != _run) return;
                     if (frames.Length < 2) continue;
                     any = true;
                     reel.Anew();
-                    long begun = Environment.TickCount64;
+                    using var player = _listen(() => Volume, () => run == _run);
+                    int at = 0;
                     foreach (var f in frames)
                     {
-                        try { if (reel.Next(f) is { } p && run == _run) _newest = p; }
+                        if (run != _run || f.Ms < frames[0].Ms || f.Ms - frames[0].Ms > 60000) break;
+                        try
+                        {
+                            var p = reel.Next(f);
+                            long due = player.Picture(f.Ms);
+                            while (at < sound.Length && VideoSound.Time(sound[at]) <= f.Ms + 240L) player.Put(sound[at++]);
+                            while (run == _run && due > Environment.TickCount64) _wake.WaitOne((int)Math.Clamp(due - Environment.TickCount64, 1, 100));
+                            if (p != null && run == _run) _newest = p;
+                        }
                         catch (Exception e) when (e is VideoException or OutOfMemoryException) { break; }
-                        long left = begun + (f.Ms - frames[0].Ms) - Environment.TickCount64;
-                        while (left > 0 && run == _run) { _wake.WaitOne((int)Math.Min(left, 100)); left = begun + (f.Ms - frames[0].Ms) - Environment.TickCount64; }
-                        if (run != _run) return;
                     }
                     for (int i = 0; i < 10 && run == _run; i++) _wake.WaitOne(100);   // (the last picture stands for a second)
                 }

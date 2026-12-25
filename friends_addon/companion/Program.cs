@@ -149,9 +149,9 @@ namespace OpenSmash.Launcher
             _engine.ArenaCard = text => _hud?.Notice(() => Banner.Picture("Friends", text, "B to cancel in Friends", "", "", _root), () => _engine.Keeper.Pending, () => { });
             _gameMenu.Tv = new Tv(Quiet, _engine.TellTv, ReadClipboard, () => (_engine.ArenaNow, _voice?.Scene ?? Near.Scene.None, TvSeats()), TvPage.Open) { Changed = () => _gameMenu.News() };
             _engine.TvHeard = _gameMenu.Tv.Heard;
+            _share = new ArenaShare(() => _engine.Video, () => GameId.Windows(_gameMenu?.Game ?? 0).FirstOrDefault(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "OpenSmash Friends")) { ShareMatch = _engine.Data.ShareMatch, Voice = () => _engine.Group, Quiet = Quiet, Showing = () => _gameMenu.Tv.Showing };
             foreach (var c in _share.Channels) _gameMenu.Tv.Add(c);
             _gameMenu.Share = _share;
-            _share = new ArenaShare(() => _engine.Video, () => GameId.Windows(_gameMenu?.Game ?? 0).FirstOrDefault(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "OpenSmash Friends")) { ShareMatch = _engine.Data.ShareMatch };
             _share.Changed = () => _home.Post(_ => { _engine.SetShareMatch(_share.ShareMatch); Changed(); }, null);
             if (!Quiet) _discord = new DiscordSwitch(new DiscordButton(), Path.Combine(FriendsPlace.Folder, "discordbutton.txt"));
             _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Tv = _gameMenu.Tv, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };

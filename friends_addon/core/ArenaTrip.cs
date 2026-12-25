@@ -13,7 +13,7 @@ namespace OpenSmash.FriendsCore
     {
         public const string Main = "MainMenuScene", Door = "OnlineMeleeRoomTopScene", Arena = "OnlineMeleeRoomScene";
         public const int CallMs = 5000;
-        const int Leave = 60000, Go = 300000, Back = 600000, Calm = 1500, After = 6000;
+        const int Leave = 60000, Go = 300000, Back = 600000, Calm = 1500, After = 6000, Stale = 20000;
         readonly Action<string> _act;
         readonly Func<long> _clock;
         readonly uint _home;
@@ -83,13 +83,18 @@ namespace OpenSmash.FriendsCore
                     if (here >= CallMs) To(TripStep.Returning);
                     break;
                 case TripStep.Returning:
+                    if (menu) _since = 0;
+                    else if (arena && _since == 0) _since = now;
                     if (arena && room == _home) End(true);
+                    else if (arena && _walked && room == _there && now - _since < Stale) { }   // (just in: the number can still be the side arena's)
                     else if (here > Back || arena && room != 0 && room != _there || arena && _out && now - _outAt > Leave) End(false);   // (somewhere else, or they said No: they chose it)
-                    else if (arena && !_out && room != 0) { (_out, _outAt) = (true, now); _act("press:out"); }   // (never with an arena whose number is not known: it can be the old one again)
-                    else if (menu) { _out = false; Do("home"); }
+                    else if (arena && !_out && room != 0) { (_out, _outAt, _asked) = (true, now, false); _act("press:out"); }   // (never with an arena whose number is not known: it can be the old one again)
+                    else if (menu) { _out = false; _walked = true; Do("home"); }
                     break;
             }
         }
+        bool _walked;   // (it was in the menus on its way back: out of the side arena)
+        long _since;
         bool _out;   // (B was pressed in the side match's arena)
         long _outAt;
         void End(bool home) { Home = home; To(TripStep.Over); }

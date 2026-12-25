@@ -147,6 +147,12 @@ static class ArenaPlanTests
         t = New(TripKind.SideHost); See(t, main, 3000); See(t, ring, 3000, 9); t.Return(); See(t, ring, 64000, 9);
         check(t.Step == TripStep.Over && !t.Home, "said No in the side arena: left alone");
 
+        t = New(TripKind.SideGuest); See(t, main, 3000, 0, 0, 9); See(t, ring, 3000, 9); See(t, ring, 3000, 9, 2); See(t, door, 3000, 9);
+        See(t, ring, 6000, 9); check(!did.Contains("press:out") && t.Step == TripStep.Returning, "a match that broke off: home again, its number still the side arena's");
+        See(t, ring, 100, 7); check(t.Step == TripStep.Over && t.Home, "and it stays there");
+        t = New(TripKind.SideGuest); See(t, main, 3000, 0, 0, 9); See(t, ring, 3000, 9); See(t, door, 3000, 9); See(t, ring, 23000, 9); See(t, door, 3000); 
+        check(Did("join", "home", "press:out", "home"), "really in the side arena again: out, and once more");
+
         t = New(TripKind.SideGuest); See(t, main, 4000, 0, 0, 7); check(did.Count == 0, "the partner is still in the old arena: wait");
         See(t, main, 1000, 0, 0, 9); check(Did("join"), "now there is another one");
         See(t, ring, 3000, 9); t.Return(); See(t, main, 3000); See(t, ring, 3000, 5); check(t.Step == TripStep.Over && !t.Home, "went to another arena: left alone");

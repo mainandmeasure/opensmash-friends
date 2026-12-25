@@ -209,12 +209,13 @@ namespace OpenSmash.FriendsCore
             }
             switch (word)
             {
-                case "?": if (Free && SideFrom.Length == 0) { (SideFrom, _sideAt) = (from, _clock()); Changed?.Invoke(); } else if (SideFrom != from) _send(from, "X"); return;
+                case "?": if (Free && SideFrom.Length == 0) { (SideFrom, _sideAt) = (from, _clock()); Changed?.Invoke(); } else if (SideFrom != from) _send(from, "Z"); return;   // (not this player's no: they stand in the ring, or have a plan already)
                 case "Y" when from == _asked && !_wanted: _wanted = true; _send(Leader, "S" + Short(from)); Say("Your side match comes next"); return;
                 case "X" when from == _asked: NoSide(Short(from) + " said no"); return;
+                case "Z" when from == _asked: NoSide(Short(from) + " is busy right now"); return;
                 case "O" when from == _partner:
                     _partner = "";
-                    if (InRing) { _send(from, "X"); return; }
+                    if (InRing) { _send(from, "Z"); return; }
                     _send(from, "R"); _send(Leader, "T");
                     Off?.Invoke(TripKind.SideGuest, from);
                     return;

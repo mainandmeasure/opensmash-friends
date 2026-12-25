@@ -34,11 +34,13 @@ typedef struct HookApi {
 #define LABEL 0x71037a4450ull      /* (messages, label): its text, UTF-16 */
 #define JPEG 0x710377b8b0ull       /* (shared pointer, JPEG, its size, sRGB): a picture */
 #define PUSH 0x71038f4b20ull       /* lua_pushstring */
+#define PANEL 0x71032ed230ull      /* (the menus' right panel), each frame: what its pressed button does */
 static const struct { uint64_t at; uint32_t code[4]; } CODE[] = {
     {RUN, {0xa9bd57fc, 0xa9014ff4, 0xa9027bfd, 0x910083fd}},      {REQUIRE2, {0xb0008661, 0x9104d821, 0x17fffe66, 0}},
     {LABEL, {0xa9bd57f6, 0xa9014ff4, 0xa9027bfd, 0x910083fd}},
     {JPEG, {0xd10383ff, 0xf9004bf9, 0xa90a5ff8, 0xa90b57f6}},
     {PUSH, {0xa9bc5ff8, 0xa90157f6, 0xa9024ff4, 0xa9037bfd}},
+    {PANEL, {0xa9bc5ffc, 0xa90157f6, 0xa9024ff4, 0xa9037bfd}},
 };
 
 /* Shared with the companion (companion\NativeMenu.cs): Local\osf_page_<process> */
@@ -57,7 +59,7 @@ typedef struct Shared {
 
 static const HookApi *api;
 static Shared *shared;
-static HookOrig run_o, require_o, label_o;
+static HookOrig run_o, require_o, label_o, panel_o;
 static char *script;
 static size_t script_size;
 static char folder[MAX_PATH];
@@ -254,6 +256,34 @@ static void tree(uint64_t p, int d);
 static const char *dev(const char *op, const char *a);
 #endif
 
+/* the right panel's letter: the game would look for Nintendo's news page, which is not there. It opens the inbox. */
+enum { PANEL_NOTHING = 0, PANEL_LETTER = 4, PANEL_CLOSED = 7 };
+static void panel(Ctx *c, void *user) {
+    uint64_t p = 0, q = 0;
+    int32_t pressed = 0;
+    if (peek(c->x[0] + 8, &p, 8) && peek(p + 0x80, &q, 8) && peek(q + 0x1dc, &pressed, 4) && pressed == PANEL_LETTER && drop_ask(DP_INBOX, (uint32_t)GetTickCount64())) {
+        *(int32_t *)(uintptr_t)(q + 0x1dc) = PANEL_CLOSED;
+        api->log("friends menu: the letter opens the inbox");
+    }
+    if (drop.shared && q) {   /* (+1f3: it opens or is open; +e8: 3 until it is all the way closed) */
+        uint8_t opens = 0;
+        int32_t state = 0;
+        LONG open = peek(q + 0x1f3, &opens, 1) && peek(q + 0xe8, &state, 4) && (opens || state == 3);
+        if (drop.shared->panel != open) drop.shared->panel = open;
+    }
+    panel_o(c);
+    (void)user;
+}
+
+/* what one of the game's own labels says now */
+static void rename_label(const char *label_, const char *says) {
+    int i = 0;
+    while (i < others && strcmp(other[i].label, label_)) i++;
+    if (i == 48) return;
+    MultiByteToWideChar(CP_UTF8, 0, says, -1, other[i].text, 200);
+    if (i == others) { snprintf(other[i].label, 64, "%s", label_); others++; }
+}
+
 static void require2(Ctx *c, void *user) {
     uint64_t L = c->x[0];
     if (strcmp(text_arg(L, 1), "osf")) { require_o(c); return; }
@@ -270,14 +300,8 @@ static void require2(Ctx *c, void *user) {
     else if (!strcmp(op, "top")) { if (drop.shared) InterlockedExchange(&drop.shared->top, (LONG)((uint32_t)GetTickCount64() | 1)); }
     else if (!strcmp(op, "there")) r = shared->there_at && (uint32_t)GetTickCount64() - (uint32_t)shared->there_at < 5000 ? "1" : "";
     else if (!strcmp(op, "type")) r = keyboard(c, a, b);
-    else if (!strcmp(op, "rename")) {   /* a label of the game's, and what it says now */
-        int i = 0;
-        while (i < others && strcmp(other[i].label, a)) i++;
-        if (i < 48) {
-            MultiByteToWideChar(CP_UTF8, 0, b, -1, other[i].text, 200);
-            if (i == others) { snprintf(other[i].label, 64, "%s", a); others++; }
-        }
-    }
+    else if (!strcmp(op, "rename")) rename_label(a, b);
+    else if (!strcmp(op, "open")) r = drop_ask(atoi(a), (uint32_t)GetTickCount64()) ? "1" : "";
 #ifdef OSF_DEV
     else if (!strcmp(op, "tree")) { uint64_t p = object_arg(L, 4); if (p) tree(**(uint64_t **)(p + 8), 0); }
     else if (!strcmp(op, "mem")) {   /* what a pane, or an address, holds */
@@ -409,7 +433,10 @@ __declspec(dllexport) void mod_init(const HookApi *a) {
         SetEnvironmentVariableA("OSF_ARENA_MENU", NULL);
     }
     int ok = a->install(RUN, run, NULL, &run_o) && a->install(REQUIRE2, require2, NULL, &require_o)
-          && a->install(LABEL, label, NULL, &label_o);
+          && a->install(LABEL, label, NULL, &label_o) && a->install(PANEL, panel, NULL, &panel_o);
+    rename_label("mnu_top_collection", "My Arena");
+    rename_label("mnu_top_help_collection", "Open your arena, join friends, or look into the Vault.");
+    rename_label("mnu_pallet_inbox", "Inbox");
     drop_start();
     hud_start();
     a->install_name("_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE", show_keys, NULL, &show_keys_o);

@@ -106,6 +106,9 @@ static class ReportTests
         Check(new[] { "TOPSECRET", "Playername", "Maker One", "Third Person", "203.0.113", secret, him, her, "hello", Environment.UserName, Environment.MachineName, "127.0.0" }.All(x => !text.Contains(x, StringComparison.OrdinalIgnoreCase)), "no name, address, code, message or account file is in it");
         string hash = Reports.Hash(text); int before = Heard("rep").Length;
         Check(Tell(peer, "ask", hash) == "yes" && !Until(() => Heard("rep").Length > before, 1), "nothing new: nothing is sent");
+        var crash = typeof(Engine).GetMethod("IsCrash", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        bool Crash(uint code) => (bool)crash.Invoke(null, new object[] { code })!;
+        Check(Crash(0xC0000005) && Crash(0xC0000409) && !Crash(0xFFFFFFFF) && !Crash(0xC000013A) && !Crash(0) && !Crash(1), "a game that was closed, also by force, is no crash; Windows' error codes are");
         home.Get(() => { a.Fault("The game crashed (0xC0000005)"); return 0; });
         lock (said) said.Clear();
         Check(Tell(peer, "ask", hash) == "yes" && Until(() => Whole(Heard("rep")).Contains("! The game crashed (0xC0000005), ")), "something new: it is sent");

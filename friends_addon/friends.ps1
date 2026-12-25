@@ -1,15 +1,16 @@
 ﻿# OpenSmash Friends. The desktop shortcut runs this. It starts the Friends companion and the launcher with its FRIENDS tab.
 # After an OpenSmash update the tab is built again from a copy of the new sources first. OpenSmash.exe and the official
-# sources are never changed. If the tab does not fit the new version, the official launcher opens and Friends opens in a
-# window of its own.
+# sources are never changed. OpenSmash's own launcher is not shown: icons that open it open ours (shortcuts.ps1), and one that is
+# open is closed first. If the tab does not fit the new version, Friends opens in a window of its own, and Smash starts from there.
 #   -NoStart  build and install only
 #   -Retry    try again a version whose tab failed before
 #   -Check    only look whether this PC can build the add-on
+#   -Play     Smash starts as soon as the launcher is ready
 #   -Wait     how long to wait for another setup that is running, in seconds
 # Exit code: 0 all is ready; 2 Friends works, but its tab is not there; 3 no Friends companion;
 # 4 another setup is still running; 5 no .NET 8 SDK; 6 the new companion was not built, the one before is kept; 7 a setup that was
 # stopped half way could not be taken back, so nothing was built or started; 8 another OpenSmash folder uses Friends now. The reason is written out with -NoStart and -Check.
-param([switch]$NoStart, [switch]$Retry, [switch]$Check, [int]$Wait = 600)
+param([switch]$NoStart, [switch]$Retry, [switch]$Check, [switch]$Play, [int]$Wait = 600)
 $ErrorActionPreference = 'Stop'
 # (started again by the companion, it inherits what the start before decided about OpenSmash's own update)
 if ($env:OSF_KEEP) { $env:OSF_KEEP = $null; $env:OSF_UPDATE_OK = $null; $env:OPENSMASH_FORCED_UPDATE = $null }
@@ -349,6 +350,23 @@ if (-not $got) {
     if ($NoStart) { 'another setup is still running: nothing was done' } else { Say 'Friends is still being set up. Try again in a few minutes.' 15 }
     exit 4
 }
+# An OpenSmash that is not ours is open, and nothing is at work in it or played: it closes, as with its own X
+function Close-Old {
+    if (Get-Process ssbu -ErrorAction SilentlyContinue) { return }
+    if (Test-Path (Join-Path $root 'config\update-game-build.pending')) { return }
+    . "$addon\shortcuts.ps1"
+    $mine = @(Get-Content (Join-Path $kept '*.sha256') -ErrorAction SilentlyContinue)
+    foreach ($p in Get-Process OpenSmash -ErrorAction SilentlyContinue) {
+        $at = try { $p.Path } catch { '' }
+        if (-not $at -or -not (Test-OldLauncher $at $root) -or ($at -eq $tabbed -and $mine -contains (Get-Hash $at))) { continue }   # (ours, or that of another folder with Friends)
+        $works = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($p.Id)" -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'conhost.exe', 'msedgewebview2.exe' })
+        if ($works) { Write-Log 'the old launcher is at work: it stays open'; continue }
+        & taskkill.exe /PID $p.Id 2>&1 | Out-Null   # (says it to each of its windows)
+        if (-not $p.WaitForExit(4000)) { try { $p.Kill() } catch { }; $null = $p.WaitForExit(4000) }   # (it only shows itself: nothing is lost)
+        Write-Log $(if ($p.HasExited) { 'the old launcher was open: closed' } else { 'the old launcher did not close' })
+    }
+}
+
 $why = ''; $lacks = ''
 Remove-Item (Join-Path $addon 'restored.txt') -Force -ErrorAction SilentlyContinue
 try {
@@ -364,6 +382,7 @@ try {
             if ($lines.Count -ge 2 -and $lines[0] -match '^(back\|[^|]*\|)it is not built yet\.$' -and $lines[1].TrimEnd('\') -eq $addon.TrimEnd('\')) { [IO.File]::WriteAllText($result, $Matches[1] + $(if ($lacks -or -not $can) { "$lacks" -replace '\s+', ' ' }) + "`r`n$($lines[1])`r`n") }
         }
     } catch { Write-Log "the result was not written: $_" }
+    if (-not $NoStart -and $can) { Close-Old }
     # OpenSmash's next version (core\Keep.cs): it goes in only when it was tried with Friends, and what does not work is taken back.
     # (OSF_UPDATE_OK is empty then, and a variable that is empty is none: OSF_KEEP says that somebody looked)
     $may = 'own'; $closed = -not (Get-Process OpenSmash, ssbu -ErrorAction SilentlyContinue)
@@ -396,6 +415,7 @@ if (-not $can) {   # (a tab with no companion behind it does nothing)
     exit 3
 }
 
+try { . "$addon\shortcuts.ps1"; $did = @(Set-Shortcuts $addon $root); if ($did) { Write-Log "now open this launcher: $($did -join ', ')" } } catch { Write-Log "the shortcuts: $_" }
 if (Get-Process OpenSmash -ErrorAction SilentlyContinue) {   # (open already: its window comes to the front)
     $p = Start-Process $app "--root `"$root`" --addon `"$addon`" --show" -PassThru; $null = $p.Handle
     if ($p.WaitForExit(10000) -and $p.ExitCode -eq 3) { Say 'Friends is in use by another OpenSmash folder. Close that OpenSmash first, then open this one.' 15; exit 8 }
@@ -403,13 +423,9 @@ if (Get-Process OpenSmash -ErrorAction SilentlyContinue) {   # (open already: it
 }
 if ($may -match '^go (\S+)') { $env:OSF_KEEP = '1'; $env:OSF_UPDATE_OK = $Matches[1] } elseif ($may -and $may -ne 'own') { $env:OSF_KEEP = '1'; $env:OSF_UPDATE_OK = ''; $env:OPENSMASH_FORCED_UPDATE = '0' }
 $env:OPENSMASH_FRIENDS_APP = $app; $env:OPENSMASH_FRIENDS_ROOT = $root; $env:OPENSMASH_FRIENDS_ADDON = $addon
-$say = ''
-if ($why) {
-    $say = " --no-tab `"$($why -replace '["\\]', '')`""
-    # (its window opens by itself the first time a version's tab fails; after that it waits in the notification area)
-    $s = if (Test-Path $stateFile) { Get-Content $stateFile -Raw | ConvertFrom-Json } else { $null }
-    $told = Join-Path $addon 'told.txt'
-    if ($s -and $s.failed -eq $why -and -not ((Test-Path $told) -and (Get-Content $told -TotalCount 1) -eq $s.failedKey)) { Set-Content $told $s.failedKey; $say += ' --show' }
-}
-Start-Process $app "--root `"$root`" --addon `"$addon`"$say"
-Start-Process $(if ($why) { $official } else { $tabbed }) -WorkingDirectory $root
+if ($Play) { $env:OSF_PLAY = '1' }
+if (-not $why) { Start-Process $app "--root `"$root`" --addon `"$addon`""; Start-Process $tabbed -WorkingDirectory $root; return }
+# (no launcher with Friends now: our own window has everything, and starts Smash. Only an update of OpenSmash's own needs its launcher:
+# that works minimized, our window says what goes on, and the companion opens the new one after it)
+Start-Process $app "--root `"$root`" --addon `"$addon`" --no-tab `"$($why -replace '["\\]', '')`" --show"
+if ($why -eq 'the OpenSmash update is not finished') { Start-Process $official -WorkingDirectory $root -WindowStyle Minimized }

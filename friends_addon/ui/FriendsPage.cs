@@ -44,6 +44,8 @@ namespace OpenSmash.Launcher
         void SignIn() { }
         /// <summary>whose account that is, "" when none is signed in or the launcher has no accounts; and the way to another one</summary>
         string SignedInAs => "";
+        /// <summary>the launcher is not ready yet, or starts the game: what it says about that. Done: 0 to 1, less when it is not known; Ask: it did not work, boot:retry and boot:continue</summary>
+        (string Title, string Text, float Done, bool Ask)? Waits => null;
         void SignOut() { }
     }
 
@@ -56,7 +58,8 @@ namespace OpenSmash.Launcher
         int _answered;
         bool _steamShown;
 
-        public FriendsPage(IFriendsHost host, IFriendsLink link) { _h = host; _link = link; _press = Click; _motion.Tick += (s, e) => Moved(); host.Window.Disposed += (s, e) => _motion.Dispose(); }
+        public FriendsPage(IFriendsHost host, IFriendsLink link) { _h = host; _link = link; _press = Click; _motion = new Beat(host.Window, Moved); BufferedGraphicsManager.Current.MaximumBuffer = new Size(3840, 2160);   // (kept from picture to picture, not made anew)
+            host.Window.Disposed += (s, e) => _motion.Dispose(); }
 
 
         // (the view can be replaced by a newer one at any moment, from another thread: whoever needs two things of it takes it once)

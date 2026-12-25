@@ -17,7 +17,7 @@ namespace OpenSmash.Launcher
     /// <summary>a value that glides to where it should be; the clock runs only while something glides</summary>
     internal sealed class Glide : IDisposable
     {
-        readonly System.Windows.Forms.Timer _clock = new() { Interval = 15 };
+        readonly System.Windows.Forms.Timer _clock = new() { Interval = 10 };
         readonly Action _draw;
         readonly Func<float> _to;
         readonly float _part;
@@ -102,7 +102,7 @@ namespace OpenSmash.Launcher
         protected readonly FlowLayoutPanel Rows;
         protected readonly float S;
         protected readonly int Wide;   // of a row
-        readonly System.Windows.Forms.Timer _in = new() { Interval = 15 };
+        readonly System.Windows.Forms.Timer _in = new() { Interval = 10 };
         readonly Cross _cross;
         readonly string _title;
         readonly long _born = Environment.TickCount64;

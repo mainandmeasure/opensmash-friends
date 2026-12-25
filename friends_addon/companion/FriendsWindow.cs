@@ -37,12 +37,11 @@ namespace OpenSmash.Launcher
             Text = "OpenSmash Friends";
             Icon = icon;
             FormBorderStyle = FormBorderStyle.None;
-            StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Theme.Bg;
             KeyPreview = true;
-            ClientSize = Theme.WindowSize();
             Snapping.For(this, new Size((int)(480 * Theme.MonitorScale(Screen.PrimaryScreen!)), (int)(270 * Theme.MonitorScale(Screen.PrimaryScreen!))));
+            Room.Take(this);
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             _fade.Tick += (s, e) => Step();
             KeyDown += (s, e) => Page.Key(e);
@@ -57,9 +56,13 @@ namespace OpenSmash.Launcher
         public float HeaderPx => 0;   // (the page draws the whole window)
         public bool FromPad => false;
         public IReadOnlyList<(string Id, string Name, string Why)> Pages => new[] { ("play", "Open the Launcher", "Play Smash, mods and settings") };
-        public void OpenPage(string id) => _openLauncher();
+        public void OpenPage(string id) { if (Plays() != null) Opens(); else _openLauncher(); }
+        public Action Opens = () => { };
         public string Root { get; }
-        public void PlaySmash() => _openLauncher();
+        public Func<Action?> Plays = () => null;   // (no launcher with Friends on this PC: Smash starts without one)
+        public Func<bool> Works = () => false;
+        public void PlaySmash() { if (Plays() is { } play) play(); else _openLauncher(); }
+        public (string Title, string Text, float Done, bool Ask)? Waits => Works() ? ("Updating OpenSmash", "It opens by itself when that is done", 0, false) : null;
         internal (bool Wanted, bool Waits, string Trouble) Gate;   // (the launcher signs in; set by tests only)
         public (bool Wanted, bool Waits, string Trouble) Account => Gate;
         internal string Name1 = "";   // (tests only, too)
@@ -125,6 +128,24 @@ namespace OpenSmash.Launcher
 
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int msg, IntPtr w, IntPtr l);
+
+        // its edges and corners make it bigger and smaller, as the launcher's do
+        int Edge(Point p)
+        {
+            if (WindowState != FormWindowState.Normal) return 0;
+            int d = Math.Max(6, (int)(6 * S)), x = p.X < d ? 1 : p.X >= ClientSize.Width - d ? 2 : 0, y = p.Y < d ? 3 : p.Y >= ClientSize.Height - d ? 6 : 0;
+            return x + y == 0 ? 0 : 9 + x + y;   // (HTLEFT 10, HTRIGHT 11, HTTOP 12 .. HTBOTTOMRIGHT 17)
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x84)
+            {
+                long at = m.LParam;
+                if (Edge(PointToClient(new Point((short)(at & 0xffff), (short)(at >> 16 & 0xffff)))) is > 0 and int edge) { m.Result = edge; return; }
+            }
+            base.WndProc(ref m);
+        }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {

@@ -163,7 +163,7 @@ namespace OpenSmash.Launcher
         public int Tab => _ask != null || _path.Count != 1 ? -1 : Array.IndexOf(Tabs, Page);
         static readonly string[] Tabs = { "friends", "recents", "inbox" };
         /// <summary>the arena's own menu: it is at the right side</summary>
-        public bool InArena => _path.Count > 0 && _path[0].Page == "arena";
+        public bool InArena => _path.Count > 0 && _path[0].Page is "arena" or "invite";
         public int Chosen { get; private set; }
         /// <summary>what waits for this player: messages, requests, an invite, a call</summary>
         public int Waiting => WaitingIn(_host.View);
@@ -343,7 +343,7 @@ namespace OpenSmash.Launcher
             string title = _ask != null ? "Are you sure?" : Page.Split(':')[0] switch
             {
                 "friend" or "player" or "chat" => Page[(Page.IndexOf(':') + 1)..],
-                "add" => "Add a Friend", "steam" => "Steam Friends", "settings" => "Settings", "blocked" => "Blocked", "new" => "New Message", "recents" => "Recents", "inbox" => "Inbox", "invite" => "Invite Friends", "arena" => "Arena Menu", _ => "Friends",
+                "add" => "Add a Friend", "steam" => "Steam Friends", "settings" => "Settings", "blocked" => "Blocked", "new" => "New Message", "recents" => "Recents", "inbox" => "Inbox", "invite" => "Invite Friends", "myarena" => "My Arena", "join" => "Join Friends", "arena" => "Arena Menu", _ => "Friends",
             };
             static string One(string s) => FriendWords.Plain(s.Replace('\x1f', ' ').Replace('\n', ' ').Replace('\r', ' '));
             static string Cut(string s, int most) => s.Length <= most ? s : s[..(most - 1)].TrimEnd() + "…";
@@ -556,8 +556,24 @@ namespace OpenSmash.Launcher
                     break;
                 }
 
+                // the tile that was the Vault: everything of an own arena, friends' arenas, and the Vault itself
+                case "myarena":
+                {
+                    int open = v.Friends.Count(f => !f.Pending && (f.State.StartsWith("HOST") || f.State == "IN AN ARENA")), up = v.Friends.Count(f => f.Up && !f.Pending);
+                    Add("open", "Open My Arena", "Friends can walk in", "Your arena opens by itself", "Go", () => Walk("host", "Opening your arena"));
+                    Add("friends", "Join Friends", open > 0 ? open + (open == 1 ? " is" : " are") + " in an arena" : up > 0 ? up + " online" : "nobody is online", "", ">", () => Go("join"));
+                    Add("ask", "Invite Friends", "They get Join, your arena opens", "", ">", () => Go("invite"));
+                    Add("vault", "Vault", "Replays, records, music", "The game's own Vault", "Open", () => { _link.Ask("vault"); Leave?.Invoke(); });
+                    break;
+                }
+
+                case "join":
+                    foreach (var f in v.Friends.Where(f => !f.Pending && (f.State.StartsWith("HOST") || f.State == "IN AN ARENA"))) Playing(f, Short(f));
+                    if (tiles.Count == 0) { Nothing("No friend is in an arena", "Invite one, and yours opens by itself"); Pill("ask", "Invite Friends", () => Go("invite")); }
+                    break;
+
                 case "invite":
-                    _sub = "They come into this arena";
+                    _sub = AtMenu ? "Your arena opens, and they come in" : "They come into this arena";
                     foreach (var f in v.Friends.Where(f => f.Up && !f.Pending)) Person("i" + f.Name, f, Short(f), "", "Invite", () => Invite(f.Name));
                     if (tiles.Count == 0) Nothing("Nobody is online", "Try again later");
                     break;

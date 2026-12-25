@@ -19,6 +19,7 @@ function osf.tick()
   local wants = osf.do_("wants")
   local title, before = wants:match("^([^\31]+)\31(.*)$")
   local way = wants:match("^walk:(%l+)$")
+  if wants == "vault" then osf.set("vault", "1") end
   if way then   -- (into an arena from the game's menus: as when the game starts with it)
     osf.do_("walkon")
     osf.set("walk", way) osf.set("walked", "")
@@ -58,18 +59,58 @@ osf.patch["menu/main/main_menu_footer"] = function(m)
   local update = m.update
   m.update = function(self, layer, ...)
     osf.tick()
-    if layer and layer == osf.first then osf.do_("top") end
+    if layer and layer == osf.first then
+      osf.do_("top")
+      if osf.chest and osf.do_("there") == "1" then
+        local tile = osf.chest
+        osf.chest = nil
+        local ok, e = pcall(function() for _, n in ipairs{"icon_sdw", "icon_off", "icon_on"} do tile:get_pane(n):set_visible(false) end end)
+        if not ok then osf.log("the tile's picture: " .. tostring(e)) end
+      end
+    end
     if osf.online and osf.get("arena") == "1" then osf.set("arena", "") osf.set("go", "SEQUENCE_ONLINE_MELEE_ROOM") end
-    if osf.online and osf.get("go") ~= "" and state and STATE_TERM then
+    if osf.get("go") ~= "" and layer and layer == osf.first then   -- (through the game's own Online, as its tile does: that connects first)
+      if osf.get("asked") == "1" then osf.set("asked", "") osf.set("go", "") osf.set("walk", "")   -- (back here: no connection, and the game has said so)
+      else
+        osf.set("asked", "1")
+        local r = update(self, layer, ...)
+        layer.layout_root:set_enable_input(false)
+        state:push(STATE_ONLINE_IN)
+        return r
+      end
+    end
+    if osf.online and osf.get("go") ~= "" and state and STATE_TERM and Network:is_connected() then
+      osf.set("asked", "")
       local to = _G[osf.get("go")]
       osf.set("go", "")
       if to then root_type = to state:set(STATE_TERM) end
+    end
+    if layer and layer == osf.first and osf.get("vault") == "1" then   -- (from My Arena: the game's own Vault, as its tile did)
+      osf.set("vault", "")
+      local r = update(self, layer, ...)
+      layer.layout_root:set_enable_input(false)
+      state:push(STATE_COLLECTION_IN)
+      return r
     end
     return update(self, layer, ...)
   end
 end
 
-osf.patch["menu/main/main_menu_layer_top"] = function(m) osf.first = m end
+-- the Vault's tile is My Arena: it opens the friends' menu at that page, and the Vault is on it. Without the companion it is the
+-- Vault as ever. The chest makes room for the picture that the companion draws there (companion\DropMenu.cs).
+osf.patch["menu/main/main_menu_layer_top"] = function(m)
+  osf.first = m
+  local initialize = m.initialize
+  m.initialize = function(self, ...)
+    local r = initialize(self, ...)
+    local tile = self.button_table[button.COLLECTION]
+    tile.func_decide = function()
+      if osf.do_("open", "3") == "1" then tile.state = nil else tile.state = STATE_COLLECTION_IN end
+    end
+    osf.chest = self.layout_view:get_parts("set_parts_btn_colle")
+    return r
+  end
+end
 
 -- ---- into the arena by itself: the host's is created, a friend's is joined
 -- Which screen it is on comes from the game's own layouts (the one that takes the buttons), read again before every press. One

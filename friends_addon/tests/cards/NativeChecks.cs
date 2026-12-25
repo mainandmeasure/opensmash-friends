@@ -337,6 +337,37 @@ public static class NativeChecks
                     host.Said.Clear();
                 }
 
+                stage = "The tile that was the Vault";
+                using (menu = NewMenu())
+                {
+                    host.View.Friends.Clear();
+                    host.View.Friends.Add(new FriendRow { Name = "P2", Code = "x", Place = 1, Up = true });
+                    bool left = false;
+                    menuType!.GetProperty("Leave", instance)!.SetValue(menu, (Action)(() => left = true));
+                    Press("open", "myarena");
+                    Title("My Arena");
+                    Same("Everything of an arena, and the Vault", "Open My Arena", "Join Friends", "Invite Friends", "Vault");
+                    Choose("vault");
+                    Record(left, "The Vault is still there: the menu goes and the game opens it");
+                    Choose("friends");
+                    Title("Join Friends");
+                    Record(HasAction("Invite Friends"), "Nobody has an arena: invite somebody");
+                    host.View.Friends[0].State = "IN AN ARENA";
+                    Record(HasAction("P2"), "A friend's arena is there to walk into");
+                    host.View.Friends[0].State = "";
+                    Back(); Choose("ask");
+                    Same("Who can come", "P2");
+                    Back(); left = false; Choose("open");
+                    Record(left, "The own arena opens");
+                }
+                var opens = app.GetType("OpenSmash.Launcher.GameHud", true)!.GetMethod("Opens", BindingFlags.NonPublic | BindingFlags.Static)!;
+                string At(int button, bool arena, int waiting) => (string)opens.Invoke(null, [button, arena, waiting])!;
+                Record(At(1, false, 0) == "inbox" && At(3, false, 5) == "myarena" && At(2, true, 0) == "invite" && At(0, true, 3) == "arena" && At(0, false, 1) == "inbox" && At(0, false, 0) == "friends", "Each button opens its own page");
+                if (Environment.GetEnvironmentVariable("OSF_PICTURES") is { Length: > 0 } pictures)
+                    foreach (var (name, args) in new (string, object[])[] { ("ArenaOf", []), ("ButtonOf", ["Arena Menu", "\u2212"]), ("ButtonOf", ["Invite", "ZL"]), ("ButtonOf", ["Arena Menu", "BACK"]) })
+                        using (var made = (System.Drawing.Bitmap)app.GetType("OpenSmash.Launcher.DropPanel", true)!.GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, args)!)
+                            made.Save(Path.Combine(pictures, name + args.Length + (args.Length > 1 ? (string)args[0] + ((string)args[1]).Length : "") + ".png"));
+
                 stage = "In an arena";
                 using (menu = NewMenu())
                 {

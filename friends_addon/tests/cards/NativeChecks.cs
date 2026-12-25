@@ -427,6 +427,17 @@ public static class NativeChecks
         using var hud = (IDisposable)Activator.CreateInstance(type, folder, true, (Func<int>)(() => game), (Func<string>)(() => "off"), (Action<string>)(_ => { }), (Func<bool>)(() => false),
             (Func<int, bool, List<(string, int, int)>>)((_, _) => new()), (Func<int>)(() => 0), (Func<string>)(() => "switchpro"))!;
         type.GetProperty("Friends")!.SetValue(hud, menu);
+        // the arena's TV, without a sound; the "copied" link is the one in tv.txt
+        var tvType = app.GetType("OpenSmash.Launcher.Tv", true)!;
+        var made = tvType.GetConstructors()[0];
+        var page = Delegate.CreateDelegate(made.GetParameters()[4].ParameterType, app.GetType("OpenSmash.Launcher.TvPage", true)!.GetMethod("Open")!);
+        string link = Path.Combine(folder, "tv.txt");
+        using var tv = (IDisposable)made.Invoke(new object?[] { true, (Action<string>)(t => Console.WriteLine("tv tells " + t)), (Func<string>)(() => File.Exists(link) ? File.ReadAllText(link) : ""),
+            (Func<(uint, OpenSmash.FriendsCore.Near.Scene, IReadOnlyDictionary<int, string>)>)(() => (1u, OpenSmash.FriendsCore.Near.Scene.None, new Dictionary<int, string>())), page, null });
+        tvType.GetMethod("Louder")!.Invoke(tv, new object[] { -100 });
+        tvType.GetProperty("Changed")!.SetValue(tv, (Action)(() => menuType.GetMethod("News")!.Invoke(menu, null)));
+        menuType.GetProperty("Tv")!.SetValue(menu, tv);
+        type.GetProperty("Tv")!.SetValue(hud, tv);
         type.GetProperty("Learned")!.SetValue(hud, Path.Combine(folder, "never", "quickmenu.txt"));
         var end = new System.Windows.Forms.Timer { Interval = seconds * 1000 };
         end.Tick += (_, _) => System.Windows.Forms.Application.ExitThread();

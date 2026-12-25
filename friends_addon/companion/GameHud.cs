@@ -27,7 +27,7 @@ namespace OpenSmash.Launcher
 
     sealed unsafe class HudLink : IDisposable
     {
-        public const int Images = 63, Quick = 46, Shared = 16, Sprites = 64, Wide = 768, High = 240;
+        public const int Images = 71, Quick = 46, Shared = 16, Sprites = 64, Wide = 768, High = 240;
         const int Head = 64, One = 56, Image = 16 + Wide * High * 4;
         MemoryMappedFile? _file;
         MemoryMappedViewAccessor? _view;

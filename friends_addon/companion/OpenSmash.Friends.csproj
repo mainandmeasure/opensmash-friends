@@ -31,13 +31,11 @@
     <ProjectReference Include="..\core\OpenSmash.Friends.Core.csproj" />
     <InternalsVisibleTo Include="TvTests" />
   </ItemGroup>
-  <!-- The arena TV's YouTube plays in Windows' WebView2. Only a PC that has this package already builds it in: nothing is downloaded for
-       it, and without it all else works (TvWeb.cs). -->
-  <PropertyGroup>
-    <TvWebPackage>1.0.4258.31</TvWebPackage>
-    <TvPackages>$(NUGET_PACKAGES)</TvPackages>
-    <TvPackages Condition="'$(TvPackages)' == ''">$(USERPROFILE)\.nuget\packages</TvPackages>
-  </PropertyGroup>
-  <PropertyGroup Condition="Exists('$(TvPackages)\microsoft.web.webview2\$(TvWebPackage)\microsoft.web.webview2.nuspec')"><DefineConstants>$(DefineConstants);WEBVIEW</DefineConstants><TvWeb>true</TvWeb><NuGetAudit>false</NuGetAudit><!-- (that would ask the net) --></PropertyGroup>
-  <ItemGroup Condition="'$(TvWeb)' == 'true'"><PackageReference Include="Microsoft.Web.WebView2" Version="[$(TvWebPackage)]" /></ItemGroup>
+  <!-- The arena TV's YouTube plays in Windows' own browser part, WebView2 (TvWeb.cs). The two small files of Microsoft's that lead there
+       come with Friends (webview2\LICENSE.txt): nothing is downloaded for it, and without them all else works. -->
+  <PropertyGroup Condition="Exists('webview2\Microsoft.Web.WebView2.Core.dll')"><DefineConstants>$(DefineConstants);WEBVIEW</DefineConstants><TvWeb>true</TvWeb></PropertyGroup>
+  <ItemGroup Condition="'$(TvWeb)' == 'true'">
+    <Reference Include="Microsoft.Web.WebView2.Core"><HintPath>webview2\Microsoft.Web.WebView2.Core.dll</HintPath></Reference>
+    <None Include="webview2\WebView2Loader.dll" Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

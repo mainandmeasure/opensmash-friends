@@ -278,6 +278,7 @@ namespace OpenSmash.Launcher
             _dropped.Zl(arena);
             menu.AtMenu = main || scene == ArenaDoor;
             _dropped.Beat(may, menu.Typing);
+            _dropped.Rematch(menu.ArenaTick(game, _link.Phase, arena && may));
             _drop ??= new DropPanel(_link, menu, Face);
             if (!_dropShown) { menu.Sound = _dropped.Sound; menu.Leave = _dropped.Close; }
             bool open = _dropped.Open && _link.Phase == 0;

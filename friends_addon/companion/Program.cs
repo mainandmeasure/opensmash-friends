@@ -79,6 +79,8 @@ namespace OpenSmash.Launcher
         readonly Dictionary<string, ChatWindow> _chats = new(StringComparer.OrdinalIgnoreCase);
         GameChat? _gameChat;
         readonly HashSet<string> _writing = new();   // (who the messages over the game say is writing)
+        Engine? IGameMenuHost.ArenaEngine => _engine;
+        bool IGameMenuHost.ArenaSpeaking => _voice is { Speaking: true, Muted: false, MicrophoneLost: false };
         NativeMenu? _gameMenu;
         GameHud? _hud;
         MovingCard? _moving;

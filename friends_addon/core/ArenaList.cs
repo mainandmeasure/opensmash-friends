@@ -111,6 +111,7 @@ namespace OpenSmash.FriendsCore
                 WalkOn();
                 _room = ArenaOf?.Invoke(game) ?? (OperatingSystem.IsWindows() ? _doorway.Arena(game) : 0);
             }
+            RefreshArena(game);
             foreach (string old in _rooms.Where(a => DateTime.UtcNow - a.Value.At > ArenaFor || !Data.List.Any(f => f.Code == a.Key)).Select(a => a.Key).ToList()) _rooms.Remove(old);
             if (game != 0)
                 SmashList.Write(game, SmashList.Text(Data.Sorted().Where(f => !Data.IsBlocked(f.Name) && !Data.BlockedAddress(f.Code)).Select(f =>

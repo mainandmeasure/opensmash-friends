@@ -15,6 +15,8 @@ namespace OpenSmash.Launcher
 {
     interface IGameMenuHost
     {
+        Engine? ArenaEngine => null;
+        bool ArenaSpeaking => false;
         FriendsView View { get; }
         void Do(FriendsCommand c);
         /// <summary>null: no call and no voice chat</summary>
@@ -114,7 +116,7 @@ namespace OpenSmash.Launcher
 
     enum TileLook { Card, Pill, Said }
 
-    sealed class NativeMenu : IDisposable
+    sealed partial class NativeMenu : IDisposable
     {
         internal sealed class Tile
         {
@@ -219,6 +221,7 @@ namespace OpenSmash.Launcher
         public bool Press(DropKey key)
         {
             if (!Open || Typing) return true;
+            if (Page == "vote" && key == DropKey.Back) { Room?.Vote(false); return false; }
             var free = Enumerable.Range(0, _tiles.Count).Where(i => _tiles[i].Look != TileLook.Said).ToList();
             int at = free.IndexOf(Chosen);
             var t = at >= 0 ? _tiles[Chosen] : null;
@@ -282,6 +285,7 @@ namespace OpenSmash.Launcher
             else if (_path.Count == 0) return;
             else if (e[0] == "close")
             {
+                if (Page == "vote") Room?.Vote(false);
                 _tiles.Clear();
                 _path.Clear();
                 if (_type != null) _link.Ask("");
@@ -342,6 +346,9 @@ namespace OpenSmash.Launcher
             _want = "";
             string title = _ask != null ? "Are you sure?" : Page.Split(':')[0] switch
             {
+                "sounds" => "Soundboard", "song" => "Victory Song",
+                "people" => "Player List", "ear" => Page[4..],
+                "vote" => "Rematch?", "rules" => "Rematch",
                 "friend" or "player" or "chat" => Page[(Page.IndexOf(':') + 1)..],
                 "add" => "Add a Friend", "steam" => "Steam Friends", "settings" => "Settings", "blocked" => "Blocked", "new" => "New Message", "recents" => "Recents", "inbox" => "Inbox", "invite" => "Invite Friends", "myarena" => "My Arena", "join" => "Join Friends", "arena" => "Arena Menu", _ => "Friends",
             };
@@ -546,10 +553,12 @@ namespace OpenSmash.Launcher
                     break;
                 }
 
+                case "sounds": case "song": case "people": case "ear": case "vote": case "rules": ArenaTiles(tiles); break;
                 case "arena":
                 {
                     int online = v.Friends.Count(f => f.Up && !f.Pending), unread = v.Friends.Sum(f => f.Unread);
                     Add("friends", "Invite Friends", online == 0 ? "nobody is online" : online + " online", "", ">", () => Go("invite"));
+                    ArenaTiles(tiles);
                     Add("inbox", "Messages", unread == 0 ? "" : unread + " new", "", ">", () => Go("inbox"));
                     if (_host.Muted is { } muted) Add("mic", "My Mic", "", "Your friends in the voice chat hear you", muted ? "Off" : "On", () => _host.Mic(muted));
                     Add("settings", "Settings & Controls", "", "", ">", () => Go("settings"));

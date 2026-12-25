@@ -113,6 +113,7 @@ static class P
         AssemblyLoadContext.Default.Resolving += (c, n) => File.Exists(Path.Combine(app, n.Name + ".dll")) ? c.LoadFromAssemblyPath(Path.Combine(app, n.Name + ".dll")) : null;
         var type = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(app, "OpenSmash.Friends.dll")).GetType("OpenSmash.Launcher.InviteCard", true)!;
         var before = GetForegroundWindow();
+        if (args is [_, _, "arena"]) { ArenaChecks.Run(type.Assembly, Check); return bad; }
         if (args.Length > 2 && args[2] == "speed") return Speed.Run(type.Assembly, args[1], Check) + bad;
         if (args.Length > 2 && args[2] == "peer")
         {

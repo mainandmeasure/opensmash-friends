@@ -100,7 +100,8 @@ static void drop_step(uint64_t *x, int fight, uint32_t now) {   /* x: the contro
     if (drop.pad[k].sticks) { x[1] &= ~(uint64_t)DB_STICKS; x[2] = x[3] = 0; }
     if (fresh & DB_A) drop.last = x[0];
     int page = -1;
-    if (drop.ask) {   /* (the one who pressed has it; is that controller gone, the next one) */
+    if (!fight && !drop.owner && s->may && s->zl && s->spare[0] && (!drop.last || x[0] == drop.last)) page = DP_MINUS;
+    else if (drop.ask) {   /* (the one who pressed has it; is that controller gone, the next one) */
         if (now - drop.ask_at > 1500 || fight) InterlockedExchange(&drop.ask, 0);
         else if (x[0] == drop.last || now - drop.ask_at > 300) page = InterlockedExchange(&drop.ask, 0);
     } else if (fresh & DB_MINUS && !(b & (DB_L | DB_R))) page = DP_MINUS;

@@ -571,7 +571,6 @@ namespace OpenSmash.Launcher
                     Add("inbox", "Messages", unread == 0 ? "" : unread + " new", "", ">", () => Go("inbox"));
                     if (_host.Muted is { } muted) Add("mic", "My Mic", "", "Your friends in the voice chat hear you", muted ? "Off" : "On", () => _host.Mic(muted));
                     Add("settings", "Settings & Controls", "", "", ">", () => Go("settings"));
-                    LeaveTile(tiles);
                     break;
                 }
 

@@ -15,7 +15,7 @@ public sealed class ArenaKeeper
     public readonly record struct Walk(bool Host, string Friend);
     public static string Ticket() => Convert.ToHexString(RandomNumberGenerator.GetBytes(8));
 
-    const long Hold = 60000, Wait = 600000, Fresh = 16000;
+    const long Hold = 60000, Wait = 600000, Fresh = 16000, Gone = 12000;
     readonly int _places;
     public ArenaKeeper(int capacity = 8) => _places = Math.Clamp(capacity, 2, 8) - 1;
 
@@ -43,11 +43,11 @@ public sealed class ArenaKeeper
     string _room = "", _target = "", _mine = "", _next = "", _ticket = "";
     long _announceUntil;
     long _until, _pulse, _lost = -1, _leaderUntil, _expectedUntil, _offer;
-    bool _hosting, _expectedHost, _left, _sent, _moving, _wasFull, _orphan;
+    bool _hosting, _expectedHost, _left, _sent, _moving, _wasFull, _orphan, _broke = true;
     string _expected = "";
     public bool Active => _room.Length != 0 || _hosts.Count != 0 || _seen.Count != 0;
     public bool Waiting => _ticket.Length > 0;
-    public bool Returning => !_hosting && _lost >= 0 && !_sent;
+    public bool Returning => !_hosting && _lost >= 0 && !_sent && (_broke || _moving);
     public bool Pending => Waiting || Returning;
     public bool Guest => !_hosting && !_left && _target.Length > 0 && _lost < 0 && !Waiting;
     public string HostFor(string friend, string room, long now)
@@ -154,8 +154,9 @@ public sealed class ArenaKeeper
         return true;
     }
 
-    public void Step(long now, string here, IReadOnlyDictionary<string, Peer> peers, bool open, Func<Walk, bool> walk, bool own = false)
+    public void Step(long now, string here, IReadOnlyDictionary<string, Peer> peers, bool open, Func<Walk, bool> walk, bool own = false, bool broke = true, bool away = false)
     {
+        _broke = broke;
         foreach (var k in _seen.Where(x => now >= x.Value).Select(x => x.Key).ToArray()) _seen.Remove(k);
         foreach (var k in _full.Where(x => now >= x.Value.Until || !peers.ContainsKey(x.Key)).Select(x => x.Key).ToArray()) _full.Remove(k);
         foreach (var k in _hosts.Where(x => now >= x.Value.Until || !peers.ContainsKey(x.Key)).Select(x => x.Key).ToArray()) _hosts.Remove(k);
@@ -222,11 +223,20 @@ public sealed class ArenaKeeper
         if (_lost < 0) { _lost = now; _until = now + Hold; }
         if (now >= _until) { Clear(); return; }
         if (_sent || now - _lost < 3000) return; // Ignore a missing sample and give B a chance.
-        if (old.Room != _room || _leaderUntil != 0 && now >= _leaderUntil) _moving = true;
+        // (The next host is only told to who is in the arena: outside, the host's own sign of life counts.)
+        bool alive = _hosts.TryGetValue(_target, out var sign) && sign.Room == _room;
+        if (old.Room != _room || broke && !alive && _leaderUntil != 0 && now >= _leaderUntil) _moving = true;
         if (!_moving)
         {
             // Room advertisements outlive a crashed host. Wait for a live pulse before using one.
             if (_leaderUntil != 0 && (!_hosts.TryGetValue(_target, out var live) || live.Until - Fresh < _lost)) return;
+            // No error from the game, and the host still there: they left themselves, and nobody brings them back.
+            // (away: on their way to Training or a side match, which come back by themselves)
+            if (!broke)
+            {
+                if (!away && now - _lost >= Gone) { Send(_target, "leave", _mine); Clear(); }
+                return;
+            }
             _sent = walk(new(false, _target));
             return;
         }

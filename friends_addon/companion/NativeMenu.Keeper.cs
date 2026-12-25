@@ -44,13 +44,6 @@ sealed partial class NativeMenu
                 Button = "Cancel", Help = "B to cancel", Do = () => CancelPlace() });
     }
 
-    void LeaveTile(List<Tile> tiles)
-    {
-        if (ArenaEngine is { } engine && engine.Keeper.Guest)
-            tiles.Add(new Tile { Key = "leaveplace", Name = "Leave", Line = "Don't bring me back", Button = "Leave",
-                Do = () => { engine.LeavePlace(); _said = "You can leave the arena now"; } });
-    }
-
     void MessageTile(List<Tile> tiles, string who)
     {
         if (ArenaEngine is not { } engine) return;

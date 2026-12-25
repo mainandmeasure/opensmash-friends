@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System.Net;
+using System.Reflection;
+using OpenSmash.FriendsCore;
+
+static class ArenaAudioTests
+{
+    public static void Run(Action<bool,string> check)
+    {
+        var sounds = Enumerable.Range(0, 8).Select(ArenaSounds.Make).ToArray();
+        check(sounds.Select(s => s.Length).Distinct().Count() == 8 && sounds.All(s =>
+            s.Length <= VoiceCodec.Rate && s.All(v => Math.Abs((int)v) < 17000) && s.Any(v => v > 100)), "eight short sounds");
+        check(ArenaSounds.Make(8).Length == 0, "no ninth sound");
+        var wav = new MemoryStream();
+        using var w = new BinaryWriter(wav, System.Text.Encoding.ASCII, true);
+        const int bytes = 11 * 44100 * 4;
+        w.Write("RIFF"u8); w.Write(36 + bytes); w.Write("WAVEfmt "u8); w.Write(16);
+        w.Write((short)1); w.Write((short)2); w.Write(44100); w.Write(44100 * 4);
+        w.Write((short)4); w.Write((short)16); w.Write("data"u8); w.Write(bytes);
+        for (int i = 0; i < bytes / 4; i++) { w.Write((short)2000); w.Write((short)0); }
+        wav.Position = 0;
+        var song = ArenaSounds.Wave(wav);
+        check(song.Length == 160000 && song[0] == 0 && song[320] == 500 && song[^1] == 0, "10 seconds, downmix, fade");
+        wav.SetLength(wav.Length - 1); wav.Position = 0;
+        check(ArenaSounds.Wave(wav).Length == 0, "truncated song refused");
+        Near.Scene Scene(int a, int b) => new(0, 3, 0, 0, [], false, null, [(byte)a, (byte)b, 255, 255, 255, 255, 255, 255]);
+        var finish = new ArenaFinish();
+        finish.Look(Scene(1, 0), 2);
+        check(!finish.Won, "no win from an isolated frame");
+        finish.Look(Scene(1, 1), 2); finish.Look(Scene(1, 255), 2);
+        check(!finish.Won, "unknown count");
+        finish.Look(Scene(0, 1), 2);
+        check(!finish.Won && finish.Winner == 1, "opponent won");
+        finish.Look(Scene(1, 0), 2);
+        check(!finish.Won, "contradictory result cannot play a song");
+        finish = new();
+        finish.Look(Scene(1, 1), 2); finish.Look(Scene(1, 0), 2);
+        check(finish.Won, "local last stock");
+        finish = new();
+        finish.Look(Scene(1, 1) with { Local = -1 }, 2); finish.Look(Scene(1, 0) with { Local = -1 }, 2);
+        check(finish.Winner == 0 && !finish.Won, "watchers have no victory song");
+
+        // Real group framing over in-memory callbacks only. No sockets or audio devices.
+        var left = new IPEndPoint(IPAddress.Loopback, 0);
+        var right = new IPEndPoint(IPAddress.IPv6Loopback, 0);
+        string salt = Guid.NewGuid().ToString();
+        var wire = new System.Collections.Concurrent.ConcurrentQueue<byte[]>();
+        using var a = new LobbyVoice((_, data) => wire.Enqueue(data));
+        using var b = new LobbyVoice((_, data) => a.Receive(right, data));
+        void Drain() { while (wire.TryDequeue(out var packet)) b.Receive(left, packet); }
+        for (int i = 0; i < 3; i++)
+        {
+            a.Refresh(new() { [right] = "guest" }, true, new() { [right] = salt }); Drain();
+            b.Refresh(new() { [left] = "host" }, true, new() { [left] = salt });
+        }
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        ulong scope = SmashList.IdOf(salt);
+        void Board(LobbyVoice side, string who, bool mute = false) =>
+            typeof(LobbyVoice).GetMethod("Board", flags)!.Invoke(side, [scope, new[] { who }, mute, -1]);
+        bool Play() => (bool)typeof(LobbyVoice).GetMethod("PlayClip", flags)!.Invoke(a, [0, ""])!;
+        check(!Play(), "off outside arena");
+        Board(a, "outside"); check(!Play(), "only arena peers");
+        Board(a, "guest"); Board(b, "host");
+        a.Scene = Scene(1, 1);
+        check(!Play(), "no play in match");
+        a.Scene = Near.Scene.None;
+        check(Play() && !Play(), "cooldown");
+        check(SpinWait.SpinUntil(() => wire.Count >= 4, 1000), "voice frames sent");
+        Drain();
+        int[] mix = new int[VoiceCodec.Samples * 2];
+        b.Mix(mix, b.Scene);
+        check(mix.Any(x => x != 0), "board plays in voice mix");
+        Board(b, "host", true);
+        Array.Clear(mix); b.Mix(mix, b.Scene);
+        check(mix.All(x => x == 0), "board mute clears queue");
+        int index = 0;
+        for (ushort i = 0; i < 4; i++) a.Send(VoiceCodec.Pack(i, sounds[0], ref index));
+        Drain(); b.Mix(mix, b.Scene);
+        check(mix.Any(x => x != 0), "speech still heard");
+    }
+}

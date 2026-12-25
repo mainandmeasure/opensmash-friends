@@ -266,11 +266,12 @@ typedef struct Spatial {
     float xy[8][2];
     float zone[4];
     uint8_t stocks[8];
-    uint32_t arena;
+    uint32_t arena, opened;   /* trailing extension: only the creator asks for the ID */
+    char code[6];
 } Spatial;
 typedef struct Near { char mark[4]; volatile LONG sequence; Spatial frame; } Near;
 static Near *near_out;
-static volatile LONG arena, joining;
+static volatile LONG arena, joining, opened;
 static uint64_t join_call;
 static HookOrig id_orig, left_orig, join_orig, answer_orig[2];
 #define CAMERA_ROOT 0x71052b8f00ull
@@ -282,10 +283,14 @@ static const uint64_t JOIN_ANSWER[2] = {0x71000debf0ull, 0x71000df790ull};
 static const uint32_t ANSWER_CODE[4] = {0xf81b0ffc, 0xa9015ff8, 0xa90257f6, 0xa9034ff4};
 static const uint32_t JOIN_CODE[4] = {0x91050000, 0x14000003, 0, 0};
 static const uint32_t ID_CODE[4] = {0xd10343ff, 0xa9095ff8, 0xa90a57f6, 0xa90b4ff4}, LEFT_CODE[4] = {0xd103c3ff, 0xf90053f9, 0xa90b5ff8, 0xa90c57f6};
+#include "arena_code.h"
 static void arena_id(Ctx *c, void *user) {
     uint32_t gathering;
     (void)user;
-    if (peek(c->x[2], &gathering, 4) && gathering) InterlockedExchange(&arena, (LONG)gathering);
+    if (peek(c->x[2], &gathering, 4) && gathering) {
+        InterlockedExchange(&opened, (LONG)gathering); InterlockedExchange(&arena, (LONG)gathering);
+        display_begin(gathering, c->x[1], c->x[3]);
+    }
     id_orig(c);
 }
 static void arena_left(Ctx *c, void *user) {
@@ -294,6 +299,7 @@ static void arena_left(Ctx *c, void *user) {
     if (peek(c->x[2], &gathering, 4)) {
         InterlockedCompareExchange(&joining, 0, (LONG)gathering);
         InterlockedCompareExchange(&arena, 0, (LONG)gathering);
+        InterlockedCompareExchange(&opened, 0, (LONG)gathering);
     }
     left_orig(c);
 }
@@ -340,6 +346,8 @@ static void near_sample(Spatial *s) {
     memset(s, 0, sizeof *s);
     memset(s->stocks, 255, sizeof s->stocks);
     s->arena = (uint32_t)arena;
+    s->opened = (uint32_t)opened;
+    if (s->opened) display_sample(s);
     if (!peek(fighters, &manager, 8) || !peek(manager, &impl, 8) ||
         !peek(impl + 0xd2, &fight, 1) || !fight || !peek(impl + 0x20, entry, sizeof entry)) return;
     for (int i = 0; i < 8; i++) if (entry[i]) {

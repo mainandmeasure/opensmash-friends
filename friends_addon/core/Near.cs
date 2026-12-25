@@ -13,7 +13,7 @@ using System.Text.RegularExpressions;
 
 namespace OpenSmash.FriendsCore
 {
-    public sealed class Near : IDisposable
+    public sealed partial class Near : IDisposable
     {
         const uint OSN2 = 0x324e534f, OSN3 = 0x334e534f;   // (2: a game that an earlier Friends started)
 
@@ -261,7 +261,7 @@ namespace OpenSmash.FriendsCore
         public (int Ping, int Port, string Name) MatchInfo(int game)
         {
             if (_game is not { HasExited: false } current || current.Id != game ||
-                !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game, arena: _inArena || Friends.Arena(_voiceRoom)))
+                !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game, arena: _room != 0 || _inArena || Friends.Arena(_voiceRoom)))
                 return (-1, 0, "");
             if (_lobbyLog.Match == null)
             {

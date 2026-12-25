@@ -232,7 +232,7 @@ int main(void) {
         uint32_t *code = (uint32_t *)(uintptr_t)pos;
         fighters = b; P8(b, mgr); P8(mgr, impl); P8(table + 0x60, pos); code[0] = 0x9100c000; code[1] = 0xd65f03c0;   /* add x0, x0, #0x30; ret */
         Spatial snap;
-        Check(sizeof(Near) == 108 && offsetof(Near, frame) == 8 && offsetof(Spatial, xy) == 8 && offsetof(Near, frame.zone) == 80 && offsetof(Near, frame.stocks) == 96 && offsetof(Near, frame.arena) == 104, "OSN3 shared layout");
+        Check(sizeof(Near) == 120 && offsetof(Near, frame.code) == 112 && offsetof(Near, frame.opened) == 108 && offsetof(Near, frame) == 8 && offsetof(Spatial, xy) == 8 && offsetof(Near, frame.zone) == 80 && offsetof(Near, frame.stocks) == 96 && offsetof(Near, frame.arena) == 104, "OSN3 shared layout");
         near_sample(&snap); Check(!snap.present, "distance: no fight, nothing said");
         m[0x200 + 0xd2] = 1;
         for (int i = 0; i < 2; i++) {
@@ -262,12 +262,19 @@ int main(void) {
         Ctx j = {0}, a = {0}, l = {0};
         id_orig = left_orig = join_orig = nothing; arena = joining = 0; join_call = 0;
         params[3] = gid = 65536; j.x[1] = mine; j.x[2] = (uint64_t)(uintptr_t)params; l.x[2] = (uint64_t)(uintptr_t)&gid; a.x[0] = mine - 0x140;
-        arena_id(&l, NULL); Check(arena == 65536, "arena: who opened one is in it"); arena_left(&l, NULL); Check(!arena, "arena: left");
+        char answer[6] = {0}; Spatial info;
+        l.x[1] = mine; l.x[3] = (uint64_t)(uintptr_t)answer;
+        arena_id(&l, NULL); Check(arena == 65536 && opened == arena, "arena: who opened one is in it");
+        snprintf(answer, sizeof answer, "%05u", gid);
+        call[5] = 1; near_sample(&info); Check(!info.code[0], "room code waits for success");
+        call[5] = 2; near_sample(&info); Check(!strcmp(info.code, answer), "room code from the completed call");
+        arena_id(&l, NULL); near_sample(&info); Check(!info.code[0], "old result is not a new code");
+        arena_left(&l, NULL); near_sample(&info); Check(!arena && !info.code[0], "arena: left");
         arena_join(&j, NULL); Check(!arena && joining == 65536, "arena: asked to join, not in it yet");
         call[5] = 1; arena_answer(&a, &origs[0]); Check(!arena && joining, "arena: no answer yet");
         other[5] = 2; a.x[0] = theirs - 0x140; arena_answer(&a, &origs[1]); Check(!arena && joining, "arena: another request's answer is not taken");
         a.x[0] = mine - 0x140; call[5] = 3; arena_answer(&a, &origs[1]); Check(!arena && !joining, "arena: refused (full, a wrong password): in none");
-        arena_join(&j, NULL); call[5] = 2; arena_answer(&a, &origs[1]); Check(arena == 65536 && !joining, "arena: let in");
+        arena_join(&j, NULL); call[5] = 2; arena_answer(&a, &origs[1]); Check(arena == 65536 && !opened && !joining, "arena: let in");
         arena_answer(&a, &origs[0]); gid = 65537; arena_left(&l, NULL); Check(arena == 65536, "arena: another one's end changes nothing");
         gid = 65536; arena_left(&l, NULL); Check(!arena, "arena: who joined leaves it too");
         arena_join(&j, NULL); arena_left(&l, NULL); arena_answer(&a, &origs[0]); Check(!arena, "arena: given up while joining");

@@ -14,12 +14,15 @@ public static class NativeChecks
         public readonly FriendsView View = new() { MyName = "P1", GameChat = true, AutoVoice = true };
         public readonly List<FriendsCommand> Commands = new();
         public bool? Mic;
+        public Engine? Arena;
         public readonly Dictionary<string, (string From, string Text, DateTime At)> Said = new();
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             switch (method?.Name)
             {
+                case "get_ArenaEngine": return Arena;
+                case "get_ArenaSpeaking": return false;
                 case "get_View": return View;
                 case "get_Root": return "";
                 case "get_Muted": return Mic;
@@ -374,7 +377,9 @@ public static class NativeChecks
                     host.Mic = null;
                     Press("open", "arena");
                     Title("Arena Menu");
-                    Same("No microphone outside the voice chat", "Invite Friends", "Messages", "Settings & Controls");
+                    Same("No microphone outside the voice chat", "Invite Friends", "Player List", "Soundboard", "Messages", "Settings & Controls");
+                    Choose("people"); Title("Player List"); Back();
+                    Choose("sounds"); Title("Soundboard"); Back();
                     host.Mic = false;
                     Record(Row("mic")[6] == "On", "The microphone is on");
                     Choose("mic");

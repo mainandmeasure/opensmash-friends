@@ -50,6 +50,7 @@ namespace OpenSmash.Launcher
         /// <summary>the game's right panel is open, over the tiles</summary>
         public bool Panel => _view?.ReadInt32(44) is not null and not 0;
         /// <summary>ZL opens it too</summary>
+        public void Rematch(bool ask) => _view?.Write(48, ask ? 1 : 0);
         public void Zl(bool on) => _view?.Write(40, on ? 1 : 0);
         public void Sound(int which) => _view?.Write(32, which);
         /// <summary>the main menu's first screen, where the game shows NEWS</summary>

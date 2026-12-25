@@ -28,6 +28,7 @@ if (args.Contains("discord"))
     return failed == 0 ? 0 : 1;
 }
 if (args.Contains("bugs")) { int f = 0, n = 0; void Said(bool ok, string what) { n++; if (!ok) f++; if (!ok || what.StartsWith("bug: ")) Console.WriteLine((ok ? "PASS " : "FAIL ") + what); } BugTests.Run(Said); if (!GameStart.Running()) BugTests.Transfer(Said); else Console.WriteLine("a game is running: the way was not tested"); Console.WriteLine($"Bugs: {n} checks, {f} failed"); return f == 0 ? 0 : 1; }
+if (args is ["arena"]) return ArenaTests.Run();
 if (args.Contains("group")) return LobbyTests.Run();
 if (args.Contains("keep")) return KeepTests.Run();
 if (args.Contains("games")) return GamesTests.Run();

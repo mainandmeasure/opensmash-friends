@@ -17,6 +17,8 @@ namespace OpenSmash.FriendsCore
     public readonly record struct FightEnd(int Slot, int Players, char Result, int Stocks)
     {
         public string Text => $"E{Slot}{Players}{Result}{Stocks}";
+        /// <summary>the same fight, now that it is clear who won it, and with how many stocks</summary>
+        public FightEnd Won(int slot, int stocks) => this with { Result = slot == Slot ? 'W' : 'L', Stocks = System.Math.Clamp(stocks, 0, 9) };
         public static FightEnd? Read(string s) => s.Length == 5 && s[0] == 'E' && s[1] is >= '0' and <= '7' && s[2] is >= '2' and <= '8' && s[1] < s[2]
             && s[3] is 'W' or 'L' or '?' && s[4] is >= '0' and <= '9' ? new(s[1] - '0', s[2] - '0', s[3], s[4] - '0') : null;
     }

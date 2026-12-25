@@ -30,6 +30,9 @@ static class ArenaPlanTests
         Meet();
         var host = all["H"];
 
+        var open = new FightEnd(1, 2, '?', 0);   // (nobody has won until the last stock is gone, which is seen after the end)
+        check(open.Won(1, 2) == new FightEnd(1, 2, 'W', 2) && open.Won(0, 12) == new FightEnd(1, 2, 'L', 9) && FightEnd.Read(open.Won(0, 1).Text) == open.Won(0, 1), "a fight that is told who won it");
+
         // ---- the line and Training
         check(!host.Free && all["A"].Free, "the arena's host stays in it");
         Match("A", "B");

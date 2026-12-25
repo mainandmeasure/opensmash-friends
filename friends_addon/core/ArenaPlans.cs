@@ -135,6 +135,8 @@ namespace OpenSmash.FriendsCore
             }
             if (Plan is not { } plan || _seat.Game != game) return;
             long now = Environment.TickCount64;
+            // (the last stock is lost with the end of the fight, and seen a moment after it: until then nobody has won)
+            if (phase == 3 && _myFight && _end.Result == '?' && _finish is { Winner: >= 0 } over) _end = _end.Won(over.Winner, Finale.StocksOf(over.Winner));
             if (phase == 2)
             {
                 var (slot, players) = Fighters;
@@ -142,7 +144,8 @@ namespace OpenSmash.FriendsCore
                 if (slot < 0 || slot >= players || players is < 2 or > 8 || now - _fightAt < 2000) return;   // (a watcher; or the log still says the last fight)
                 if (!_myFight) { _myFight = true; plan.Fight(); }
                 int won = _finish?.Winner ?? -1;
-                _end = new FightEnd(slot, players, won < 0 ? '?' : won == slot ? 'W' : 'L', won < 0 ? 0 : Math.Clamp(Group?.Scene.StocksOf(won) ?? 0, 0, 9));
+                _end = new FightEnd(slot, players, '?', 0);
+                if (won >= 0) _end = _end.Won(won, Group?.Scene.StocksOf(won) ?? 0);
             }
             else if (phase == 0 && scene == ArenaTrip.Arena)
             {

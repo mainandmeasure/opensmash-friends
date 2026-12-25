@@ -30,6 +30,8 @@ static class GamesTests
             foreach (var g in all) Console.WriteLine($"     {g.Kind}: {g.Name}");
             Check(all.Count == 5, "five games: Smash, two recompiled, two of the emulator's; no update, extra, key or broken folder");
             Check(Of("Star Runner") is { Repo: "somebody/star" } s && s.Cover.EndsWith("cover.png") && s.Args.SequenceEqual(new[] { "--here", s.Folder }) && s.Env.ContainsKey("STAR_X") && !s.Env.ContainsKey("PATH"), "a game's own words: arguments and settings, never the search path; the picture beside it");
+            string ico = Put(@"games\smash\Smash-Ultimate.ico"); Check(library.Look(smash, "").First(g => g.Id == "smash").Cover == ico, "Smash: the cover in its own folder");
+            string kept2 = Put(@"appdata\eden\cache\game_list\01006A800016E000.jpeg"); Check(library.Look(smash, "").First(g => g.Id == "smash").Cover == kept2, "Smash: its original cover, as the player's emulator kept it");
             Check(all.Count(g => g.Name == "Star Runner") == 1, "a second copy is not shown again");
             Check(!all.Any(g => g.Name == "Out"), "a program outside of its folder is refused");
             Check(Of("Moss Island")?.Cover == icon, "the emulator's picture of a game");

@@ -70,7 +70,7 @@ namespace OpenSmash.Launcher
                 string end = Path.GetExtension(file).ToLowerInvariant();
                 Bitmap? whole = null;
                 bool icon = end is ".exe" or ".lnk" or ".ico";
-                if (end == ".ico") { using var i = new Icon(file, 256, 256); whole = i.ToBitmap(); }
+                if (end == ".ico") { whole = Biggest(file); icon = !Filled(whole); if (!icon) using (var all = whole) whole = all.Clone(new Rectangle(2, 2, all.Width - 4, all.Height - 4), PixelFormat.Format32bppArgb); }   // (full to its corners: the game's cover. Its outermost line is often half see-through)
                 else if (icon) whole = BigIcon(end == ".lnk" && Shortcuts.Target(file) is { Length: > 0 } t ? t : file);
                 else if (new FileInfo(file).Length < 40 << 20) { using var stream = new MemoryStream(File.ReadAllBytes(file)); using var i = Image.FromStream(stream); if (i.Width <= 8192 && i.Height <= 8192) whole = new Bitmap(i); }
                 if (whole == null) return (null, false);
@@ -87,6 +87,35 @@ namespace OpenSmash.Launcher
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException or System.ComponentModel.Win32Exception) { return (null, false); }
+        }
+
+        // (.NET takes the 128 one where the 256 one is a PNG)
+        internal static Bitmap Biggest(string file)
+        {
+            if (new FileInfo(file).Length < 4 << 20)
+            {
+                var all = File.ReadAllBytes(file);
+                int n = all.Length > 6 ? BitConverter.ToUInt16(all, 4) : 0;
+                for (int i = 0; i < n && 22 + 16 * i <= all.Length; i++)
+                {
+                    long size = BitConverter.ToUInt32(all, 14 + 16 * i), at = BitConverter.ToUInt32(all, 18 + 16 * i);
+                    if (all[6 + 16 * i] != 0 || size < 8 || at + size > all.Length || BitConverter.ToUInt32(all, (int)at) != 0x474E5089) continue;
+                    using var stream = new MemoryStream(all, (int)at, (int)size);
+                    using var png = Image.FromStream(stream);
+                    if (png.Width == 256 && png.Height == 256) return new Bitmap(png);
+                }
+            }
+            using var other = new Icon(file, 256, 256);
+            return other.ToBitmap();
+        }
+        internal static bool Filled(Bitmap b)
+        {
+            int w = b.Width - 5, h = b.Height - 5;
+            if (w < 90 || w != h) return false;
+            for (int i = 0; i <= 8; i++)
+                foreach (var (x, y) in new[] { (2 + w * i / 8, 2), (2 + w * i / 8, 2 + h), (2, 2 + h * i / 8), (2 + w, 2 + h * i / 8) })
+                    if (b.GetPixel(x, y).A < 250) return false;
+            return true;
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern uint PrivateExtractIcons(string file, int index, int w, int h, IntPtr[] icons, uint[]? ids, uint count, uint flags);

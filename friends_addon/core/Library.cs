@@ -388,10 +388,10 @@ namespace OpenSmash.FriendsCore
             lock (_lock) if (_kept.Covers.TryGetValue(g.Id, out var own) && System.IO.File.Exists(Path.Combine(_folder, "covers", own))) return Path.Combine(_folder, "covers", own);
             try
             {
-                if (g.Env.TryGetValue("title", out var title))
+                if ((g.Env.TryGetValue("title", out var title) ? title : g.Id == "smash" ? "01006A800016E000" : null) is { } known)
                     foreach (string data in emulators)
                         foreach (string end in new[] { ".jpeg", ".jpg", ".png" })
-                            if (System.IO.File.Exists(Path.Combine(data, "cache", "game_list", title + end))) return Path.Combine(data, "cache", "game_list", title + end);
+                            if (System.IO.File.Exists(Path.Combine(data, "cache", "game_list", known + end))) return Path.Combine(data, "cache", "game_list", known + end);
                 foreach (string place in new[] { g.Folder, Path.Combine(g.Folder, "steam-art"), Path.Combine(g.Folder, "Artwork"), Path.Combine(Path.GetDirectoryName(g.Folder) ?? g.Folder, "Artwork") }.Concat(_arts.Select(a => Path.Combine(a, "Artwork"))))
                 {
                     if (!Directory.Exists(place)) continue;

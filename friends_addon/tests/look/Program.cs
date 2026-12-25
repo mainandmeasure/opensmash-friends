@@ -96,6 +96,14 @@ static class P
             if (cover.Length > 0) { using var c = new Bitmap(300, i % 2 == 0 ? 300 : 450); using (var cg = Graphics.FromImage(c)) { using var b = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, 0, 300, 460), Color.FromArgb(255, 40 + i * 17, 120, 230 - i * 14), Color.FromArgb(255, 250, 200 - i * 9, 60 + i * 9), 60f); cg.FillRectangle(b, 0, 0, 300, 450); cg.FillEllipse(Brushes.White, 90, 90, 120, 120); } c.Save(cover); }
             games.Add(new GameEntry { Id = "recomp|" + i, Name = names[i], Kind = i % 4 == 1 ? "Switch 2" : i % 4 == 2 ? "Switch" : "Recomp", Cover = cover, File = "x", Played = i < 3 ? DateTime.UtcNow.AddHours(-1 - i * 20) : default });
         }
+        // a cover that is kept as an .ico (Smash's own): it fills its tile, and is no small icon on a white one
+        string ico = Path.Combine(shots, "cover.ico");
+        using (var c = new Bitmap(256, 256)) { using (var cg = Graphics.FromImage(c)) { cg.Clear(Color.FromArgb(200, 30, 60)); cg.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy; using var soft = new Pen(Color.FromArgb(130, 200, 30, 60)); cg.DrawRectangle(soft, 0, 0, 255, 255); } using var m = new MemoryStream(); c.Save(m, ImageFormat.Png); using var w = new BinaryWriter(File.Create(ico)); w.Write(new byte[] { 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 32, 0 }); w.Write((int)m.Length); w.Write(22); w.Write(m.ToArray()); }
+        var load = page.GetType().GetMethod("Load", All)!;
+        var (tile, small) = ((Bitmap?, bool))load.Invoke(null, new object[] { ico, 200 })!; Check(tile != null && !small && tile.GetPixel(2, 2).R == 200, "a cover in an .ico fills its tile");
+        using (var c = new Bitmap(256, 256)) { using (var cg = Graphics.FromImage(c)) cg.FillEllipse(Brushes.Red, 20, 20, 200, 200); using var m = new MemoryStream(); c.Save(m, ImageFormat.Png); using var w = new BinaryWriter(File.Create(ico)); w.Write(new byte[] { 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 32, 0 }); w.Write((int)m.Length); w.Write(22); w.Write(m.ToArray()); }
+        (_, small) = ((Bitmap?, bool))load.Invoke(null, new object[] { ico, 200 })!; Check(small, "a program's icon stays one");
+        if (Environment.GetEnvironmentVariable("LOOK_COVER") is { Length: > 0 } real) (games[0].Id, games[0].Name, games[0].Cover) = ("smash", "Super Smash Bros. Ultimate", real);
         page.GetType().GetField("_looked", All)!.SetValue(page, DateTime.UtcNow); page.GetType().GetField("_games", All)!.SetValue(page, games);
         window.CreateControl(); _ = window.Handle;
         foreach (var (at, state, here, newer) in new[] { (0, "newer", "1.2.0", "v1.3.0"), (3, "latest", "0.9.1", ""), (4, "norepo", "", ""), (7, "noanswer", "2.0.0", "") }) (games[at].Checked, games[at].Version, games[at].Newer) = (state, here, newer);

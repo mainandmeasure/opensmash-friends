@@ -8,6 +8,7 @@ static class GamesTests
 
     public static int Run()
     {
+        Check(OurGames.Runs(new[] { "none of them", System.Diagnostics.Process.GetCurrentProcess().ProcessName }) && !OurGames.Runs(new[] { "none of them" }), "a race that runs is seen, by its program's name");
         string box = Path.Combine(Path.GetTempPath(), "osf games " + Guid.NewGuid().ToString("N")[..8]), data = Path.Combine(box, "appdata"), mine = Path.Combine(box, "friends");
         string Put(string file, string text = "x") { file = Path.Combine(box, file); Directory.CreateDirectory(Path.GetDirectoryName(file)!); File.WriteAllText(file, text); return file; }
         Environment.SetEnvironmentVariable("OSF_LIBRARY_DATA", data);

@@ -96,7 +96,7 @@ function Move-Entry($e, $target) {
 }
 function Get-Steam { Get-Process steam -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -eq (Join-Path $Steam 'steam.exe') } catch { $false } } }
 function Read-File { if (Test-Path -LiteralPath $list) { $raw.GetString([IO.File]::ReadAllBytes($list)) } else { '' } }
-function Test-Game([switch]$Second) { $g = if ($Second -and $Later -ge 0) { $Later } elseif ($Game -ge 0) { $Game } else { 0 + (Read-Reg '' 'RunningAppID') }; $g -ne 0 }
+function Test-Game([switch]$Second) { $g = if ($Second -and $Later -ge 0) { $Later } elseif ($Game -ge 0) { $Game } else { 0 + (Read-Reg '' 'RunningAppID') }; if (-not $g -and $Game -lt 0 -and (Get-Process ssbu, mkw, mtf-recomp -ErrorAction SilentlyContinue)) { $g = 1 }; $g -ne 0 }
 function Read-Made { if (Test-Path -LiteralPath $madeFile) { Get-Content -LiteralPath $madeFile -Encoding UTF8 | Where-Object { $_ -match '^(\d+) (\d+) (.+)$' } | ForEach-Object { [pscustomobject]@{ Account = [long]$Matches[1]; Id = [uint32]$Matches[2]; Exe = $Matches[3] } } } }
 function Write-Made($records) { if (@($records).Count) { Set-Content -LiteralPath $madeFile @($records | ForEach-Object { "$($_.Account) $($_.Id) $($_.Exe)" }) -Encoding UTF8 } else { Remove-Item -LiteralPath $madeFile -Force -ErrorAction SilentlyContinue } }
 

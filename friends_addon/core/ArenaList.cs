@@ -109,7 +109,7 @@ namespace OpenSmash.FriendsCore
                 ReadLobby();
                 LookToArena();
                 WalkOn();
-                _room = ArenaOf?.Invoke(game) ?? (OperatingSystem.IsWindows() ? _doorway.Arena(game) : 0);
+                _room = _outOf == game ? 0 : ArenaOf?.Invoke(game) ?? (OperatingSystem.IsWindows() ? _doorway.Arena(game) : 0);
             }
             RefreshArena(game);
             KeepArena(game);

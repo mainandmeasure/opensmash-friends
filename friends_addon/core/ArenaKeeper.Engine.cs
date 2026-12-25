@@ -76,7 +76,7 @@ public sealed partial class Engine
             if (!_shell.Walk(move.Host, move.Host ? "Opening your arena" : "Joining your friend")) return false;
             Only(move.Friend);
             return true;
-        });
+        }, OperatingSystem.IsWindows() && _room != 0 && _doorway.Opened(_room));
         SendKeeper();
         if (!was && Keeper.Returning) ArenaCard?.Invoke("Going back to the arena");
         if (was != Keeper.Pending) Changed();

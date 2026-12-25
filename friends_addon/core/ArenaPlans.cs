@@ -31,6 +31,7 @@ namespace OpenSmash.FriendsCore
             return Environment.TickCount64 - at < 3000 ? what : "";
         }
 
+        int _outOf;   // the game that is in no arena, whatever number it still shows
         void RefreshPlan(int game)
         {
             if (game == 0 || _presence == null || !Data.Online) { Plan = null; _planRoom = null; Trip = null; _myFight = false; return; }
@@ -119,6 +120,9 @@ namespace OpenSmash.FriendsCore
         /// <summary>looked at with every picture of the game's: before ArenaFrame, which forgets the fight that ended</summary>
         public void PlanFrame(int game, int phase, string scene)
         {
+            // An arena that broke down is never signed off by the game: whoever stands in the main menu or before the arenas is in none, until the next one opens.
+            if (scene is ArenaTrip.Main or ArenaTrip.Door) (_outOf, _room) = (game, 0);
+            else if (scene == ArenaTrip.Arena) _outOf = 0;
             if (Trip is { } trip && _lobbyGame == game)
             {
                 trip.Look(scene, phase, _room, There(Data.Find(_partner)?.Code ?? "").Arena);

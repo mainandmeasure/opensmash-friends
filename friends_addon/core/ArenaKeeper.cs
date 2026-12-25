@@ -43,7 +43,7 @@ public sealed class ArenaKeeper
     string _room = "", _target = "", _mine = "", _next = "", _ticket = "";
     long _announceUntil;
     long _until, _pulse, _lost = -1, _leaderUntil, _expectedUntil, _offer;
-    bool _hosting, _expectedHost, _left, _sent, _moving, _wasFull;
+    bool _hosting, _expectedHost, _left, _sent, _moving, _wasFull, _orphan;
     string _expected = "";
     public bool Active => _room.Length != 0 || _hosts.Count != 0 || _seen.Count != 0;
     public bool Waiting => _ticket.Length > 0;
@@ -99,7 +99,7 @@ public sealed class ArenaKeeper
         _room = _target = _mine = _next = _ticket = "";
         _lost = -1;
         _pulse = _leaderUntil = _offer = 0;
-        _hosting = _left = _sent = _moving = _wasFull = false;
+        _hosting = _left = _sent = _moving = _wasFull = _orphan = false;
         _placesTaken.Clear();
         _line.Clear();
         _members.Clear();
@@ -154,7 +154,7 @@ public sealed class ArenaKeeper
         return true;
     }
 
-    public void Step(long now, string here, IReadOnlyDictionary<string, Peer> peers, bool open, Func<Walk, bool> walk)
+    public void Step(long now, string here, IReadOnlyDictionary<string, Peer> peers, bool open, Func<Walk, bool> walk, bool own = false)
     {
         foreach (var k in _seen.Where(x => now >= x.Value).Select(x => x.Key).ToArray()) _seen.Remove(k);
         foreach (var k in _full.Where(x => now >= x.Value.Until || !peers.ContainsKey(x.Key)).Select(x => x.Key).ToArray()) _full.Remove(k);
@@ -184,7 +184,7 @@ public sealed class ArenaKeeper
                 _room = here;
                 _mine = Ticket();
                 _hosting = now < _expectedUntil && _expectedHost;
-                _announceUntil = now + 20000;
+                _announceUntil = now + Hold;
                 if (!_hosting && now < _expectedUntil && peers.TryGetValue(_expected, out var friend) && friend.Room == here)
                     _target = _expected;
                 _expectedUntil = 0;
@@ -192,9 +192,13 @@ public sealed class ArenaKeeper
             _lost = -1;
             _sent = _moving = false;
             if (_left) return;
+            if (own && !_hosting) { _hosting = true; _target = ""; _announceUntil = now + Hold; }   // (opened by hand, in the game's own menu)
             if (_hosting) Host(now, peers);
             else
             {
+                // The host is gone, and the game still shows its error: what was agreed holds, however long that is read.
+                if (peers.TryGetValue(_target, out var chief) && _next.Length > 0)
+                    _orphan = chief.Room != here || now >= _leaderUntil;
                 if (_leaderUntil == 0 && HostFor(_target, here, now) is { Length: > 0 } chosen &&
                     peers.TryGetValue(chosen, out var host) && host.Room == here) _target = chosen;
                 if (now >= _pulse)
@@ -226,7 +230,7 @@ public sealed class ArenaKeeper
             _sent = walk(new(false, _target));
             return;
         }
-        if (_leaderUntil < _lost || _next.Length == 0) return;
+        if (_leaderUntil < _lost && !_orphan || _next.Length == 0) return;
         if (_next == _mine)
         {
             if (open && walk(new(true, ""))) { Clear(); Expect(true, "", now); }
@@ -234,7 +238,7 @@ public sealed class ArenaKeeper
         }
         if (_members.Values.Count(x => x.Token == _next) != 1) return;
         foreach (var (who, member) in _members)
-            if (member.Token == _next && member.Until >= _lost && peers.TryGetValue(who, out var peer) && peer.Open &&
+            if (member.Token == _next && (member.Until >= _lost || _orphan) && peers.TryGetValue(who, out var peer) && peer.Open &&
                 peer.Room.Length > 0 && peer.Room != _room && _hosts.TryGetValue(who, out var fresh) && fresh.Room == peer.Room)
             {
                 if (walk(new(false, who))) { Clear(); Expect(false, who, now); }

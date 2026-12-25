@@ -185,7 +185,7 @@ namespace OpenSmash.Launcher
                 return;
             }
             _swaps = true;
-            try { if (await OldLauncher.Close(old, atWork)) { if (OurGames.Any()) _openLater = true; else OpenLauncher(); } }   // (closing takes some seconds: a game may have begun meanwhile)
+            try { if (await OldLauncher.Close(old, atWork)) { if (OwnUpdate) return; if (OurGames.Any()) _openLater = true; else OpenLauncher(); } }   // (after an update TendUpdate opens ours; closing takes some seconds: a game may have begun meanwhile)
             finally { _swaps = false; }
         }
 
@@ -395,7 +395,7 @@ namespace OpenSmash.Launcher
             if (_tidy && _window == null) { _tidy = false; GC.Collect(2, GCCollectionMode.Aggressive, true, true); }   // (Steam's and the game's files were read: their memory goes back)
             if (_engine.Net.Result == "checking" && !_checking) Run(Check());
             // TRAY off: Friends closes with the launcher
-            if (_engine.Data.Tray || _openLater || _swaps || _window != null || !_sawLauncher || _server.Clients.Any(c => c.IsLauncher) || LauncherRuns()) { _lonely = 0; return; }
+            if (_engine.Data.Tray || _openLater || _swaps || _keepAgain || OwnUpdate || _steamFix.Busy || _window != null || !_sawLauncher || _server.Clients.Any(c => c.IsLauncher) || LauncherRuns()) { _lonely = 0; return; }
             if (++_lonely >= 2) ExitThread();
         }
 
@@ -841,11 +841,19 @@ namespace OpenSmash.Launcher
         KeepNow? _keep;
         KeepNow Keep { get { if (_keep == null) { _keep = new KeepNow(_root, _addon); _keep.Read(); } return _keep; } }
         public (string Why, string Says, string Back) Kept => (Keep.Why, Keep.Says, Keep.Back);
+        bool _keepAgain, _reopens;   // (the launcher has to open again; it is on the way)
         async Task TendKeep()
         {
             if (Quiet && Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_KEEP") != "1" || OurGames.Any()) return;
             string word = await Keep.Tend(_server.Clients.Any(c => c.IsLauncher && c.Busy) || _engine.View().Playing);
-            if (word == "again") { await Keep.Reopen(); return; }
+            if (word == "again") _keepAgain = true;
+            if (_keepAgain)
+            {   // (a game may have begun meanwhile: after it)
+                if (OurGames.Any() || _reopens) return;
+                _reopens = true;
+                try { await Keep.Reopen(); } finally { _keepAgain = _reopens = false; }
+                return;
+            }
             if (word.Length == 0) return;
             Changed();
             string to = word.Split(' ')[1];

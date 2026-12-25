@@ -79,9 +79,10 @@ namespace OpenSmash.Launcher
                 using var p = Process.GetProcessById(process);
                 if (!atWork && DateTime.Now - p.StartTime > TimeSpan.FromSeconds(Fresh)) return false;
                 var hidden = new HashSet<nint>();
-                for (int i = 0; i < 40 && !p.HasExited; i++)
-                {   // (its window may still be on its way: each one that comes is taken. A game that begins meanwhile is not disturbed)
-                    if (OurGames.Any()) { await Task.Delay(200); continue; }
+                for (int i = 0; i < 40 && !p.HasExited;)
+                {   // (its window may still be on its way: each one that comes is taken. A game that begins meanwhile is not disturbed: it goes on after it)
+                    if (OurGames.Any()) { await Task.Delay(1000); continue; }
+                    i++;
                     foreach (var w in Windows(process))
                     {
                         if (hidden.Add(w)) ShowWindow(w, 0);

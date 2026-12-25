@@ -49,7 +49,7 @@ def native():
     nex = ["tunnel", "nex/net_nex_core", "nex/net_nex_match", "nex/net_nex_ranked"]; libs = ["ws2_32.lib", "ole32.lib", "oleaut32.lib", "iphlpapi.lib", "bcrypt.lib", "user32.lib"]
     # (the file under test may bring a source with it: the others are given beside it)
     jobs = {"osf_route.dll": ["route", "friends"], "osf_menu.dll": ["menu"], "osf_lobby.dll": ["lobby"] + nex,
-            "test_route": [], "test_friends": [], "test_quick": [], "test_drop": [], "test_tunnel": ["tunnel"], "test_lobby": nex}
+            "test_route": [], "test_friends": [], "test_quick": [], "test_drop": [], "test_tv": [], "test_tunnel": ["tunnel"], "test_lobby": nex}
     def one(job):
         name, units = job; box = out / name.replace(".", "_"); box.mkdir(); dll = name.endswith(".dll")
         sources = [addon / f"route/{u}.c" for u in units] + ([] if dll else [here / f"{name}.c"])

@@ -351,7 +351,7 @@ namespace OpenSmash.Launcher
                 "vote" => "Rematch?", "rules" => "Rematch",
                 "setup" => "My Setup",
                 "friend" or "player" or "chat" => Page[(Page.IndexOf(':') + 1)..],
-                "add" => "Add a Friend", "steam" => "Steam Friends", "settings" => "Settings", "blocked" => "Blocked", "new" => "New Message", "recents" => "Recents", "inbox" => "Inbox", "invite" => "Invite Friends", "myarena" => "My Arena", "join" => "Join Friends", "arena" => "Arena Menu", _ => "Friends",
+                "add" => "Add a Friend", "steam" => "Steam Friends", "settings" => "Settings", "blocked" => "Blocked", "new" => "New Message", "recents" => "Recents", "inbox" => "Inbox", "invite" => "Invite Friends", "myarena" => "My Arena", "join" => "Join Friends", "arena" => "Arena Menu", "tv" => "TV Remote", _ => "Friends",
             };
             static string One(string s) => FriendWords.Plain(s.Replace('\x1f', ' ').Replace('\n', ' ').Replace('\r', ' '));
             static string Cut(string s, int most) => s.Length <= most ? s : s[..(most - 1)].TrimEnd() + "…";
@@ -562,9 +562,12 @@ namespace OpenSmash.Launcher
                     ArenaTiles(tiles);
                     Add("inbox", "Messages", unread == 0 ? "" : unread + " new", "", ">", () => Go("inbox"));
                     if (_host.Muted is { } muted) Add("mic", "My Mic", "", "Your friends in the voice chat hear you", muted ? "Off" : "On", () => _host.Mic(muted));
+                    if (Tv is { } tv) Add("tv", "TV Remote", tv.Place == TvPlace.Off ? "Off" : tv.Channel.Name, "", ">", () => Go("tv"));
                     Add("settings", "Settings & Controls", "", "", ">", () => Go("settings"));
                     break;
                 }
+
+                case "tv": Remote(Add, Pill); break;
 
                 // the tile that was the Vault: everything of an own arena, friends' arenas, and the Vault itself
                 case "setup": tiles.Add(SetupPage()); break;

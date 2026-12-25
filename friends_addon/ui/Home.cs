@@ -549,7 +549,7 @@ namespace OpenSmash.Launcher
 
             var acts = _more ? Choices(r).Where(c => c.Id.Length > 0 && !Acts(v, r).Any(a => a.Id == c.Id && a.Id is not ("fr:edit" or "fr:fav"))).ToList() : Acts(v, r).Where(a => a.Id is not ("fr:edit" or "fr:fav")).ToList();
             if (_tab == 0 && !r.Open) acts.RemoveAll(a => a.Id == "fr:join");   // (nothing to join: no button that only says so)
-            if (!_more && _tab == 0 && r.Game == KartName && v.KartExe.Length > 0) acts.Insert(0, ("fr:kart", "Open Mario Kart"));
+            if (!_more && _tab == 0 && (r.Game == KartName || r.Doing == "In Mario Kart") && v.KartExe.Length > 0) acts.Insert(0, ("fr:kart", "Hop In"));
             if (!_more && _tab == 0) acts.Insert(acts.Count - 1, ("fr:more", "More"));
             const float w = 600, line = 74;
             float h = 300 + acts.Count * line + 24, x = X(500), y = Y(Math.Max(16, 415 - h / 2));
@@ -627,6 +627,12 @@ namespace OpenSmash.Launcher
                     {
                         var (why, says) = o.Id == "smash" && v.KeepSays.Length > 0 ? (v.KeepWhy, v.KeepSays) : Updates.Words(o);
                         all.Add(new("fr:gamenew:" + o.Id, o.Name, why, says, Glyph: o.Checked is "norepo" or "noversion" or "noanswer" ? "help" : "play", Ink: o.Newer.Length > 0 ? Look.Green : o.Checked == "latest" ? Look.Blue : Look.Soft));
+                    }
+                    if (_kartMod is { } kart)
+                    {
+                        var (why, says) = kart.Words();
+                        all.Add(new("fr:kartmod", "Friends in Mario Kart", why, says, Glyph: kart.Out.Length == 0 ? "help" : "people", Ink: kart.Newer ? Look.Green : kart.Out.Length > 0 ? Look.Blue : Look.Soft));
+                        if (kart.Back.Length > 0) all.Add(new("fr:kartback", "Go Back to Mario Kart Friends " + kart.Back, "If the new one makes trouble. Your saves and settings stay", "Go Back", Glyph: "clock", Ink: Look.Red));
                     }
                     if (v.KeepBack.Length > 0) all.Add(new("fr:goback", "Go Back to OpenSmash " + v.KeepBack, "If the new one makes trouble. Your saves stay, and the launcher opens again", "Go Back", Glyph: "clock", Ink: Look.Red));
                     foreach (var o in _games.Where(o => o.Kind.StartsWith("Switch"))) all.Add(new("fr:gamenew:" + o.Id, o.Name, "Its updates come from the console it was copied from", "Can't check", Glyph: "help", Ink: Look.Soft));

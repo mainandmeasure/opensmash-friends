@@ -61,6 +61,13 @@ static class P
         for (int i = 0; i < 12; i++) { Key(Keys.Down); Frames(3); } Look("tab5_down");
         Key(Keys.Escape); Frames(2); Key(Keys.Escape); Frames(2);
         for (int i = 1; i <= 3; i++) { Click("fr:guide:" + i); Look("guide" + i); } Click("fr:guide:0");
+        // a friend who is in Mario Kart: one press goes there
+        link.View.KartExe = Path.Combine(to, "mkw.exe"); var racer = link.View.Friends[1]; (string, int) idle = (racer.Doing, racer.Place); (racer.Doing, racer.Place) = ("In Mario Kart", 0);
+        Frames(3); Click("fr:tile\u001f" + racer.Name + "\u001f" + racer.Code); Look("card_kart"); link.Sent.Clear();
+        Check(Focus().StartsWith("fr:kart\u001f"), "a friend in Mario Kart: Hop In is marked " + Focus().Split('\u001f')[0]); Click(Focus());
+        Check(link.Sent is [{ Op: "kartjoin" }] && link.Sent[0].Name == racer.Name, "Hop In: one press " + string.Join(" ", link.Sent.Select(s => s.Op)));
+        Click("fr:kartnotes"); Check(link.Sent.Last().Op == "kartnotes", "the notices' switch is no start of the game");
+        (racer.Doing, racer.Place) = idle; link.View.KartExe = ""; Frames(3);
         link.View.GuideSeen = false; Look("first"); Check(!Spots().Any(s => s.StartsWith("fr:guide:") && s != "fr:guide:0") && Spots().Contains("fr:guide:0"), "the first start: one page, one press to play: " + string.Join(" ", Spots()));
         link.View.GuideSeen = true; Frames(3);
         // a request that came is the first thing on Add Friend: one press answers it, one press asks somebody from Steam
@@ -92,6 +99,7 @@ static class P
         page.GetType().GetField("_looked", All)!.SetValue(page, DateTime.UtcNow); page.GetType().GetField("_games", All)!.SetValue(page, games);
         window.CreateControl(); _ = window.Handle;
         foreach (var (at, state, here, newer) in new[] { (0, "newer", "1.2.0", "v1.3.0"), (3, "latest", "0.9.1", ""), (4, "norepo", "", ""), (7, "noanswer", "2.0.0", "") }) (games[at].Checked, games[at].Version, games[at].Newer) = (state, here, newer);
+        page.GetType().GetField("_kartMod", All)!.SetValue(page, new KartMod("x", "2.0.21.4", "2.0.21.5", "2.0.21.3", true, false));
         link.View.UpdateTo = "3.8.0"; Click("fr:go:menu"); Frames(2); Click("fr:go:updates"); Look("updates"); link.Sent.Clear(); Click("fr:update"); Check(link.Sent is [{ Op: "update", Note: "now" }], "Updates: one press installs");
         Key(Keys.Escape); Frames(2); Check(Spots().Contains("fr:go:updates"), "back: Settings"); Key(Keys.Escape); Frames(2); link.View.UpdateTo = "";
         Click("fr:go:games"); for (int i = 0; i < 20; i++) { Frames(3); Application.DoEvents(); } Look("games");

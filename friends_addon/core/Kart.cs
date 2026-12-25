@@ -23,7 +23,8 @@ public sealed class Kart(string folder, Func<long> clock)
     }
     static bool Mark(string s) => s.Length == 16 && s.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F');
     public record Player(bool Plays = false, bool Room = false, string Name = "");
-    public record Request(string N, string To);
+    /// <summary>Hop: not an invite: the player is on the way to that friend</summary>
+    public record Request(string N, string To, bool Hop = false);
     public Game Current { get; private set; }
     public bool Running => Current != null;
     public long Now => clock();
@@ -31,7 +32,7 @@ public sealed class Kart(string folder, Func<long> clock)
     readonly Dictionary<string, long> notices = new();
     readonly List<string> said = new();
     record Entry(string Id, long End, string Line);
-    readonly List<Entry> invites = new(), opened = new();
+    readonly List<Entry> invites = new(), opened = new(), hops = new();
     string previous, lastTold;
     long written;
     public static bool Hex(string s) => s is { Length: 16 } && s.All(char.IsAsciiHexDigit);
@@ -112,10 +113,11 @@ public sealed class Kart(string folder, Func<long> clock)
     public Request Take()
     {
         var d = Read("ask.txt", 30, true);
-        if (Current?.Room != true || d == null || !d.TryGetValue("n", out var n) || !Hex(n) ||
+        bool hop = d?.GetValueOrDefault("kind") == "hop";
+        if (Current == null || !Current.Room && !hop || d == null || !d.TryGetValue("n", out var n) || !Hex(n) ||
             !d.TryGetValue("to", out var to) || !Hex(to)) return null;
         foreach (var key in asked.Where(x => x.Value < Now - 30).Select(x => x.Key).ToList()) asked.Remove(key);
-        return asked.TryAdd(n, Now) ? new(n, to) : null;
+        return asked.TryAdd(n, Now) ? new(n, to, hop) : null;
     }
 
     bool Write(string file, string text)
@@ -163,6 +165,7 @@ public sealed class Kart(string folder, Func<long> clock)
         }
         invites.RemoveAll(x => x.End <= Now || !ids.Contains(x.Id));
         opened.RemoveAll(x => !ids.Contains(x.Id));
+        hops.RemoveAll(x => x.End <= Now || !ids.Contains(x.Id));
         string body = (sound ? "sound=1\n" : "") + rows;
         if ((previous != body || Now - written >= 4) && Write("friends.txt", $"KART1\ntime={Now}\n" + body))
             (previous, written) = (body, Now);
@@ -189,11 +192,25 @@ public sealed class Kart(string folder, Func<long> clock)
         Add(invites, new Entry(f.KartId, end, $"invite={f.KartId}|{end}|{Clean(name)}|{server}|{version}|{Clean(f.Name)}\n"));
         Flush();
     }
+    public const int HopLife = 90;
+    /// <summary>that friend is on the way here: the game opens a room for them, and asks nobody</summary>
+    public void Hopping(Friend f, long end, string name, string server, string version)
+    {
+        hops.RemoveAll(x => x.Id == f.KartId);
+        Add(hops, new Entry(f.KartId, end, $"hop={f.KartId}|{end}|{Clean(name)}|{server}|{version}|{Clean(f.Name)}\n"));
+        Flush();
+    }
+    /// <summary>into that friend's room, as soon as the game can: also when it is started after this</summary>
+    public bool Go(Friend f, string name, string server)
+    {
+        try { Directory.CreateDirectory(folder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        return Clean(name).Length > 0 && Write("go.txt", $"KART1\njoin={f.KartId}|{Now + 300}|{Clean(name)}|{(Host(server) ? server : "")}|{Clean(f.Name)}\n");
+    }
     public void Dismiss(Friend f, long end) => invites.RemoveAll(x => x.Id == f.KartId && x.End == end);
     void Flush()
     {
         if (!Running) return;
-        string body = "KART1\n" + string.Concat(said.Concat(invites.Concat(opened).Select(x => x.Line)));
+        string body = "KART1\n" + string.Concat(said.Concat(invites.Concat(hops).Concat(opened).Select(x => x.Line)));
         if (lastTold != body && Write("told.txt", body)) lastTold = body;
     }
 
@@ -290,15 +307,30 @@ public sealed partial class Engine
         }
     }
 
+    // HOP IN on a friend's card here: Mario Kart opens and goes to their room by itself, or does so when it is open already
+    void HopKart(Friend f)
+    {
+        if (!Allowed(f, f.Code)) return;
+        if (Playing()) { Message = "Close your game first."; return; }
+        if (Identify(f)) Save();
+        string tag = Kart.Tag(f.KartTag), name = _kart.State(f.Code).Name;
+        if (name.Length == 0 && tag.Length > 0) name = tag.Split('|')[1];
+        bool goes = _kart.Go(f, name, tag.Split('|')[0]);
+        if (_kart.ReadGame() == null) _shell.StartKart(Data.KartExe);
+        Message = goes ? "Mario Kart takes you to " + f.Name + "." : "Mario Kart is open. Hold Start there to find " + f.Name + ".";
+    }
+
     async Task AskKart(Kart.Request ask, Friend f, Kart.Game game)
     {
         string code = f?.Code ?? "";
         var line = _presence;
-        long end = _kart.Now + 900;
-        bool Still() => line == _presence && Allowed(f, code) && _kart.Now < end && _kart.ReadGame() == game;
+        long end = _kart.Now + (ask.Hop ? Kart.HopLife : 900);
+        // (who hops in is walking through the menus meanwhile: only who and where they are must stay)
+        bool Still() => line == _presence && Allowed(f, code) && _kart.Now < end && _kart.ReadGame() is { } now &&
+            (ask.Hop ? now.Name == game.Name && now.Server == game.Server : now == game);
         if (f == null || !Kart.Host(game.Server) || !Kart.Version(game.Version) ||
             AddressOf(code, _port) is not { } to || !Still()) { _kart.Said(ask.N, "refused"); return; }
-        string answer = await line.KartAsync(to, $"{end}|{game.Name}|{game.Server}|{game.Version}", Still);
+        string answer = await line.KartAsync(to, $"{end}|{game.Name}|{game.Server}|{game.Version}", Still, kind: ask.Hop ? "karthop" : "kart");
         if (!_disposed) _kart.Said(ask.N, Still() ? answer : "refused");
     }
 
@@ -329,6 +361,17 @@ public sealed partial class Engine
             if (f.KartTag == tag) return;
             f.KartTag = tag;
             Save();
+            return;
+        }
+        if (w.Kind == "karthop")   // (a confirmed friend, and the game is open: they come without a question)
+        {
+            if (!_kart.ValidInvite(w.Text, out long until, out var who)) return;
+            bool open = _kart.ReadGame() != null;
+            _presence.Answer(w, open ? "sent" : "refused");
+            if (!open || !_kartStates.TryAdd(key, _kart.Now + 60)) return;
+            if (Identify(f)) Save();
+            PollKart();
+            _kart.Hopping(f, Math.Min(until, _kart.Now + Kart.HopLife), who[1], who[2], who[3]);
             return;
         }
         if (w.Kind == "kartstate")
@@ -383,7 +426,11 @@ public sealed partial class Engine
                         {
                             if (!join) { _kartCards.Remove(id); _kart.Dismiss(f, end); }   // (not once more when the game starts)
                             else if (_kartCards.Remove(id) && Allowed(f, code) && _kart.Now < end && !Playing() && _kart.ReadGame() == null)
+                            {
+                                _kart.Dismiss(f, end);   // (answered: the game goes there and does not ask again)
+                                _kart.Go(f, a[1], a[2]);
                                 _shell.StartKart(Data.KartExe);
+                            }
                         });
                         if (shown) what = Presence.Shown;
                         else _kartCards.Remove(id);

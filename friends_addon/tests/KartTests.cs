@@ -105,6 +105,13 @@ static class KartTests
             now -= 4;
             Ask(now);
             Check(k.Take() == null && !File.Exists(FileOf("ask")), "not in private room");
+            File.WriteAllText(FileOf("ask"), $"KART1\ntime={now}\nn=00000000000000F1\nto={id}\nkind=hop\n");
+            Check(k.Take() is { Hop: true, To: id }, "hopping in needs no room of one's own");
+            k.Publish(new[] { (f, true) });
+            k.Hopping(f, now + 90, "tag", "host.test", "1.0.0"); k.Hopping(f, now + 80, "tag", "host.test", "1.0.0");
+            Check(File.ReadAllLines(FileOf("told")).Count(l => l.StartsWith("hop=")) == 1 && File.ReadAllText(FileOf("told")).Contains($"hop={id}|{now + 80}|tag|host.test|1.0.0|xy\n"), "one friend hops in once, the newest counts");
+            Check(k.Go(f, "tag", "host.test") && File.ReadAllText(FileOf("go")) == $"KART1\njoin={id}|{now + 300}|tag|host.test|xy\n" && !k.Go(f, "", "host.test"), "Join in the app is left for the game");
+            File.Delete(FileOf("go"));
             now += 59;
             Check(!k.State("test").Room, "state stale at 60");
             now += 540;
@@ -128,6 +135,7 @@ static class KartTests
             Check(await sender.KartAsync(to,"test",()=>true,100) == "old", "legacy peer ignores unknown words but answers ping");
             receiver.Heard += w => receiver.Answer(w, w.Kind == "kartcheck" ? "kart1" : "shown");
             Check(await sender.KartAsync(to,"test",()=>true,100) == "shown", "OSF3 handshake and answer");
+            Check(await sender.KartAsync(to,"test",()=>true,100,"karthop") == "shown", "hopping in goes the same way");
             known = false;
             Check(await sender.KartAsync(to,"test",()=>true,100) == "noanswer", "unknown sender ignored");
             Check(await sender.KartAsync(to,"test",()=>false,100) == "refused", "revoked before send");
@@ -161,6 +169,14 @@ static class KartTests
             Check(Friends.Open(root).List.SingleOrDefault()?.KartTag == "play.example.net|Gil_1" && File.ReadAllText(FileOf("friends")).Contains($"tag={friend.KartId}|play.example.net|Gil_1\n"), "the gamertag is kept and the game told");
             Do("HearKart", new Presence.Word(to,"karttag","5555555555555555","play.example.net|bad name"));
             Check(friend.KartTag == "play.example.net|Gil_1", "a damaged gamertag changes nothing");
+            // ---- a confirmed friend hops in: the game is told, nobody is asked; once, and not from anybody else
+            string Told() => File.ReadAllText(FileOf("told"));
+            void Hop(string key, string who = "tag") => Do("HearKart", new Presence.Word(to,"karthop",key,$"{DateTimeOffset.UtcNow.ToUnixTimeSeconds()+90}|{who}|host.test|1.0.0"));
+            File.WriteAllText(FileOf("game"), $"KART1\ntime={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}\nroom=0\n");
+            friend.By = "pending"; Hop("6666666666666666");
+            Check(!Told().Contains("hop="), "who is not confirmed does not hop in");
+            friend.By = ""; Hop("7777777777777777"); Hop("7777777777777777"); Hop("8888888888888888", "a|b");
+            Check(Told().Split("\nhop=").Length == 2 && Told().Contains($"hop={friend.KartId}|") && shell.Got.Count == 0, "a friend hops in: one line, no card");
             // ---- voice in a race: with a confirmed friend of the same lobby, without Smash and without a room
             object Do(string what, params object[] with) => typeof(Engine).GetMethods(flags).Single(m => m.Name == what && !m.IsStatic && m.GetParameters().Length == with.Length && m.GetParameters().Zip(with).All(x => x.First.ParameterType.IsInstanceOfType(x.Second))).Invoke(engine,with);
             string Field(string what) => (string)typeof(Engine).GetField(what,flags).GetValue(engine);
@@ -219,6 +235,39 @@ static class KartTests
             hear.Invoke(desktop,new object[] { invite });
             hear.Invoke(desktop,new object[] { invite });
             Check(shell.Got.Count == 2 && shell.Got.Last().StartsWith("kart "), "one desktop invite, no mod folder");
+        // ---- Mario Kart's friends mod: its versions, and the way back. The updater is a stand-in: a program that ends with 0 or not
+        {
+            string game = Path.Combine(root, "game"), mod = Path.Combine(game, "mods", "mkwmp"), backup = Path.Combine(game, ".mkwmp-update", "backup"), exe = Path.Combine(game, "mkw.exe");
+            Directory.CreateDirectory(mod); Directory.CreateDirectory(backup); File.WriteAllText(exe, "");
+            var games = new[] { new GameEntry { File = exe, Folder = game } };
+            var real = Updates.Ask; string tag = "friends-v2.0.21.10"; int asks = 0;
+            Updates.Ask = repo => { asks++; return Task.FromResult(repo == KartMod.Repo ? tag : ""); };
+            async Task<KartMod> Mod(string version) { File.WriteAllText(Path.Combine(mod, "mod.json"), "{\n  \"version\": \"" + version + "\"\n}"); return await KartMod.Look(games); }
+            Check(await Mod("2.0.21") == null && await Mod("2.0.21+others.3") == null && asks == 0, "another maker's mod is left alone");
+            Check(await Mod("2.0.21+friends.9") is { Newer: true, Here: "2.0.21.9", Out: "2.0.21.10", Back: "", Left: false } m9 && m9.Words().Says == "New", "ten comes after nine");
+            Check(await Mod("2.0.21+friends.10") is { Newer: false } m10 && m10.Words().Says == "Up to date" && asks == 1, "up to date, asked once");
+            File.WriteAllText(Path.Combine(backup, "manifest.txt"), "mkwmp-update 1\nfrom 2.0.21+friends.9\nto 2.0.21+friends.10\nR m mod.json\n");
+            File.WriteAllText(Path.Combine(mod, "mkwmp-updater.exe"), "x");
+            Check(await Mod("2.0.21+friends.10") is { Back: "" }, "an unfinished update is no way back");
+            File.AppendAllText(Path.Combine(backup, "manifest.txt"), "done\n");
+            Check(await Mod("2.0.21+friends.10") is { Back: "2.0.21.9" } and var last && last.GoBack().Length > 0, "the way back, and a broken updater is told");
+            Check(await Mod("2.0.21+friends.11") is { Back: "" }, "another version is here meanwhile: no way back");
+            File.Move(Path.Combine(backup, "manifest.txt"), Path.Combine(backup, "manifest.txt.undone"));
+            Check(await Mod("2.0.21+friends.9") is { Newer: true, Left: true, Back: "" }, "gone back: it does not come again by itself");
+            KartMod.Forget(); tag = "path-fix-1";
+            Check(await Mod("2.0.21+friends.9") is { Out: "", Newer: false } none && none.Words().Says == "Can't check", "no answer is said");
+            if (Environment.GetEnvironmentVariable("KART_UPDATER") is { Length: > 0 } updater)   // (the mod's real one: it puts the files back, itself too)
+            {
+                File.Copy(updater, Path.Combine(mod, "mkwmp-updater.exe"), true);
+                Directory.CreateDirectory(Path.Combine(backup, "m"));
+                File.WriteAllText(Path.Combine(backup, "m", "mod.json"), "{\"version\": \"2.0.21+friends.9\"}"); File.WriteAllText(Path.Combine(backup, "m", "mkwmp-updater.exe"), "older");
+                File.WriteAllText(Path.Combine(backup, "manifest.txt"), "mkwmp-update 1\nfrom 2.0.21+friends.9\nto 2.0.21+friends.10\nR m mod.json\nR m mkwmp-updater.exe\ndone\n");
+                KartMod.Forget(); tag = "friends-v2.0.21.10";
+                string said = (await Mod("2.0.21+friends.10"))!.GoBack();
+                Check(said == "" && File.ReadAllText(Path.Combine(mod, "mkwmp-updater.exe")) == "older" && await KartMod.Look(games) is { Here: "2.0.21.9", Left: true, Back: "" }, "the real updater goes back " + said);
+            }
+            Updates.Ask = real; KartMod.Forget();
+        }
         }
         finally { Directory.Delete(root,true); }
         Console.WriteLine($"Kart: {count} checks, {failed} failed");

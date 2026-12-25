@@ -40,9 +40,22 @@ namespace OpenSmash.Launcher
             }, TaskScheduler.Default);
         }
 
+        KartMod? _kartMod;
+        async void KartBack()
+        {
+            if (_kartMod is not { } kart || !Sure("Go back to version " + kart.Back + " of Friends in Mario Kart?")) return;
+            _note = "Going back...";
+            _kartMod = kart with { Back = "" };   // (one press)
+            string said = await Task.Run(kart.GoBack);
+            _kartMod = await Task.Run(() => KartMod.Look(_games));
+            _note = said.Length > 0 ? said : "Version " + kart.Back + " is back. The next new one goes in by itself";
+            if (!_h.Window.IsDisposed) _h.Redraw();
+        }
+
         async void Newer(List<GameEntry> games)
         {
             await Task.Run(() => Updates.Look(games));
+            _kartMod = await Task.Run(() => KartMod.Look(games));
             if (!_h.Window.IsDisposed) _h.Redraw();
         }
 
@@ -319,12 +332,15 @@ namespace OpenSmash.Launcher
         }
 
         const string KartName = "Mario Kart World";
-        /// <summary>a friend is in Mario Kart: it opens here too, and its own friends page brings the two together</summary>
-        void PlayKart()
+        /// <summary>a friend is in Mario Kart: it opens here too, and the game goes to that friend's room by itself</summary>
+        void PlayKart(string friend)
         {
             string exe = _link.View.KartExe;
             var game = _games.FirstOrDefault(o => o.File.Equals(exe, StringComparison.OrdinalIgnoreCase)) ?? new GameEntry { Id = "kart", Name = KartName, Kind = "Recomp", File = exe, Folder = Path.GetDirectoryName(exe) ?? "" };
-            PlayGame(game);
+            if (friend.Length == 0) { PlayGame(game); return; }
+            if (game.FilesLost && !ChooseFiles(game, false)) { _card = "game:" + game.Id; _h.Redraw(); return; }
+            _card = "";
+            Send("kartjoin", friend);
         }
 
         void PlayGame(GameEntry game)

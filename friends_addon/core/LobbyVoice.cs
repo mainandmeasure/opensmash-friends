@@ -61,6 +61,8 @@ namespace OpenSmash.FriendsCore
             lock (_gate) foreach (var p in _peers.Values)
                 if (Active(p) && !Scene.Muted(p.Slot) && !Silent.Contains(p.Name) && p.Audio.Speaking is > 0 and var level) rows.Add((p.Name, level, p.Slot));
         }
+        /// <summary>which fighter each friend here is, as their own game says it</summary>
+        public Dictionary<int, string> Seats() { var all = new Dictionary<int, string>(); lock (_gate) foreach (var p in _peers.Values) if (Active(p) && p.Slot >= 0) all[p.Slot] = p.Name; return all; }
         public string Names { get { lock (_gate) return string.Join(", ", _peers.Values.Where(Active).Select(p => p.Name).OrderBy(s => s)); } }
 
         /// <summary>who was here and says nothing any more, and who never came: their PC is gone, or no way leads there</summary>

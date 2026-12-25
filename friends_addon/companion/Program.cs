@@ -144,8 +144,10 @@ namespace OpenSmash.Launcher
             };
             _kartTimer.Start();
             _gameMenu = new NativeMenu(this);
+            _gameMenu.Tv = new Tv(Quiet, _engine.TellTv, ReadClipboard, () => (_engine.ArenaNow, _voice?.Scene ?? Near.Scene.None, TvSeats()), TvPage.Open) { Changed = () => _gameMenu.News() };
+            _engine.TvHeard = _gameMenu.Tv.Heard;
             if (!Quiet) _discord = new DiscordSwitch(new DiscordButton(), Path.Combine(FriendsPlace.Folder, "discordbutton.txt"));
-            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
+            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Tv = _gameMenu.Tv, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
             _front.Tick += (s, e) => Front();
             if (!Quiet) { _front.Start(); _switched = (_, _, w, _, _, _, _) => { Front(); if (OldLauncher.Of(w, _root, _addon) is > 0 and int old) Run(Swap(old)); }; _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
@@ -1047,6 +1049,8 @@ namespace OpenSmash.Launcher
             ChatChanged();
         }
 
+        // who each fighter is, for the TV's scoreboard
+        Dictionary<int, string> TvSeats() { var all = _engine.Group?.Seats() ?? new(); if (_voice?.Scene.Local is >= 0 and var me) all[me] = View.MyName.Length > 0 ? View.MyName : "You"; return all; }
         Near.Scene CurrentScene()
         {
             var scene = _engine.SoundScene(_near, Voice.Tuned.Near != 0);

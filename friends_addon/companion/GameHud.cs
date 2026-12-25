@@ -128,6 +128,8 @@ namespace OpenSmash.Launcher
         bool _dropShown, _signs, _inArena;   // (_inArena: in one, not in its match)
         /// <summary>the friends' drop-down (the - button in the menus); null: not in this one</summary>
         public NativeMenu? Friends { get; init; }
+        /// <summary>the big screen of an arena; null: not in this one</summary>
+        public Tv? Tv { get; init; }
         public Func<string, bool, int, Bitmap?> Face { get; init; } = (_, _, _) => null;
         QuickPanel? _menu;
         bool _menuSeen;
@@ -177,6 +179,7 @@ namespace OpenSmash.Launcher
                 if (now != mode) _keep(now);
                 if (on) { _link.Listen(_mute.Panel == MutePanel.Ask ? Minus : 0); if (_mute.Panel != _shown) Slide(_mute.Panel); }
             }
+            Tv?.Step(on ? game : 0, _inArena, on ? _link.Phase : 0);
             if (!on) { _shown = MutePanel.None; _panel.Clear(); _changed = true; return; }
             Tell(game);
             if (Menu(game) || Drop(game)) return;
@@ -529,6 +532,6 @@ namespace OpenSmash.Launcher
             return b;
         }
 
-        public void Dispose() { _timer.Dispose(); _mute?.Restore(); _dropped.Dispose(); _link.Dispose(); }
+        public void Dispose() { _timer.Dispose(); _mute?.Restore(); Tv?.Dispose(); _dropped.Dispose(); _link.Dispose(); }
     }
 }

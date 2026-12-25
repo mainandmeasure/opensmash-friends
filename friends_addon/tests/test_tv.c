@@ -1,0 +1,75 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * route\tv.c without a game: which picture is taken, how often, and what is drawn where. The real shared memory, written as the companion does. */
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+typedef struct { uint64_t x[31]; } Ctx;
+typedef struct HudSprite { float from[2], to[2], size[2]; uint32_t at, ms, shown, gone, colour; int32_t image; float alpha_from, alpha_to; } HudSprite;
+static float hud_ease(float t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return 1 - (1 - t) * (1 - t) * (1 - t); }
+static uint64_t hud_texture(const uint64_t *made) { return made[0]; }
+static int makes, slow, fails, got_wide, got_high;
+static uint8_t got;
+static int hud_make(Ctx *c, uint64_t *made, const void *rgba, int wide, int high) {
+    (void)c; makes++; got = *(const uint8_t *)rgba; got_wide = wide; got_high = high;
+    if (slow) Sleep(slow);
+    if (fails) return 0;
+    made[0] = (uint64_t)makes; return 1;
+}
+#include "../route/tv.c"
+static int bad;
+#define CHECK(c, t) do { int ok_ = !!(c); bad += !ok_; printf("%s %s\n", ok_ ? "ok  " : "FAIL", t); } while (0)
+static Ctx ctx;
+static HudSprite out[TV_SPRITES];
+static void put(uint8_t v, int wide, int high) {
+    int to = tv->newest == 1;
+    TvFrame *f = &tv->frame[to];
+    f->turn++; f->wide = wide; f->high = high; memset(f->rgba, v, sizeof f->rgba); f->turn++; tv->newest = to + 1;
+}
+static void beat(void) { tv->there_at = (LONG)(uint32_t)GetTickCount64(); }
+static int seen(LONG phase, uint32_t now) { beat(); return tv_sprites(out + TV_SPRITES, phase, now); }
+int main(void) {
+    uint32_t now = 1000000;
+    CHECK(!tv_on(0) && !tv_sprites(out + TV_SPRITES, 0, now), "no memory: nothing");
+    tv_start();
+    CHECK(tv && !memcmp(tv->mark, "OST1", 4) && sizeof(TvSprite) == 60, "its memory is there");
+    CHECK(offsetof(Tv, sprite) == 64 && offsetof(Tv, frame) == 64 + 8 * 60 && offsetof(Tv, still) == 544 + 2 * (16 + 640 * 360 * 4), "laid out as companion\\Tv.cs has it");
+    tv->count = 1; tv->sprite[0].image = 0; tv->sprite[0].colour = ~0u; tv->sprite[0].alpha_from = tv->sprite[0].alpha_to = 1;
+    CHECK(!seen(0, now), "off: nothing");
+    tv->on = 1;
+    CHECK(seen(0, now) == 1 && !seen(1, now) && !seen(2, now) && !seen(3, now), "on: drawn, but in no part of a match");
+    tv->there_at = (LONG)((uint32_t)GetTickCount64() - 5000);
+    CHECK(!tv_on(0), "the companion is gone: nothing");
+    tv->turn = 1; CHECK(!seen(0, now), "half written: not in this frame"); tv->turn = 2;
+    tv->count = 99; CHECK(!seen(0, now), "a count that cannot be"); tv->count = 1;
+    TvSprite *s = tv->sprite;
+    s->from[0] = 0; s->to[0] = 100; s->from[2] = 200; s->to[2] = 400; s->from[3] = s->to[3] = 50; s->at = now; s->ms = 400; s->swing = 1;
+    float most = 0;
+    for (uint32_t t = 0; t <= 400; t += 10) { seen(0, now + t); if (out[7].size[0] > most) most = out[7].size[0]; if (!t) CHECK(fabsf(out[7].size[0] - 200) < .1f && fabsf(out[7].to[0]) < .1f, "a move begins where it was"); }
+    CHECK(out[7].size[0] == 400 && out[7].to[0] == 100 && most > 402 && most < 440, "it swings a little too far, and is there at its end");
+    CHECK(out[7].image == TV_IMAGE, "the moving picture");
+    CHECK(!tv_texture(TV_IMAGE) && !tv_texture(TV_IMAGE + 1) && !tv_texture(TV_IMAGE + 9), "no texture before there is a picture");
+    tv_make(&ctx, now); CHECK(!makes, "nothing new: nothing is made");
+    put(7, 640, 360); tv_make(&ctx, now);
+    CHECK(makes == 1 && got == 7 && got_wide == 640 && tv->taken == 1 && tv_texture(TV_IMAGE), "the first picture");
+    tv_make(&ctx, now += 100); CHECK(makes == 1, "the same one is not made twice");
+    put(8, 640, 360); put(9, 640, 360); put(10, 320, 180); tv_make(&ctx, now += 100);
+    CHECK(makes == 2 && got == 10 && got_wide == 320, "of three only the newest");
+    put(11, 640, 360); tv_make(&ctx, now += 5); CHECK(makes == 2, "not before its time"); tv_make(&ctx, now += 40); CHECK(makes == 3 && got == 11, "then");
+    put(12, 9999, 360); tv_make(&ctx, now += 100); put(12, 640, -1); tv_make(&ctx, now += 100); put(12, 0, 0); tv_make(&ctx, now += 100);
+    tv->newest = 7; tv_make(&ctx, now += 100); tv->newest = -3; tv_make(&ctx, now += 100);
+    CHECK(makes == 3, "sizes and places that cannot be are left alone");
+    tv->newest = 1; put(13, 640, 360); tv->frame[tv->newest - 1].turn++; tv_make(&ctx, now += 100); CHECK(makes == 3, "one that is being written is not taken"); tv->frame[tv->newest - 1].turn++;
+    fails = 1; uint64_t before = tv_texture(TV_IMAGE); tv_make(&ctx, now += 100); CHECK(makes == 4 && tv_texture(TV_IMAGE) == before, "one that could not be made: the one before stays"); fails = 0;
+    uint64_t kept[3]; for (int i = 0; i < 3; i++) { put((uint8_t)(20 + i), 640, 360); tv_make(&ctx, now += 100); kept[i] = tv_texture(TV_IMAGE); }
+    int there = 0; for (int i = 0; i < TV_KEPT; i++) for (int k = 0; k < 3; k++) there += tv_film.made[i][0] == kept[k];
+    CHECK(there == 3, "the ones before are kept while the graphics card may have them");
+    slow = 12; for (int i = 0; i < 40; i++) { put((uint8_t)i, 640, 360); tv_make(&ctx, now += 600); }
+    CHECK(tv->cost_us > 8000 && tv->every_ms > 90 && tv->every_ms <= TV_MOST_MS, "slow to make: made less often");
+    int m = makes; for (int i = 0; i < 100; i++) { put((uint8_t)i, 640, 360); tv_make(&ctx, now += 16); }
+    CHECK(makes - m <= 20, "so it has a small part of the time only"); slow = 0;
+    m = makes; tv->still[0].wide = 768; tv->still[0].high = 432; tv->still[0].turn = 2; tv_make(&ctx, now += 600); CHECK(makes == m + 1 && got_wide == 768 && tv_texture(TV_IMAGE + 1), "the frame around it");
+    printf("%s\n", bad ? "FAILED" : "all fine");
+    return bad;
+}

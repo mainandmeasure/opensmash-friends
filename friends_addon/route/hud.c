@@ -128,6 +128,8 @@ static int hud_plain(uint64_t p, uint64_t *slot) {
 
 static float hud_ease(float t) { t = t < 0 ? 0 : t > 1 ? 1 : t; return 1 - (1 - t) * (1 - t) * (1 - t); }
 
+#include "tv.c"   /* the big screen of an arena */
+
 /* how far the game itself has ever filled a frame's buffer (it fills some in several parts): ours goes to the end of it, behind that */
 static HookOrig unmap_o;
 static int unmap_id;
@@ -152,7 +154,7 @@ static uint64_t hud_end(uint64_t cb) {
 }
 
 static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
-    static HudSprite s[HUD_SPRITES];
+    static HudSprite all[TV_SPRITES + HUD_SPRITES], *const s = all + TV_SPRITES;   /* (the TV's are before them: behind) */
     static uint8_t pixels[HUD_WIDE * HUD_HIGH * 4];
     LONG count = 0;
     int drawn = 0;
@@ -167,6 +169,8 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
         if (!(turn & 1) && hud->turn == turn) break;
         if (i == 3) return;
     }
+    const int tvs = tv_sprites(s, hud->phase, now);
+    const uint64_t most = (uint64_t)(HUD_SPRITES + tvs) * HUD_ROOM;
     uint64_t p = args[0], m = *(uint64_t *)(p + 0xd8), was = *(uint64_t *)(slot + 8);
     uint64_t cb = *(uint64_t *)(args[1] + 0xc8), size = *(uint64_t *)(cb + 0x18), end = hud_end(cb);
     if (*(uint8_t *)cb & 3 || end > size || size - end < HUD_ROOM) return;
@@ -181,15 +185,16 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
     memcpy((void *)(uintptr_t)(args[1] + 0x10), flat, 64);
     c->x[0] = cb; c->x[1] = *(uint32_t *)(cb + 0x30);
     api->call(c, MAP);
-    *(uint64_t *)(cb + 0x40) = ((size > HUD_SPRITES * HUD_ROOM && size - HUD_SPRITES * HUD_ROOM > end ? size - HUD_SPRITES * HUD_ROOM : end) + 0xff) & ~0xffull;
+    *(uint64_t *)(cb + 0x40) = ((size > most && size - most > end ? size - most : end) + 0xff) & ~0xffull;
     *(uint64_t *)(p + 0x28) = p + 0x20;               /* (without the panes that are in it) */
     int made = 0;                                     /* one picture a frame at the most: the game waits for the graphics card at each */
     if (!hud_white[0]) { static const uint32_t one[16] = {~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u, ~0u}; hud_make(c, hud_white, one, 4, 4); }
-    for (int i = 0; i < count; i++) {
+    for (int i = -tvs; i < count; i++) {
         const HudSprite *v = &s[i];
         if ((v->gone && (int32_t)(now - v->gone) >= 0) || (v->shown && (int32_t)(now - v->shown) < 0)) continue;
         uint64_t t = hud_texture(hud_white);
-        if (v->image >= 0) {
+        if (i < 0 && v->image >= 0) t = tv_texture(v->image);
+        else if (v->image >= 0) {
             if (v->image >= HUD_IMAGES) continue;
             HudImage *im = &hud->image[v->image];
             LONG turn = im->turn;
@@ -229,6 +234,7 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
         show_o(c);
         drawn++;
     }
+    if (tvs && !made) tv_make(c, now);
     c->x[0] = cb;
     hud_own = 1; unmap_o(c); hud_own = 0;
     memcpy((void *)(uintptr_t)p, keep, sizeof keep);
@@ -262,7 +268,7 @@ static int hud_times(uint64_t pane) {
 }
 /* (signed: the companion's clock can be a moment ahead of this one, which is not three seconds of silence) */
 static int hud_there(void) { return (int32_t)((uint32_t)GetTickCount64() - (uint32_t)hud->there_at) < 3000; }
-static int hud_wanted(void) { return hud && hud->count > 0 && hud_there(); }
+static int hud_wanted(void) { return hud && (hud->count > 0 || tv_on(hud->phase)) && hud_there(); }
 #ifdef OSF_DEV
 #define HUD_COUNT(i) InterlockedIncrement(&hud->spare[i])
 static LONG hud_listed;
@@ -414,6 +420,7 @@ static void hud_start(void) {
     if (frame_id) api->remove(frame_id);
     if (unmap_id) api->remove(unmap_id);
     if (!texture_id || !unmap_id || !frame_id || !show_id) { if (texture_id) api->remove(texture_id); api->log("friends menu: no pictures over the match"); return; }
+    tv_start();
     hud_pad_id = peek(PAD_SET, code, 16) && !memcmp(code, PAD_CODE, 16) ? api->install(PAD_SET, hud_pad, NULL, &hud_pad_o) : 0;
     if (hud_pad_id) api->remove(hud_pad_id);
     memcpy(hud->mark, hud_pad_id ? "OSH1" : "OSH2", 4);   /* (2: no button can be read) */

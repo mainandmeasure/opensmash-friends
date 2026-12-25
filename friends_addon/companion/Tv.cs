@@ -121,10 +121,12 @@ namespace OpenSmash.Launcher
             Changed();
         }
 
+        /// <summary>a friend says that they have just won here</summary>
+        public Action<string> Won { get; set; } = _ => { };
         /// <summary>a friend in this arena said something about it</summary>
         public void Heard(string friend, string text)
         {
-            if (text.StartsWith("2 ", StringComparison.Ordinal)) { if (text.Length is 3 or 4 or 5 && int.TryParse(text.AsSpan(2), System.Globalization.NumberStyles.None, null, out int wins)) Scores.Told(friend, wins); return; }
+            if (text.StartsWith("2 ", StringComparison.Ordinal)) { if (text.Length is 3 or 4 or 5 && int.TryParse(text.AsSpan(2), System.Globalization.NumberStyles.None, null, out int wins) && Scores.Told(friend, wins)) Won(friend); return; }
             if (!_there) return;
             string before = Show.Now.Id;
             Show.Hear(friend, text);

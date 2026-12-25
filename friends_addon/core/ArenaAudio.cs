@@ -62,8 +62,8 @@ namespace OpenSmash.FriendsCore
             public int Number = -1, Kind = -1;
         }
         readonly Clip _own = new();
-        long _again, _beat, _victoryUntil;
-        bool _busy, _quiet;
+        long _again, _beat, _victoryUntil, _fought = long.MinValue / 2;
+        bool _busy, _quiet, _fighting;
         ulong _board;
         int _generation;
         string _winner = "";
@@ -74,6 +74,7 @@ namespace OpenSmash.FriendsCore
             lock (_gate)
             {
                 Board(0, Array.Empty<string>(), true);
+                _fighting = true;
                 foreach (var p in _peers.Values) p.LastSlot = p.Slot;
             }
         }
@@ -95,6 +96,18 @@ namespace OpenSmash.FriendsCore
             foreach (var p in _peers.Values) p.Sound = null;
         }
 
+        /// <summary>a friend says that they won: who only watched knows it from them alone. Who has just fought has seen it, and does not ask</summary>
+        public void Winner(string name)
+        {
+            lock (_gate)
+            {
+                long now = Environment.TickCount64;
+                if (_board == 0 || _fighting || now - _fought < Known || now < _victoryUntil) return;
+                (_winner, _victoryUntil) = (name, now + 12000);
+            }
+        }
+        const int Known = 15000;
+
         internal void Board(ulong board, IReadOnlyList<string> audience, bool mute, int winner = -1)
         {
             lock (_gate)
@@ -107,6 +120,7 @@ namespace OpenSmash.FriendsCore
                     _victoryUntil = 0;
                 }
                 _beat = Environment.TickCount64;
+                if (_fighting) (_fighting, _fought) = (false, _beat);   // (the first look after it)
                 _audience = audience;
                 BoardMute(mute);
                 if (winner >= 0)

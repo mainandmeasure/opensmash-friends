@@ -78,6 +78,29 @@ static class ArenaAudioTests
         int[] mix = new int[VoiceCodec.Samples * 2];
         b.Mix(mix, b.Scene);
         check(mix.Any(x => x != 0), "board plays in voice mix");
+        // the winner's song: heard by who only watched once the winner says so, not without
+        string tuneFile = Path.GetTempFileName();
+        File.WriteAllBytes(tuneFile, new byte[32000].Select((_, i) => (byte)(i % 50)).ToArray());
+        int Song(bool told, bool fought)
+        {
+            typeof(LobbyVoice).GetField("_again", flags)!.SetValue(a, 0L);
+            foreach (object p in ((System.Collections.IDictionary)typeof(LobbyVoice).GetField("_peers", flags)!.GetValue(b)!).Values) p.GetType().GetField("Sound")!.SetValue(p, null);
+            typeof(LobbyVoice).GetField("_victoryUntil", flags)!.SetValue(b, 0L);
+            typeof(LobbyVoice).GetField("_fought", flags)!.SetValue(b, long.MinValue / 2);
+            if (fought) typeof(LobbyVoice).GetMethod("BeginFight", flags)!.Invoke(b, null);
+            SpinWait.SpinUntil(() => !(bool)typeof(LobbyVoice).GetField("_busy", flags)!.GetValue(a)!, 1000);
+            Board(a, "guest"); Board(b, "host");
+            if (told) b.Winner("host");
+            wire.Clear();
+            check((bool)typeof(LobbyVoice).GetMethod("PlayClip", flags)!.Invoke(a, [8, tuneFile])!, "the song goes out");
+            check(SpinWait.SpinUntil(() => wire.Count >= 4, 1000), "song frames sent");
+            Drain(); Array.Clear(mix); b.Mix(mix, b.Scene);
+            return mix.Count(x => x != 0);
+        }
+        check(Song(false, false) == 0, "no song of somebody who did not say that they won");
+        check(Song(true, false) > 0, "the watcher hears the winner's song");
+        check(Song(true, true) == 0, "who fought goes by their own game");
+        File.Delete(tuneFile);
         Board(b, "host", true);
         Array.Clear(mix); b.Mix(mix, b.Scene);
         check(mix.All(x => x == 0), "board mute clears queue");

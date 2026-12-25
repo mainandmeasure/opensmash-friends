@@ -147,7 +147,7 @@ namespace OpenSmash.Launcher
             _kartTimer.Start();
             _gameMenu = new NativeMenu(this) { ArenaEngine = _engine };
             _engine.ArenaCard = text => _hud?.Notice(() => Banner.Picture("Friends", text, "B to cancel in Friends", "", "", _root), () => _engine.Keeper.Pending, () => { });
-            _gameMenu.Tv = new Tv(Quiet, _engine.TellTv, ReadClipboard, () => (_engine.ArenaNow, _engine.Finale is { Present: not 0 } over ? over : _voice?.Scene ?? Near.Scene.None, TvSeats()), TvPage.Open) { Changed = () => _gameMenu.News() };
+            _gameMenu.Tv = new Tv(Quiet, _engine.TellTv, ReadClipboard, () => (_engine.ArenaNow, _engine.Finale is { Present: not 0 } over ? over : _voice?.Scene ?? Near.Scene.None, TvSeats()), TvPage.Open) { Won = name => _engine.Group?.Winner(name), Changed = () => _gameMenu.News() };
             _engine.TvHeard = _gameMenu.Tv.Heard;
             _share = new ArenaShare(() => _engine.Video, () => GameId.Windows(_gameMenu?.Game ?? 0).FirstOrDefault(), Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_DIR") is { Length: > 0 } test ? Path.Combine(test, "clips") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "OpenSmash Friends")) { ShareMatch = _engine.Data.ShareMatch, Voice = () => _engine.Group, Quiet = Quiet, Showing = () => _gameMenu.Tv.Showing };
             _share.Changed = () => _home.Post(_ => { _engine.SetShareMatch(_share.ShareMatch); Changed(); }, null);

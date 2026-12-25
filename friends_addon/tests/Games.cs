@@ -59,6 +59,18 @@ static class GamesTests
             Check(library.Look(smash, "").First(g => g.Id == id).Cover == icon && !Directory.EnumerateFiles(Path.Combine(mine, "covers")).Any(), "the original cover again");
             File.WriteAllText(Path.Combine(mine, "library.json"), "{ torn");
             Check(new GameLibrary(mine).Look(smash, "").Count == 5 && File.Exists(Path.Combine(mine, "library.json.broken")), "a torn list: kept aside, and the games are found anew");
+            // Mario Kart World from another PC
+            string kart = Put(@"kart\game\mkw.exe"), ini = Path.Combine(box, @"kart\game\mkw.ini"); string Files(string at) { foreach (string d in new[] { "StaffGhost", "RSDB", "System", "GameData", "Model", "Layout", "Sound" }) Directory.CreateDirectory(Path.Combine(box, at, d)); Put(Path.Combine(at, "RSDB", "a")); return Path.Combine(box, at); }
+            void Ini(string text) => File.WriteAllBytes(ini, System.Text.Encoding.UTF8.GetBytes(text));
+            Ini("\ufeff# \u00fcber\r\nwidth = 1920\r\nromfs = \"Q:\\Old PC\\romfs\"\r\nlast = 1\r\n");
+            Check(KartFiles.Works(kart, out _), "Mario Kart that is not set up yet: its own start asks"); Put(@"kart\game\exefs\main.npdm");
+            Check(!KartFiles.Works(kart, out var fits) && fits.Count == 0 && library.Look(smash, kart).First(g => g.File == kart).FilesLost, "the path of another PC, and no folder fits: the game's card says it");
+            Directory.CreateDirectory(Path.Combine(box, @"kart\romfs")); Check(!KartFiles.Works(kart, out fits) && fits.Count == 0, "an empty romfs folder does not fit");
+            string beside = Files(@"kart\romfs"); Check(!KartFiles.Works(kart, out fits) && fits.SequenceEqual(new[] { beside }), "the folder beside it fits");
+            byte[] was = File.ReadAllBytes(ini); Check(KartFiles.Set(kart, beside) && KartFiles.Works(kart, out _), "taken: it works");
+            Check(File.ReadAllText(ini) == "# \u00fcber\r\nwidth = 1920\r\nromfs = " + beside + "\r\nlast = 1\r\n" && Directory.GetFiles(Path.GetDirectoryName(ini)!, "*.bak") is { Length: 1 } kept && File.ReadAllBytes(kept[0]).SequenceEqual(was), "only that value changed, the old file is kept");
+            Ini("romfs = Q:\\x\n"); Files(@"kart\game\romfs"); Check(!KartFiles.Works(kart, out fits) && fits.Count == 2 && File.ReadAllText(ini) == "romfs = Q:\\x\n", "two fit: nothing is chosen for the player");
+            Ini("width = 1\n"); Check(KartFiles.Works(kart, out _), "no line, and the files are in its folder: the game takes them"); Ini("romfs = ..\\romfs\n"); Check(KartFiles.Works(kart, out _), "a path from its own folder");
         }
         finally { try { Directory.Delete(box, true); } catch (IOException) { } }
         Console.WriteLine(_bad == 0 ? "ALL PASS" : _bad + " FAILED");

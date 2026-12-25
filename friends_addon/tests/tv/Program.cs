@@ -205,6 +205,8 @@ static class Program
         tv.Heard("P2", new TvState(tv.Show.Now.Number + 1, A, 0, true, Array.Empty<string>()).Text); Go(300); Check(pages.Count == 2 && !tv.On, "off stays off, whatever a friend plays");
         Press("tvon"); var own = new Colour { Newest = Colour.Of(1280, 720, 1, 9, 9, 9) }; tv.Add(own); tv.Tune(own); Go(700); Check(own.Starts > 0 && Pixel(v, v.ReadInt32(20) - 1, 9, 9) == 0xff090909 && own.Volume == 50, "another builder's channel plugs in");
         tv.Tune(tv.Scores); ITvSource? fight = own; tv.Fight = () => fight; Go(400); Check(tv.Channel == own, "a friend fights: it comes on by itself where the scoreboard was");
+        var shared = new Colour { Newest = Colour.Of(1280, 720, 1, 8, 8, 8) }; tv.Add(shared);
+        fight = shared; Go(400); Check(tv.Channel == shared, "the match is over and a screen is shared: that one"); fight = own; Go(400); Check(tv.Channel == own, "and the next match goes first again"); tv.Remove(shared);
         fight = null; Go(400); Check(tv.Channel == tv.Scores, "it is over: the scoreboard again");
         fight = own; Go(400); tv.Tune(tv.Scores); Go(600); Check(tv.Channel == tv.Scores, "who put the scoreboard back keeps it for that match"); fight = null; Go(400); tv.Tune(own);
         tv.Remove(own); Check(own.Stops > 0 && tv.Channel == tv.Scores, "and out");

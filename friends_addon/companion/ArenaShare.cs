@@ -56,13 +56,14 @@ namespace OpenSmash.Launcher
         /// <summary>something the remote shows is another now</summary>
         public Action Changed { get; set; } = () => { };
         /// <summary>Live Match, Screen Share, Instant Replay, Highlights: for Tv.Add</summary>
-        /// <summary>the live match's channel, while a friend here fights and shows it</summary>
-        public ITvSource? Fight => _line()?.Offers().Any(o => o.Kind == VideoKind.Match) == true ? _live : null;
+        /// <summary>what comes on by itself: the live match's channel while a friend here fights and shows it, otherwise the screen that a friend shares</summary>
+        public ITvSource? Fight => _line()?.Offers() is { Count: > 0 } all ? all.Any(o => o.Kind == VideoKind.Match) ? _live : _screen : null;
         public ITvSource[] Channels => new ITvSource[] { _live, _screen, _replay, _highlights };
         /// <summary>the friends see this player's matches (kept in the settings by whoever sets it)</summary>
         public bool ShareMatch { get => _shareMatch; set => _shareMatch = value; }
         /// <summary>this PC's screen is shared: the sign for it must be seen</summary>
         public bool ScreenOn => _screenOn;
+        int _eyes;
         /// <summary>the last match's end is there to be played or kept</summary>
         public bool HasReplay => _last.Pictures.Length > 0;
 
@@ -96,6 +97,7 @@ namespace OpenSmash.Launcher
             line.Offer(VideoKind.Match, fights && _shareMatch && now >= _brokenUntil);
             line.Offer(VideoKind.Screen, _screenOn && !fights && now >= _brokenUntil);   // (in a match only the match: one picture at a time)
             _live.Look(); _screen.Look();
+            if (_screenOn && line.Watchers(VideoKind.Screen) is var eyes && eyes != _eyes) { _eyes = eyes; Changed(); }   // (the remote says how many watch)
             if (!fights && !_live.Shows && !_ended) Over();
             if (_live.Shows) _ended = false;
             if (_sender == null && Wanted(line) != VideoKind.None) { _end = false; (_sender = new Thread(Work) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "arena TV sender" }).Start(); }
@@ -125,7 +127,7 @@ namespace OpenSmash.Launcher
         {
             on = on && _line() != null;
             if (_screenOn == on) return;
-            _screenOn = on; _brokenUntil = 0; _next = 0;
+            _screenOn = on; _eyes = 0; _brokenUntil = 0; _next = 0;
             if (!on) _line()?.Offer(VideoKind.Screen, false);
             Changed();
         }

@@ -78,7 +78,7 @@ namespace OpenSmash.Launcher
             if (_on) { Static(); to.Start(); }
             Changed();
         }
-        /// <summary>a friend's match that can be watched now: it comes on by itself where the scoreboard was, and goes when it is over</summary>
+        /// <summary>a friend's match, or the screen that they share, that can be watched now: it comes on by itself where the scoreboard was, and goes when it is over</summary>
         public Func<ITvSource?> Fight { get; set; } = () => null;
         /// <summary>the player's own name on the scoreboard</summary>
         public Func<string> Me { get; set; } = () => "";
@@ -87,7 +87,7 @@ namespace OpenSmash.Launcher
         void LookToFight()
         {
             var now = Fight();
-            if (now != null && _fight == null && Channel == Scores && Place != TvPlace.Off) { Tune(now); _byItself = true; }
+            if (now != null && Place != TvPlace.Off && (_fight == null && Channel == Scores || _byItself && now != _fight && Channel == _fight)) { Tune(now); _byItself = true; }
             else if (now == null && _byItself) { _byItself = false; if (Channel == _fight) Tune(Scores); }
             _fight = now ?? (_byItself ? _fight : null);
         }

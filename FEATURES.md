@@ -90,3 +90,9 @@ What OpenSmash Friends 3.7.0 can do. Everyone needs their own OpenSmash; some fe
 - Whoever has an invite can join that lobby while it is open.
 - Friends must be reachable: a player who hosts needs UDP 39420 open, by itself or by hand.
 - What has not been tested with real players yet: [QA_REPORT.md](friends_addon/QA_REPORT.md).
+
+Mario Kart World (needs the friends mod 2.0.21+friends.5 on both PCs)
+- Hop In on a friend who is in Mario Kart: it opens and goes to their room by itself. Nobody has to approve it; only confirmed friends can.
+- Join on an invite does the same.
+- Updates shows which version of the friends mod is here and which is out. The mod installs its own versions, each checked against its signature. Go Back puts the one before in place again.
+- When the game's files are not where it looks, Friends uses the folder beside it or asks for it once.

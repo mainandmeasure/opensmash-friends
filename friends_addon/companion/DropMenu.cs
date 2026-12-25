@@ -45,6 +45,12 @@ namespace OpenSmash.Launcher
         public void Beat(bool may, bool pass) { _view?.Write(8, may ? 1 : 0); _view?.Write(16, pass ? 1 : 0); _view?.Write(4, Environment.TickCount | 1); }
         public bool Open => _view is { } v && (v.ReadInt32(20) & 1) != 0;
         public void Close() => _view?.Write(12, ++_close);
+        /// <summary>what it was opened for: 0 the - button, 1 the letter of the game's right panel, 2 ZL in an arena, 3 the My Arena tile</summary>
+        public int Page => _view?.ReadInt32(36) ?? 0;
+        /// <summary>the game's right panel is open, over the tiles</summary>
+        public bool Panel => _view?.ReadInt32(44) is not null and not 0;
+        /// <summary>ZL opens it too</summary>
+        public void Zl(bool on) => _view?.Write(40, on ? 1 : 0);
         public void Sound(int which) => _view?.Write(32, which);
         /// <summary>the main menu's first screen, where the game shows NEWS</summary>
         public bool Top => _view is { } v && v.ReadInt32(28) is not 0 and var at && unchecked(Environment.TickCount - at) < 300;
@@ -73,7 +79,7 @@ namespace OpenSmash.Launcher
     /// <summary>its pictures and where they are, on a screen of 1920 x 1080 with 0, 0 in its middle</summary>
     sealed class DropPanel
     {
-        internal const int First = HudLink.Quick, Tab = First, Badge = First + 1, Top = First + 2, Bottom = First + 3, Ring = First + 4, Rows = First + 5, Kept = HudLink.Images - Rows, Seen = 5;
+        internal const int First = HudLink.Quick, Tab = First, Badge = First + 1, Top = First + 2, Bottom = First + 3, Ring = First + 4, Rows = First + 5, Tile = HudLink.Images - 3, Menu = Tile + 1, Asks = Tile + 2, Kept = Tile - Rows, Seen = 5;
         internal const float Wide = 536, HeadHigh = 82, FootHigh = 52, Card = 86, Step = 98, PillHigh = 50, PillStep = 62, Edge = 21;
         static readonly Color Blue = Color.FromArgb(5, 160, 202), Ink = Color.FromArgb(52, 60, 70), Dim = Color.FromArgb(124, 130, 140), Paper = Color.FromArgb(228, 228, 230), White = Color.FromArgb(251, 251, 252);
         readonly HudLink _link;
@@ -106,10 +112,23 @@ namespace OpenSmash.Launcher
             return slot;
         }
 
-        /// <summary>the tab beside NEWS, and how much waits at the mail sign of the game's right panel</summary>
-        public void Signs(List<HudSprite> to, bool top, string pad, int waiting)
+        /// <summary>In the main menu: the tab beside NEWS, the picture on the My Arena tile (where the Vault had its chest: route\menu.lua), and
+        /// how much waits at the letter of the game's right panel. In an arena: its two buttons, beside the game's own Message.</summary>
+        public void Signs(List<HudSprite> to, bool top, bool arena, string pad, int waiting, bool panel = false)
         {
+            if (arena)
+            {
+                string zl = GameHud.ZlOf(pad), minus = GameHud.MinusOf(pad).Word;
+                Need(Menu, "a" + pad, () => ButtonOf("Arena Menu", minus.Length > 0 ? minus : "\u2212"));
+                Need(Asks, "i" + pad, () => ButtonOf("Invite", zl));
+                to.Add(HudSprite.Still(Menu, 560, -342, 288, 62));
+                to.Add(HudSprite.Still(Asks, 820, -342, 216, 62));
+                if (waiting > 0) Number(to, 560 + 132, -318, 34, waiting);
+                return;
+            }
             if (!top) return;
+            Need(Tile, "ring", ArenaOf);
+            if (!panel) to.Add(HudSprite.Still(Tile, 517, 92, 150, 112));
             Need(Tab, "t" + pad, () => TabOf(pad));
             to.Add(HudSprite.Still(Tab, -960 + 443, 540 - 33, 264, 66));
             if (waiting <= 0) return;
@@ -252,6 +271,42 @@ namespace OpenSmash.Launcher
             if (word.Length == 0) { g.DrawEllipse(ring, 33, 15, 40, 40); using var line = new Pen(Color.FromArgb(70, 130, 240), 4.5f); g.DrawLine(line, 43, 35, 63, 35); }
             else { using var box = Theme.RoundRect(26, 19, 58, 32, 8); g.DrawPath(ring, box); Words(g, word, 16, Color.FromArgb(120, 168, 255), new RectangleF(24, 19, 62, 33), StringAlignment.Center); from = 90; }
             Words(g, "FRIENDS", 33, Color.FromArgb(232, 232, 234), new RectangleF(from, 8, 244 - from, 56));
+        });
+
+        // a boxing ring from its corner, in the white of the game's own tiles, with their shadow
+        internal static Bitmap ArenaOf() => Sheet(150, 112, g =>
+        {
+            void Ring(Color c, float dx, float dy)
+            {
+                using var fill = new SolidBrush(c);
+                using var rope = new Pen(c, 5.5f) { LineJoin = LineJoin.Round };
+                PointF P(float x, float y) => new(x + dx, y + dy);
+                g.FillPolygon(fill, new[] { P(75, 60), P(134, 78), P(75, 100), P(16, 78) });
+                foreach (float up in new[] { 0f, 14f }) g.DrawPolygon(rope, new[] { P(75, 34 - up * .6f), P(134, 50 - up), P(75, 74 - up), P(16, 50 - up) });
+                foreach (var (x, top, foot) in new[] { (75f, 14f, 60f), (134f, 24f, 84f), (75f, 44f, 106f), (16f, 24f, 84f) })
+                    using (var post = Theme.RoundRect(x - 6 + dx, top + dy, 12, foot - top, 5)) g.FillPath(fill, post);
+            }
+            Ring(Color.FromArgb(70, 90, 0, 40), 3, 4);
+            Ring(Color.FromArgb(255, 226, 236), 0, 0);
+        });
+
+        // as the arena's own Message button: a light bar, blue at the side of its button
+        internal static Bitmap ButtonOf(string text, string key) => Sheet(text.Length > 8 ? 288 : 216, 62, g =>
+        {
+            float w = text.Length > 8 ? 288 : 216, side = key.Length > 2 ? 92 : 64;
+            using (var all = Theme.RoundRect(2, 2, w - 4, 58, 8))
+            {
+                using (var light = new SolidBrush(Color.FromArgb(246, 248, 250))) g.FillPath(light, all);
+                var old = g.Clip;
+                g.SetClip(all);
+                using (var blue = new SolidBrush(Blue)) g.FillPolygon(blue, new PointF[] { new(0, 0), new(side + 8, 0), new(side - 8, 62), new(0, 62) });
+                g.Clip = old;
+                using var edge = new Pen(Blue, 3.5f); g.DrawPath(edge, all);
+            }
+            float box = key.Length > 2 ? 68 : 40;
+            Fill(g, Color.White, (side - box) / 2, 14, box, 34, 8);
+            Words(g, key, key.Length > 2 ? 17 : 23, Blue, new RectangleF((side - box) / 2 - 6, 14, box + 12, 35), StringAlignment.Center);
+            Words(g, text, 27, Ink, new RectangleF(side + 4, 2, w - side - 12, 58), StringAlignment.Center);
         });
 
         internal static Bitmap BadgeOf(string text) => Sheet(48, 48, g =>

@@ -46,9 +46,11 @@ namespace OpenSmash.Launcher
 
         readonly Dictionary<string, Spring> _springs = new();
         readonly HashSet<string> _used = new();
-        readonly System.Windows.Forms.Timer _motion = new();
+        readonly Beat _motion;
         readonly Stopwatch _clock = Stopwatch.StartNew();
         double _stepAt, _paintedAt = -10;
+        double _movedAt = -10;
+        bool _moving, _busy;
         float _breath;   // 0 to 1 and back, about every three seconds
         static bool Still => !SystemInformation.UIEffectsEnabled;   // (Windows is set to show no animations)
 
@@ -80,16 +82,16 @@ namespace OpenSmash.Launcher
         {
             foreach (var old in _springs.Keys.Where(k => !_used.Contains(k)).ToList()) _springs.Remove(old);
             bool moving = _springs.Values.Any(p => !p.Rests);
-            if (Still || _link.View.Playing || !moving && Form.ActiveForm != _h.Window) { _motion.Stop(); return; }
-            int every = moving ? 15 : 33;
-            if (_motion.Interval != every) _motion.Interval = every;
-            if (!_motion.Enabled) _motion.Start();
+            _moving = moving;
+            if (Still && !_busy || _link.View.Playing && !_busy || !_busy && !moving && Form.ActiveForm != _h.Window) { _motion.Stop(); return; }
+            _motion.Start(moving || _clock.Elapsed.TotalSeconds - _movedAt < .4 ? 0 : 33);
         }
 
         void Moved()
         {
             if (_h.Window.IsDisposed || _h.Window.WindowState == FormWindowState.Minimized || !_h.Window.Visible || _clock.Elapsed.TotalSeconds - _paintedAt > 1) { _motion.Stop(); return; }
             _h.Redraw();
+            _h.Window.Update();   // (now: a paint that waits its turn comes after everything else)
         }
 
         // ---- the marker: what is under it is what A or ENTER does
@@ -121,7 +123,7 @@ namespace OpenSmash.Launcher
             if (over != _hovered)
             {
                 _hovered = over;
-                if (_spots.Any(p => p.Id == over) && !Marked(over)) { _focus = over; Tap("move"); }
+                if (_spots.Any(p => p.Id == over) && !Marked(over)) { _focus = over; _movedAt = _clock.Elapsed.TotalSeconds; Tap("move"); }
             }
             if (_spots.Count > 0 && !_spots.Any(p => Marked(p.Id)))
                 _focus = _last.TryGetValue(Where, out var was) && _spots.FirstOrDefault(p => Same(p.Id) == Same(was)) is { Id: not null } again ? again.Id : new[] { "fr:accept:", "fr:approve:", "fr:tile", "fr:go:add" }.Select(b => _spots.Where(p => Where == "0/0" && p.Id.StartsWith(b)).OrderBy(p => p.R.X).FirstOrDefault().Id).FirstOrDefault(i => i != null) ?? _spots[0].Id;
@@ -194,7 +196,7 @@ namespace OpenSmash.Launcher
             if (_spots.FirstOrDefault(p => Marked(p.Id)) is not { Id: not null } at) return;
             var r = at.R;
             float round = _rounds.GetValueOrDefault(at.Id, 10 * _u);
-            float x = Sway(layer + "x", r.X, r.X, 520, 36), y = Sway(layer + "y", r.Y, r.Y, 520, 36), w = Sway(layer + "w", r.Width, r.Width, 520, 38), h = Sway(layer + "h", r.Height, r.Height, 520, 38), c = Sway(layer + "r", round, round, 520, 40);
+            float x = Sway(layer + "x", r.X, r.X, 1700, 68), y = Sway(layer + "y", r.Y, r.Y, 1700, 68), w = Sway(layer + "w", r.Width, r.Width, 1700, 72), h = Sway(layer + "h", r.Height, r.Height, 1700, 72), c = Sway(layer + "r", round, round, 1700, 74);
             float gap = (5 + 1.6f * _breath) * _u;
             using (var halo = new Pen(_h.A(Color.FromArgb((int)(40 + 50 * _breath), Look.Mark)), 14 * _u)) using (var p = Pill(x - gap, y - gap, w + 2 * gap, h + 2 * gap, c + gap)) g.DrawPath(halo, p);
             using (var pen = new Pen(_h.A(Mood.Mix(Look.Mark, Color.FromArgb(120, 232, 250), _breath * .7f)), 7 * _u)) using (var p = Pill(x - gap, y - gap, w + 2 * gap, h + 2 * gap, c + gap)) g.DrawPath(pen, p);
@@ -225,7 +227,7 @@ namespace OpenSmash.Launcher
         void Air(Graphics g, int w, int h)
         {
             double now = Still ? 0 : _clock.Elapsed.TotalSeconds;
-            if (_airBig == null || _airBig.Width != w || _airBig.Height != h || now - _airAt > .11)
+            if (_airBig == null || _airBig.Width != w || _airBig.Height != h || now - _airAt > (_moving ? 1.5 : .11))   // (it drifts slowly: what the player moves goes first)
             {
                 _airAt = now;
                 const int aw = 160, ah = 90;
@@ -320,8 +322,10 @@ namespace OpenSmash.Launcher
             var game = _screen == "games" ? _games.FirstOrDefault(o => "game:" + o.Id == _card) : null;
             if (_card.Length > 0 && row == null && game == null) { _card = ""; _more = false; }
             var (wanted, waits, trouble) = _h.Account;
-            _gate = wanted;
-            if (wanted) { guide = true; _card = ""; row = null; game = null; SignIn(g, waits, trouble); }
+            _busy = _h.Waits != null;
+            _gate = wanted || _busy;
+            if (_h.Waits is { } at) { guide = true; _card = ""; row = null; game = null; Wait(g, at); }
+            else if (wanted) { guide = true; _card = ""; row = null; game = null; SignIn(g, waits, trouble); }
             else if (guide) Guide(g, v);
             else if (_screen == "options") Options(g, v);
             else if (_screen == "games") Games(g);
@@ -342,7 +346,9 @@ namespace OpenSmash.Launcher
             Bubble(g, says);
             g.Restore(state);
             End();
+            Painted++; PaintTook += _clock.Elapsed.TotalMilliseconds - _paintedAt * 1000; Told?.Invoke();
         }
+        internal static int Painted; internal static double PaintTook; internal static Action? Told;   // (how often and how long: tests\cards, speed)
 
         // the window's own two buttons, small, at the top right
         void Frame(Graphics g)

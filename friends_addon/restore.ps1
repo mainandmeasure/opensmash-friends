@@ -54,6 +54,7 @@ if (-not $KeepShortcut) {
     function Test-Mine($link) { $l = $shell.CreateShortcut($link); $l.Arguments.IndexOf("`"$addon\friends.ps1`"", [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $l.TargetPath -eq $tabbed }
     # exactly what the setup makes: a shortcut of the player's own stays, whatever it opens here
     function Test-Made($link) { $l = $shell.CreateShortcut($link); $l.TargetPath -eq "$env:SystemRoot\System32\conhost.exe" -and $l.Arguments -eq "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$addon\friends.ps1`"" }
+    if (Test-Path -LiteralPath "$addon\shortcuts.ps1") { . "$addon\shortcuts.ps1"; Undo-Shortcuts $addon }
     $was = Join-Path $addon 'OpenSmash.original.lnk'; $now = Join-Path $desktop 'OpenSmash.lnk'
     if ((Test-Path $was) -and (-not (Test-Path $now) -or (Test-Mine $now))) { Copy-Item $was $now -Force; 'Put the old desktop shortcut back.' }
     $start = if ($env:OPENSMASH_FRIENDS_DESKTOP) { "$desktop\Start" } else { [Environment]::GetFolderPath('Programs') }

@@ -81,9 +81,10 @@ namespace OpenSmash.Launcher
         void IFriendsHost.PlaySmash()
         {
             if (FriendsGameRuns()) return;
-            ActivateNavHit("nav:play");   // (what it says while it starts is on that page)
 #if FRIENDS_HAS_StartPlay
-            if (!FriendsBusyNow()) StartPlay();
+            if (!FriendsBusyNow()) StartPlay();   // (what it says while it starts: Waits)
+#else
+            ActivateNavHit("nav:play");
 #endif
         }
 #if FRIENDS_HAS_AccountMode && FRIENDS_HAS_AccountSignIn && FRIENDS_HAS__account && FRIENDS_HAS__accountBusy && FRIENDS_HAS__accountError && FRIENDS_HAS__accountCancel
@@ -114,6 +115,33 @@ namespace OpenSmash.Launcher
         string IFriendsHost.SignedInAs => AccountMode && _account!.SignedIn ? _account.Me.Username : "";
         void IFriendsHost.SignOut() { if (!_accountBusy) AccountSignOut(); }
 #endif
+#endif
+        // OpenSmash's start screen, and what it says while the game starts, in this page's look: the player sees one launcher
+        (string Title, string Text, float Done, bool Ask)? IFriendsHost.Waits
+        {
+            get
+            {
+#if FRIENDS_HAS__boot && FRIENDS_HAS__bootTitle && FRIENDS_HAS__bootText && FRIENDS_HAS__bootNote && FRIENDS_HAS__loadLabel && FRIENDS_HAS__loadProgress
+                if (_boot != null) return (_bootTitle, (_boot == "work" && _loadLabel is { Length: > 0 } now ? now : _bootText) + "\n" + _bootNote, _boot == "done" ? 1 : _loadProgress, _boot == "failed");
+#endif
+#if FRIENDS_HAS__startingPlay && FRIENDS_HAS__gameProcess && FRIENDS_HAS__loadLabel && FRIENDS_HAS__loadProgress && FRIENDS_HAS__loadOn
+                if (_startingPlay && !FriendsGameUp()) return ("Starting Smash", _loadOn && _loadLabel is { Length: > 0 } says ? says : "Your game opens in a moment.", _loadOn ? _loadProgress : -1, false);
+#endif
+                return null;
+            }
+        }
+        // (the launcher's own clock paints all of its window: this page has a better one, and is only looked after now and then)
+        long _friendsPaintAt;
+        bool FriendsPaints() { if (Environment.TickCount64 - _friendsPaintAt < 500) return false; _friendsPaintAt = Environment.TickCount64; return true; }
+#if FRIENDS_FREE_OnLoad
+        // (before the first picture: the page is the first thing that is seen, also on a PC that is busy)
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            FriendsSnap();
+            Room.Take(this);
+            FriendsStart();
+        }
 #endif
         bool IFriendsHost.CanGoBack => true;
         Form IFriendsHost.Window => this;
@@ -183,6 +211,7 @@ namespace OpenSmash.Launcher
                 bool busy = FriendsBusyNow();
                 if (_friendsWay != 0 && Environment.TickCount64 - _friendsWay > 5000 && (!busy || FriendsGameUp())) FriendsArenaWay(false);   // (only that one game walks)
                 FriendsToArena();
+                FriendsPlayNow();
                 if (busy != _friendsBusy) { _friendsBusy = busy; _friendsLink.Send(new FriendsCommand { Op = "busy", Yes = busy }); }
             };
             _friendsTimer.Start();
@@ -190,10 +219,21 @@ namespace OpenSmash.Launcher
             FormClosed += (s, e) => { _friendsTimer.Dispose(); _friendsLink.Dispose(); };
         }
 
+        // Where Friends is: friends.ps1 said it; a launcher that something else opened (pinned to the taskbar) finds it beside itself
+        static (string App, string Root, string Addon) FriendsAt()
+        {
+            string Said(string what) => Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_" + what) ?? "";
+            if (Said("APP").Length > 0) return (Said("APP"), Said("ROOT"), Said("ADDON"));
+            string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", ".."));
+            foreach (string addon in new[] { Path.Combine(root, "friends_addon"), Path.GetFullPath(Path.Combine(root, "..", "..", "friends_addon")) })
+                if (File.Exists(Path.Combine(addon, "app", "OpenSmash.Friends.exe"))) return (Path.Combine(addon, "app", "OpenSmash.Friends.exe"), root, addon);
+            return ("", "", "");
+        }
+
         // the companion was closed: the tab needs it, so it is started again
         static void FriendsWake()
         {
-            string app = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_APP") ?? "", root = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_ROOT") ?? "", addon = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_ADDON") ?? "";
+            var (app, root, addon) = FriendsAt();
             if (!File.Exists(app)) return;
             var psi = new ProcessStartInfo(app) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(app)! };
             psi.Environment.Remove("SSBU_MODS"); psi.Environment.Remove("OSF_ROUTE");   // (this launcher's own: FriendsNear)
@@ -205,7 +245,7 @@ namespace OpenSmash.Launcher
         // voice chat fades and fools with that. Nothing is pressed or changed in them. Not beside native mods of the player's own.
         static void FriendsNear()
         {
-            string app = Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_APP") ?? "", route = app.Length == 0 ? "" : Path.Combine(Path.GetDirectoryName(app)!, "route");
+            string app = FriendsAt().App, route = app.Length == 0 ? "" : Path.Combine(Path.GetDirectoryName(app)!, "route");
             if (Environment.GetEnvironmentVariable("OSF_ROUTE") is { Length: > 0 }) return;
             if (!GameStart.Walks(route)) return;
             Environment.SetEnvironmentVariable("SSBU_MODS", route);
@@ -259,6 +299,18 @@ namespace OpenSmash.Launcher
             FriendsArenaWay(true, _friendsGo.Way);
             _friendsGo = ("", 0);
             ((IFriendsHost)this).PlaySmash();
+        }
+        // opened by the icon that starts the game at once (friends.ps1 -Play): Play is pressed when the launcher is ready for it
+        long _friendsPlay = Environment.GetEnvironmentVariable("OSF_PLAY") == "1" ? Environment.TickCount64 + 600000 : 0;
+        void FriendsPlayNow()
+        {
+            if (_friendsPlay == 0) return;
+            Environment.SetEnvironmentVariable("OSF_PLAY", null);
+            var me = (IFriendsHost)this;
+            if (Environment.TickCount64 > _friendsPlay || FriendsGameUp()) { _friendsPlay = 0; return; }
+            if (me.Waits != null || me.Account.Wanted || FriendsBusyNow()) return;
+            _friendsPlay = 0;
+            me.PlaySmash();
         }
         void FriendsArenaWay(bool on, string way = "join")
         {

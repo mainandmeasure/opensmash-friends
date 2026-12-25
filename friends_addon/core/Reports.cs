@@ -178,9 +178,11 @@ namespace OpenSmash.FriendsCore
         }
 
         // The game's own end says how it went: Windows' error codes are crashes, everything else was asked for.
+        // 0xFFFFFFFF is no crash: OpenSmash's launcher ends a game with it that takes more than two seconds to close (Process.Kill).
+        internal static bool IsCrash(uint code) => code >= 0xC0000000 && code is not (0xC000013A or 0xFFFFFFFF);
         void HowItEnded(System.Diagnostics.Process game)
         {
-            try { uint code = unchecked((uint)game.ExitCode); if (code >= 0xC0000000 && code != 0xC000013A) { string what = "The game crashed (0x" + code.ToString("X8") + ")"; Fault(what); _shell.Crashed(what + ", " + DateTime.Now.ToString("yyyy-MM-dd HH:mm")); } }
+            try { uint code = unchecked((uint)game.ExitCode); if (IsCrash(code)) { string what = "The game crashed (0x" + code.ToString("X8") + ")"; Fault(what); _shell.Crashed(what + ", " + DateTime.Now.ToString("yyyy-MM-dd HH:mm")); } }
             catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
         }
 
@@ -239,7 +241,7 @@ namespace OpenSmash.FriendsCore
         IEnumerable<string> Crashes(TimeSpan since)
         {
             foreach (string l in Reports.Tail(CrashFile, 20_000))
-                if (l.Split('|', 2) is [var at, var what] && DateTime.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var t)
+                if (l.Split('|', 2) is [var at, var what] && !what.Contains("(0xFFFFFFFF)") && DateTime.TryParse(at, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var t)
                     && DateTime.UtcNow - t < since) yield return what + ", " + at + " UTC";
         }
 

@@ -100,6 +100,7 @@ namespace OpenSmash.Launcher
             _hooks = new Hooks(() => _engine!.ClipboardChanged(), () => { if (_engine!.Data.GameChat && _gameMenu is not { Open: true }) Over.Write(_engine.Talk.LastFrom.Length > 0 ? _engine.Talk.LastFrom : _engine.Data.List.FirstOrDefault(f => f.Code.Length > 0 && f.Code == _engine.Data.LastCode)?.Name ?? ""); });
             if (SynchronizationContext.Current is not WindowsFormsSynchronizationContext) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             int port = int.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_PORT"), out int p) ? p : Presence.DefaultPort;
+            _gameIcon = new GameIcon(addon);
             _steamFix = new SteamFix(addon, () => { if (_engine != null) Changed(); });
             _engine = new Engine(root, FriendsPlace.Folder, this, port) { NoTab = noTab, Addon = addon, Route = Path.Combine(AppContext.BaseDirectory, "route") };
             using (var s = typeof(Companion).Assembly.GetManifestResourceStream("opensmash.ico")!) _icon = new Icon(s);
@@ -146,13 +147,48 @@ namespace OpenSmash.Launcher
             if (!Quiet) _discord = new DiscordSwitch(new DiscordButton(), Path.Combine(FriendsPlace.Folder, "discordbutton.txt"));
             _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
             _front.Tick += (s, e) => Front();
-            if (!Quiet) { _front.Start(); _switched = (_, _, _, _, _, _, _) => Front(); _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
+            if (!Quiet) { _front.Start(); _switched = (_, _, w, _, _, _, _) => { Front(); if (OldLauncher.Of(w, _root, _addon) is > 0 and int old) Run(Swap(old)); }; _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
             Run(Check());
             Run(MakeSounds());
             // (for the setup of an update: this build runs, with its window thread, its pipe and the list)
             string built = Path.Combine(AppContext.BaseDirectory, "built.txt");
             SynchronizationContext.Current!.Post(_ => { try { File.WriteAllText(Path.Combine(FriendsPlace.Folder, "started.txt"), File.Exists(built) ? File.ReadLines(built).FirstOrDefault() ?? "" : "tests"); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }, null);
+        }
+
+        // OpenSmash's own launcher came up: it goes, and ours opens
+        bool _swaps;
+        async Task Swap(int old, bool atWork = false)
+        {
+            if (_swaps || GameChat.Smash() != 0 || !OldLauncher.Ours(_addon) || !atWork && _engine.NoTab.Length > 0 && !OwnUpdate) return;   // (no launcher with Friends on this PC: this one is wanted)
+            if (!OldLauncher.Finished(_root, _addon))
+            {
+                if (_updates == default) _updates = DateTime.UtcNow;
+                if (DateTime.UtcNow - _updates > Patience) return;
+                _engine.NoTab = Unfinished;
+                OldLauncher.Away(old, true);
+                ShowFriends();
+                Changed();
+                return;
+            }
+            _swaps = true;
+            try { if (await OldLauncher.Close(old, atWork)) OpenLauncher(); }
+            finally { _swaps = false; }
+        }
+
+        // OpenSmash finishes an update of its own, which only its own launcher can (friends.ps1 opened it, minimized): our window says so,
+        // and when it is done the new launcher with Friends is made and opens
+        const string Unfinished = "the OpenSmash update is not finished";
+        static readonly TimeSpan Patience = TimeSpan.FromMinutes(15);   // (it may be waiting for an answer: then it is shown after all)
+        bool OwnUpdate => _engine.NoTab == Unfinished;
+        DateTime _updates, _again;
+        void TendUpdate()
+        {
+            if (_updates == default) _updates = DateTime.UtcNow;
+            var old = OldLauncher.Running(_root, _addon);
+            if (OldLauncher.Finished(_root, _addon)) { if (old.Count > 0) Run(Swap(old[0], true)); else if (!_swaps) { _updates = default; _engine.NoTab = ""; OpenLauncher(); } }
+            else if (old.Count == 0) { if (!_swaps && DateTime.UtcNow - _again > TimeSpan.FromMinutes(1)) { _again = DateTime.UtcNow; if (_updates < DateTime.UtcNow - TimeSpan.FromSeconds(20)) OpenLauncher(); } }   // (it was closed half way: it goes on)
+            else if (DateTime.UtcNow - _updates is var since && since > Patience && since < Patience + TimeSpan.FromSeconds(30)) OldLauncher.Away(old[0], false);
         }
 
         async Task Check()
@@ -335,6 +371,10 @@ namespace OpenSmash.Launcher
         {
             _engine.Tick();
             TellPort();
+            _gameIcon.Look();
+            if (OwnUpdate) TendUpdate();
+            else { _updates = default; if (OldLauncher.Running(_root, _addon) is { Count: > 0 } old) Run(Swap(old[0])); }   // (one that did not come to the front)
+            if (_steamFix.State == "restart") Run(SteamAlone());
             Run(LookAtSteam(false));
             Run(LookAtGames());
             Run(TendKeep());
@@ -463,12 +503,26 @@ namespace OpenSmash.Launcher
             }
             if (_window == null)
             {
-                _window = new FriendsWindow(this, _root, _icon, OpenLauncher);
+                _window = new FriendsWindow(this, _root, _icon, OpenLauncher) { Plays = () => _engine.NoTab.Length > 0 && !OwnUpdate ? PlayAlone : null, Opens = OpenOld, Works = () => OwnUpdate };
                 _window.FormClosed += (s, e) => { _window.Dispose(); _window = null; GC.Collect(); };
                 _window.Show();
             }
             if (_window.WindowState == FormWindowState.Minimized) _window.WindowState = FormWindowState.Normal;
             _window.Activate();
+        }
+
+        // (its settings and mods are only in OpenSmash's own then: the player asked for them)
+        void OpenOld() { try { Process.Start(new ProcessStartInfo(Path.Combine(_root, "OpenSmash.exe")) { UseShellExecute = false, WorkingDirectory = _root })?.Dispose(); } catch (System.ComponentModel.Win32Exception e) { _engine.Message = "OpenSmash did not open: " + e.Message; Changed(); } }
+
+        // The launcher with Friends could not be made on this PC: Smash starts without a launcher, with everything of ours that is in the game
+        void PlayAlone()
+        {
+            if (GameStart.Running()) return;
+            var psi = new ProcessStartInfo(Path.Combine(_root, "OpenSmash.exe"), "--play") { UseShellExecute = false, WorkingDirectory = _root };
+            if (GameStart.Walks(_engine.Route)) { psi.Environment["SSBU_MODS"] = _engine.Route; psi.Environment["OSF_ROUTE"] = "near"; }
+            try { Process.Start(psi)?.Dispose(); _engine.Message = "Smash is starting"; }
+            catch (System.ComponentModel.Win32Exception e) { _engine.Message = "Smash did not start: " + e.Message; }
+            Changed();
         }
 
         void OpenLauncher()
@@ -794,13 +848,28 @@ namespace OpenSmash.Launcher
 
         // ---- Smash in the Steam library
 
+        readonly GameIcon _gameIcon;
         readonly SteamFix _steamFix;
         public string SteamApp => _steamFix.Busy ? "busy" : _steamFix.State == "trouble" ? "trouble " + _steamFix.Trouble : _steamFix.State;
         public void FixSteam() => Run(_steamFix.Fix());
+
+        // The entry in Steam still opens the old launcher, and Steam reads its list only as it starts. So: at once when Steam is closed, and
+        // else when the player is away for some minutes and nothing runs in it. Whoever does not want to wait presses the card.
+        async Task SteamAlone()
+        {
+            if (Quiet || _steamFix.Busy || GameChat.Smash() != 0 || SteamPlace.Running() != 0) return;
+            var steam = Process.GetProcessesByName("steam");
+            foreach (var p in steam) p.Dispose();
+            if (steam.Length == 0) await _steamFix.Look(true);
+            else if (Idle() > TimeSpan.FromMinutes(5)) await _steamFix.Fix();
+        }
+        static TimeSpan Idle() { var i = new LastInput { Size = 8 }; return GetLastInputInfo(ref i) ? TimeSpan.FromMilliseconds(unchecked((uint)Environment.TickCount - i.At)) : default; }
+        [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, At; }
+        [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput i);
         async Task LookAtSteam(bool now)
         {
             if (Quiet || GameChat.Smash() != 0 || SteamPlace.Running() != 0 || !await _steamFix.Look(now)) return;
-            Card("steam", "Steam", "is missing Smash", "Steam closes and opens again once", "ADD IT", "LATER", Sounds.Info, 20, word => { if (word == "open") ShowFriends(); else if (word == "yes") FixSteam(); });
+            Card("steam", "Steam", "still opens the old launcher", "Steam closes and opens again once", "FIX IT", "LATER", Sounds.Info, 20, word => { if (word == "open") ShowFriends(); else if (word == "yes") FixSteam(); });
         }
 
         public void OpenVoice()

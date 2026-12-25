@@ -64,6 +64,14 @@ int main(void) {
     fresh(); CHECK(go(1, DB_L | DB_R | DB_MINUS, 0, 0, 64) == (DB_L | DB_R | DB_MINUS) && !is_open(), "with L and R it is something else of the game's");
     fresh(); go(3, DB_MINUS, 0, 0, 64); CHECK(!is_open(), "held since before the controller was seen: nothing");
     opened(); now += D_IDLE_MS + 100; go(1, 0, 0, 0, 16); CHECK(!is_open(), "left alone for two minutes: closed");
+    fresh(); go(1, DB_A, 0, 0, 32); CHECK(drop_ask(DP_INBOX, now) && go(1, DB_A, 0, 0, 32) == 0 && is_open() && mem.page == DP_INBOX, "the game's letter opens it at the inbox, for the one who pressed");
+    go(1, DB_A, 0, 0, 200); CHECK(!mem.events, "the press that did it is no press in it");
+    fresh(); go(1, DB_A, 0, 0, 32); go(2, 0, 0, 0, 32); drop_ask(DP_ARENA, now); go(2, 0, 0, 0, 100); CHECK(!is_open(), "another controller does not take it");
+    go(2, 0, 0, 0, 300); CHECK(is_open() && mem.page == DP_ARENA, "unless the first one is gone");
+    fresh(); go(1, DB_ZL, 0, 0, 32); CHECK(!is_open(), "ZL is the game's outside an arena");
+    fresh(); mem.zl = 1; go(1, DB_ZL, 0, 0, 32); CHECK(is_open() && mem.page == DP_INVITE, "in an arena it invites");
+    fresh(); mem.there_at = (LONG)(now - 9000); CHECK(!drop_ask(DP_ARENA, now), "without the companion the Vault is the Vault");
+    fresh(); mem.may = 0; CHECK(!drop_ask(DP_INBOX, now), "nor on another screen");
     mem.sound = 2; CHECK(!strcmp(drop_sound(), "se_system_fixed") && !*drop_sound(), "a sound is played once");
     mem.sound = 99; CHECK(!*drop_sound(), "an unknown one never");
     puts(bad ? "SOMETHING FAILED" : "ALL PASS");

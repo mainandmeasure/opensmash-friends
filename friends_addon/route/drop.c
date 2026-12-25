@@ -6,9 +6,11 @@
  * gets nothing of that one controller. It never opens in a match: there nothing is read at all. */
 
 enum { D_EVENTS = 32, D_PADS = 8, D_AGAIN_MS = 380, D_NEXT_MS = 130, D_IDLE_MS = 120000, D_FAR = 18000, D_NEAR = 9000 };
-enum { DB_A = 1, DB_B = 2, DB_X = 4, DB_L = 1 << 6, DB_R = 1 << 7, DB_PLUS = 1 << 10, DB_MINUS = 1 << 11, DB_LEFT = 1 << 12, DB_UP = 1 << 13, DB_RIGHT = 1 << 14, DB_DOWN = 1 << 15,
+enum { DB_A = 1, DB_B = 2, DB_X = 4, DB_L = 1 << 6, DB_R = 1 << 7, DB_ZL = 1 << 8, DB_PLUS = 1 << 10, DB_MINUS = 1 << 11, DB_LEFT = 1 << 12, DB_UP = 1 << 13, DB_RIGHT = 1 << 14, DB_DOWN = 1 << 15,
        DB_WAYS = DB_LEFT | DB_UP | DB_RIGHT | DB_DOWN, DB_STICKS = 0xff << 16 };
 enum { DE_UP = 1, DE_DOWN, DE_LEFT, DE_RIGHT, DE_YES, DE_BACK, DE_PREV, DE_NEXT, DE_MORE };
+
+enum { DP_MINUS, DP_INBOX, DP_INVITE, DP_ARENA };
 
 typedef struct DropShared {
     char mark[4];               /* "OSD1" */
@@ -20,7 +22,10 @@ typedef struct DropShared {
     volatile LONG events;       /* ours: how many there were; the last ones are in event[] */
     volatile LONG top;          /* ours: the tick at which the main menu's first screen was there last */
     volatile LONG sound;        /* the companion's: the game's own sound with that number is played */
-    LONG spare[7];
+    volatile LONG page;         /* ours: what it was opened for (DP_), written before `open` */
+    volatile LONG zl;           /* the companion's: ZL opens it too, at the friends to invite */
+    volatile LONG panel;        /* ours: the game's right panel is open, over its tiles */
+    LONG spare[4];
     volatile LONG event[D_EVENTS];
     char scene[32];             /* ours: the game's own name of what is on the screen */
 } DropShared;
@@ -28,8 +33,9 @@ typedef struct DropShared {
 static struct {
     DropShared *shared;
     struct { uint64_t pad; uint32_t was, eat, sticks; } pad[D_PADS];   /* eat: held as it closed, not the game's until let go */
-    uint64_t owner;
-    uint32_t was, moved, again;
+    uint64_t owner, last;       /* last: the controller that pressed A last */
+    volatile LONG ask;          /* something of the game's own opens it (DP_), 0: nothing */
+    uint32_t was, moved, again, ask_at;
     LONG close;
     int rest;
 } drop;
@@ -43,7 +49,14 @@ static void drop_event(int what, uint32_t now) {
     drop.moved = now;
 }
 static int drop_there(uint32_t now) { DropShared *s = drop.shared; return s && s->there_at && (int32_t)(now - (uint32_t)s->there_at) < 3000; }
-static int drop_wanted(void) { return drop_there((uint32_t)GetTickCount64()) && (drop.shared->may || drop.owner || drop.shared->open & 1); }
+static int drop_wanted(void) { return drop_there((uint32_t)GetTickCount64()) && (drop.shared->may || drop.ask || drop.owner || drop.shared->open & 1); }
+/* a button of the game's own menus opens it there; 0: the companion is not there, and the game does what it always did */
+static int drop_ask(int page, uint32_t now) {
+    if (!drop_there(now) || !drop.shared->may) return 0;
+    drop.ask_at = now;
+    InterlockedExchange(&drop.ask, page);
+    return 1;
+}
 static int drop_far(int x, int y, int far_) { return x > far_ || x < -far_ || y > far_ || y < -far_; }
 
 static void drop_step(uint64_t *x, int fight, uint32_t now) {   /* x: the controller, its buttons, its sticks (left across, left up, right, right) */
@@ -85,8 +98,17 @@ static void drop_step(uint64_t *x, int fight, uint32_t now) {   /* x: the contro
     x[1] &= ~(uint64_t)drop.pad[k].eat;
     if (drop.pad[k].sticks && (!drop_far(across, up, D_NEAR) || now - drop.pad[k].sticks > 600)) drop.pad[k].sticks = 0;
     if (drop.pad[k].sticks) { x[1] &= ~(uint64_t)DB_STICKS; x[2] = x[3] = 0; }
-    if (!drop.owner && fresh & DB_MINUS && !(b & (DB_L | DB_R)) && s->may && !fight && drop_there(now)) {
+    if (fresh & DB_A) drop.last = x[0];
+    int page = -1;
+    if (drop.ask) {   /* (the one who pressed has it; is that controller gone, the next one) */
+        if (now - drop.ask_at > 1500 || fight) InterlockedExchange(&drop.ask, 0);
+        else if (x[0] == drop.last || now - drop.ask_at > 300) page = InterlockedExchange(&drop.ask, 0);
+    } else if (fresh & DB_MINUS && !(b & (DB_L | DB_R))) page = DP_MINUS;
+    else if (fresh & DB_ZL && s->zl) page = DP_INVITE;
+    if (!drop.owner && page >= 0 && s->may && !fight && drop_there(now)) {
+        s->page = page;
         drop.owner = x[0]; drop.was = ~0u; drop.rest = 1; drop.moved = now; drop.close = s->close;
+        MemoryBarrier();
         if (!(s->open & 1)) InterlockedIncrement(&s->open);
         x[1] = x[2] = x[3] = x[4] = x[5] = 0;
     }

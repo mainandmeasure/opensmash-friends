@@ -19,7 +19,7 @@ try {
     Copy-Item "$Root\OpenSmash.Avalonia\Core\ThemePresets.cs" "$r\OpenSmash.Avalonia\Core"
     Copy-Item "$Root\tools\install_opensmash.ps1", "$Root\tools\source_version.txt" "$r\tools"
     foreach ($d in 'core', 'ui', 'companion', 'route', 'integration', 'patcher') { robocopy "$src\$d" "$a\$d" /E /XD bin obj /NFL /NDL /NJH /NJS /NP | Out-Null }
-    Copy-Item "$src\friends.ps1", "$src\restore.ps1", "$src\update.ps1", "$src\steam.ps1", "$src\Install.cmd", "$src\setup.ps1", "$src\window.ps1", "$src\firewall.ps1", "$src\report.ps1", "$src\version.txt", "$src\update_source.json", "$src\test_private_lobby.py" $a
+    Copy-Item "$src\friends.ps1", "$src\restore.ps1", "$src\update.ps1", "$src\shortcuts.ps1", "$src\steam.ps1", "$src\Install.cmd", "$src\setup.ps1", "$src\window.ps1", "$src\firewall.ps1", "$src\report.ps1", "$src\version.txt", "$src\update_source.json", "$src\test_private_lobby.py" $a
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$a\update.ps1" -List | Out-Null
     Copy-Item $Official "$r\OpenSmash.exe"
     $tab = "$r\OpenSmash.Launcher\bin\Release\OpenSmash.exe"; $off = Hash $Official; $form = "$r\OpenSmash.Launcher\LauncherForm.cs"

@@ -106,6 +106,18 @@ try
     if (members.Where(m => m.Member is MethodDeclarationSyntax { Identifier.Text: "ApplyUpdateAsync", Body: not null } u && u.ReturnType.ToString() == "Task").ToList() is [var apply])
         Before(apply.File, Body((MethodDeclarationSyntax)apply.Member).Statements[0], "if (!FriendsMayUpdate()) return;\n            ");
 
+    // 14. under the home nothing of the other pages is drawn, and not a second clock's pictures. Nice to have
+    foreach (string part in new[] { "g.DrawImageUnscaled(_bg, 0, 0);", "EnsureField(W, H);" , "DrawField(g, W, H, home ? 1f : 0.55f);" })
+        if (whole.Member.DescendantNodes().OfType<ExpressionStatementSyntax>().Where(s => s.ToString() == part && s.Parent is BlockSyntax).ToList() is [var under]) Before(whole.File, under, "if (_view != \"friends\") ");
+    if (whole.Member.DescendantNodes().OfType<IfStatementSyntax>().Where(i => i.Condition.ToString().StartsWith("_loadOn") && Calls(i.Statement, "PaintLoad")).ToList() is [var load]) Before(whole.File, load, "if (_view != \"friends\") ");
+    if (members.Where(m => m.Member is MethodDeclarationSyntax { Identifier.Text: "OnAnimTick", Body: not null }).ToList() is [var tick] && Body((MethodDeclarationSyntax)tick.Member).Statements.Last() is IfStatementSyntax all && all.ToString().Contains("Invalidate()"))
+        Before(tick.File, all, "if (_view == \"friends\" && !FriendsPaints()) return;\n            ");
+
+    // 15. OpenSmash's start screen (its update) in the home's look: Waits says what it says
+    var fields = members.Select(m => m.Member).OfType<FieldDeclarationSyntax>().SelectMany(f => f.Declaration.Variables.Select(v => v.Identifier.Text)).ToHashSet();
+    if (new[] { "_boot", "_bootTitle", "_bootText", "_bootNote", "_loadLabel", "_loadProgress" }.All(fields.Contains)
+        && whole.Member.DescendantNodes().OfType<IfStatementSyntax>().Where(i => Calls(i.Statement, "PaintBootScreen")).ToList() is [var boots]) Before(whole.File, boots, "if (_view != \"friends\") ");
+
     foreach (var file in edits.GroupBy(x => x.File))
     {
         string text = files[file.Key].ToFullString();
@@ -115,14 +127,15 @@ try
         File.WriteAllText(file.Key, text);
     }
     var optional = new[] { "YuzuGameRunning", "ArenaGameRunningNow", "StartPlayCore", "_privatePlay", "_launchMode", "_startingPlay", "_gameProcess", "_padPressing", "StartPlay", "OpenPlayPage",
-        "AccountMode", "AccountSignIn", "AccountSignOut", "_account", "_accountBusy", "_accountError", "_accountCancel", "_updateMessage", "_lastUpdateWhy" };
+        "AccountMode", "AccountSignIn", "AccountSignOut", "_account", "_accountBusy", "_accountError", "_accountCancel", "_updateMessage", "_lastUpdateWhy",
+        "_boot", "_bootTitle", "_bootText", "_bootNote", "_loadLabel", "_loadProgress", "_loadOn" };
     var names = members.SelectMany(m => m.Member switch
     {
         MethodDeclarationSyntax d => d.ParameterList.Parameters.All(p => p.Default != null) ? new[] { d.Identifier.Text } : Array.Empty<string>(),
         FieldDeclarationSyntax f => f.Declaration.Variables.Select(v => v.Identifier.Text), PropertyDeclarationSyntax o => new[] { o.Identifier.Text }, _ => Array.Empty<string>(),
     }).ToHashSet();
     Console.WriteLine(edits.Count + " places edited");
-    Console.WriteLine("has: " + string.Join("+", optional.Where(names.Contains).Select(n => "FRIENDS_HAS_" + n)));
+    Console.WriteLine("has: " + string.Join("+", optional.Where(names.Contains).Select(n => "FRIENDS_HAS_" + n).Concat(names.Contains("OnLoad") ? Array.Empty<string>() : new[] { "FRIENDS_FREE_OnLoad" })));
     return 0;
 }
 catch (InvalidOperationException x) { Console.WriteLine(x.Message); return 1; }

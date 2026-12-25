@@ -269,9 +269,10 @@ if ($Shortcut) {
     if (-not $free) { $bad = 1; continue }
     $s = $shell.CreateShortcut($free); $s.TargetPath = "$env:SystemRoot\System32\conhost.exe"
     $s.Arguments = "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$here\friends.ps1`""
-    $s.IconLocation = Join-Path (Get-Root $here) 'OpenSmash.exe'; $s.Save()
+    $s.IconLocation = "$here\companion\opensmash.ico,0"; $s.Save()
     if ($free -notmatch 'Friends\.lnk$') { "There is another shortcut `"OpenSmash Friends`": this one's is `"$([IO.Path]::GetFileNameWithoutExtension($free))`"." }
     }
+    if (Test-Path -LiteralPath "$here\shortcuts.ps1") { . "$here\shortcuts.ps1"; $null = Set-Shortcuts $here (Get-Root $here) }   # (OpenSmash's own icons open Friends' launcher too)
     exit $bad
 }
 if ($Recover -or $Back) {

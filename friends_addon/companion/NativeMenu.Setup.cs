@@ -16,7 +16,7 @@ sealed partial class NativeMenu
     {
         Key = "rules", Name = "Create Arena", Line = "Pick Friends and your rules",
         Help = "Press + when you're ready", Button = "Go",
-        Do = () => Walk("setup", "Opening Create Arena")
+        Do = () => ManualHost("setup", "Opening Create Arena")
     };
 
     Tile ReplaysRow() => new()

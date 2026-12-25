@@ -245,6 +245,7 @@ namespace OpenSmash.Launcher
                 case DropKey.More when t?.More != null: Sound(2); Pressed(new[] { "more", t.Key }); break;
                 case DropKey.Back:
                     Sound(3);
+                    if (CancelPlace()) break;
                     if (_path.Count <= 1 && _ask == null) return false;
                     Pressed(new[] { "back" });
                     break;
@@ -390,12 +391,12 @@ namespace OpenSmash.Launcher
             Show();
         }
 
-        void Join(string friend) { _said = "Joining " + friend; Friend("join", friend); }
+        void Join(string friend) { if (WaitHere(friend)) return; _said = "Joining " + friend; Friend("join", friend); }
 
         /// <summary>the running game goes there by itself. False: it is not in its menus (a match, the title screen); the engine asks again</summary>
         public bool Lead(bool host, string says)
         {
-            if (!AtMenu || Game == 0) return false;
+            if (!AtMenu || !SafeWalk || Game == 0) return false;
             Walk(host ? "host" : "join", says);
             return true;
         }
@@ -423,8 +424,8 @@ namespace OpenSmash.Launcher
             Tile Playing(FriendRow f, string line, bool talks = false)
             {
                 bool lobby = f.State.StartsWith("HOST"), arena = f.State == "IN AN ARENA";
-                var (word, go) = f.Pending ? ("", (Action)(() => Go("friend:" + f.Name))) : lobby || arena ? ("Join", () => Join(f.Name)) : f.Up && !talks ? ("Invite", () => Invite(f.Name)) : ("Message", () => Go("chat:" + f.Name));
-                var t = Person("f" + f.Name, f, line, f.Pending ? "" : "X: more", word, go);
+                var (word, go) = f.Pending ? ("", (Action)(() => Go("friend:" + f.Name))) : lobby || arena ? (JoinLabel(f), () => Join(f.Name)) : f.Up && !talks ? ("Invite", () => Invite(f.Name)) : ("Message", () => Go("chat:" + f.Name));
+                var t = PlaceLabel(Person("f" + f.Name, f, line, f.Pending ? "" : "X: more", word, go));
                 t.More = () => Go("friend:" + f.Name);
                 return t;
             }
@@ -441,6 +442,7 @@ namespace OpenSmash.Launcher
                 return tiles;
             }
 
+            PlaceTile(tiles);
             string page = Page, who = page.Contains(':') ? page[(page.IndexOf(':') + 1)..] : "";
             void CallButton(string op, string title, string subtitle)
             {
@@ -483,8 +485,8 @@ namespace OpenSmash.Launcher
                     if (v.InviteId.Length > 0)
                     {
                         string id = v.InviteId;
-                        var t = Add("invite", v.InviteFrom, "invites you to play", "X: Decline", "Join", () => { _host.Leaving("Joining " + v.InviteFrom); _host.Do(new FriendsCommand { Op = "accept", Id = id }); });
-                        t.Dot = 3;
+                        var t = Add("invite", v.InviteFrom, "invites you to play", "X: Decline", InviteLabel(v.InviteFrom), () => { _host.Leaving("Joining " + v.InviteFrom); _host.Do(new FriendsCommand { Op = "accept", Id = id }); });
+                        PlaceLabel(t).Dot = 3;
                         t.More = () => _host.Do(new FriendsCommand { Op = "notnow", Id = id });
                         Bind(t, ("invite", id));
                         Bind(Add("decline", "Decline", v.InviteFrom + "'s invite", "", "Decline", () => _host.Do(new FriendsCommand { Op = "notnow", Id = id })), ("decline", id));
@@ -518,7 +520,7 @@ namespace OpenSmash.Launcher
                     int n = 0;
                     foreach (var l in _host.Lines(who)) { var said = Add("said" + n++, l.Text); (said.Look, said.Mine) = (TileLook.Said, l.From.Length == 0); }
                     if (n == 0) { var said = Add("said", "Say hello to " + who + "!"); said.Look = TileLook.Said; }
-                    if (Engine.ComePlay == _host.Last(who).Text && _host.Last(who).From.Length > 0) Pill("join", "Join", () => Join(who), 1);
+                    if (Engine.ComePlay == _host.Last(who).Text && _host.Last(who).From.Length > 0) Pill("join", JoinLabel(it), () => Join(who), 1);
                     foreach (string quick in new[] { "Sure!", "One sec" }) Pill(quick, quick, () => Friend("say", who, quick), 1);
                     if (it.Up) Pill("joinme", "Join me", () => Invite(who), 1);
                     if (AtMenu)
@@ -537,9 +539,10 @@ namespace OpenSmash.Launcher
                     if (v.CallWith == who && v.Call.Length > 0) { if (v.Call == "Ringing") CallButton("answercall", "Call", "their call"); CallButton("hang", "Call", v.Call == "Ringing" ? "do not answer" : v.Call); }
                     if (!it.Pending)
                     {
-                        if (it.State.StartsWith("HOST") || it.State == "IN AN ARENA") Pill("join", "Join", () => Join(who));
+                        if (it.State.StartsWith("HOST") || it.State == "IN AN ARENA") Pill("join", JoinLabel(it), () => Join(who));
                         else if (it.Up) Pill("invite", "Invite", () => Invite(who));
                         Pill("message", "Message", () => Go("chat:" + who));
+                        MessageTile(tiles, who);
                         if (it.Up && v.Call.Length == 0) Pill("call", "Call", () => Friend("call", who));
                     }
                     Pill("remove", "Remove", () => Sure("Remove " + who + " from your friends?", () => { Friend("remove", who); Back(); }), 1);
@@ -554,6 +557,7 @@ namespace OpenSmash.Launcher
                     Add("inbox", "Messages", unread == 0 ? "" : unread + " new", "", ">", () => Go("inbox"));
                     if (_host.Muted is { } muted) Add("mic", "My Mic", "", "Your friends in the voice chat hear you", muted ? "Off" : "On", () => _host.Mic(muted));
                     Add("settings", "Settings & Controls", "", "", ">", () => Go("settings"));
+                    LeaveTile(tiles);
                     break;
                 }
 
@@ -562,7 +566,7 @@ namespace OpenSmash.Launcher
                 case "myarena":
                 {
                     int open = v.Friends.Count(f => !f.Pending && (f.State.StartsWith("HOST") || f.State == "IN AN ARENA")), up = v.Friends.Count(f => f.Up && !f.Pending);
-                    Add("open", "Open My Arena", "Friends can walk in", "Your arena opens by itself", "Go", () => Walk("host", "Opening your arena"));
+                    Add("open", "Open My Arena", "Friends can walk in", "Your arena opens by itself", "Go", () => ManualHost("host", "Opening your arena"));
                     tiles.Add(SetupRow());
                     Add("friends", "Join Friends", open > 0 ? open + (open == 1 ? " is" : " are") + " in an arena" : up > 0 ? up + " online" : "nobody is online", "", ">", () => Go("join"));
                     Add("ask", "Invite Friends", "They get Join, your arena opens", "", ">", () => Go("invite"));

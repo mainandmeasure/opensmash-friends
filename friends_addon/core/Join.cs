@@ -59,11 +59,13 @@ namespace OpenSmash.FriendsCore
         /// for an arena that is only being opened (route\menu.lua). False: Message says what is in the way</summary>
         bool GoToArena(Friend friend, IFriendsFront front, Invite? invite = null)
         {
+            if (ArenaFull(friend.Code)) return WaitForPlace(friend.Code);
             if (!Playing())
             {
                 if (_starting || _updating == "installing") { Message = "One moment, then press Join again."; return false; }
                 if (!front.StartArena(false)) { Message = ArenaWay(friend.Name, friend.Code); return false; }
             }
+            Keeper.Expect(false, friend.Code, Environment.TickCount64);
             _way = new Way(false, friend.Code, friend.Name, !Playing(), DateTime.UtcNow + (Playing() ? Friends.InviteLife : StartFor), invite);
             Only(friend.Code);
             Message = Playing() ? "You go to " + friend.Name + "'s arena as soon as you are back at the main menu." : "Joining " + friend.Name + "'s arena: the game goes there by itself.";
@@ -75,6 +77,7 @@ namespace OpenSmash.FriendsCore
         bool OpenArena(IFriendsFront front)
         {
             if (!Playing() && (_starting || _updating == "installing" || !front.StartArena(true))) return false;
+            Keeper.Expect(true, "", Environment.TickCount64);
             _way = new Way(true, "", "", !Playing(), DateTime.UtcNow + (Playing() ? Friends.InviteLife : StartFor), null);
             Only("");
             return true;

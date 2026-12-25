@@ -143,7 +143,8 @@ namespace OpenSmash.Launcher
                 _ = Task.Run(() => Sounds.MakeKart(_root, _addon, FriendsPlace.Folder, exe));
             };
             _kartTimer.Start();
-            _gameMenu = new NativeMenu(this);
+            _gameMenu = new NativeMenu(this) { ArenaEngine = _engine };
+            _engine.ArenaCard = text => _hud?.Notice(() => Banner.Picture("Friends", text, "B to cancel in Friends", "", "", _root), () => _engine.Keeper.Pending, () => { });
             if (!Quiet) _discord = new DiscordSwitch(new DiscordButton(), Path.Combine(FriendsPlace.Folder, "discordbutton.txt"));
             _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
             if (!Quiet) _hud.Badge = new MatchMic(this, () => _voice, () => _engine.SoundScene(_near, false), Again);

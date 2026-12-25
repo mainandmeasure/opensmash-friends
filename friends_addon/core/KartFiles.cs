@@ -66,8 +66,13 @@ namespace OpenSmash.FriendsCore
                 string kept = "";
                 for (int i = 0; kept.Length == 0 || File.Exists(kept); i++) kept = ini + ".before-path-fix-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds() + "-" + i + ".bak";
                 File.Copy(ini, kept);
-                File.WriteAllBytes(ini + ".new", Encoding.Latin1.GetBytes(now));
-                File.Move(ini + ".new", ini, true);
+                string made = ini + "." + Guid.NewGuid().ToString("N") + ".new";   // (never over a file that is there)
+                try
+                {
+                    using (var to = new FileStream(made, FileMode.CreateNew, FileAccess.Write)) to.Write(Encoding.Latin1.GetBytes(now));
+                    File.Move(made, ini, true);
+                }
+                finally { File.Delete(made); }
                 return true;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }

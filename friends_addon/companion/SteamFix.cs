@@ -40,7 +40,7 @@ namespace OpenSmash.Launcher
             return State == "restart" && before != "restart";
         }
 
-        /// <summary>FIX STEAM: Steam closes and opens again if it has to. Never while a Steam game runs (steam.ps1 looks)</summary>
+        /// <summary>FIX STEAM: Steam closes and opens again if it has to. Never while a game runs (steam.ps1 looks, and says 12: it still has to be done)</summary>
         public Task Fix() => Busy ? Task.CompletedTask : Go("");
 
         async Task Go(string how)
@@ -48,8 +48,8 @@ namespace OpenSmash.Launcher
             Busy = true; _last = DateTime.UtcNow; _changed();
             var (code, said) = await Runs(how);
             Busy = false;
-            State = code switch { 0 => "ready", 11 => "restart", _ => "trouble" };
-            Trouble = code is 0 or 11 ? "" : said.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("Steam: ")) is { } why ? char.ToUpperInvariant(why[7]) + why[8..] : "It did not work this time.";
+            State = code switch { 0 => "ready", 11 or 12 => "restart", _ => "trouble" };
+            Trouble = code is 0 or 11 or 12 ? "" : said.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("Steam: ")) is { } why ? char.ToUpperInvariant(why[7]) + why[8..] : "It did not work this time.";
             _changed();
         }
 

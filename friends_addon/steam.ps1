@@ -8,7 +8,7 @@
 # It belongs to the OpenSmash folder whose program it starts: another folder's entry, and the note of it, stay when this one is restored.
 # No other game's entry is ever changed or taken away. Which one is ours stands in steam-made.txt, a line for each Steam
 # account (account, app id, program), written before the list is changed: a setup that is stopped in between can still tell. The list before is kept beside it as shortcuts.vdf.opensmash.bak.
-# Exit code: 0 done; 1 nothing was changed, the reason is written out; 11 see -Quiet. (-Steam, -Account, -Game, -Later, -Data, -Wait: tests)
+# Exit code: 0 done; 1 nothing was changed, the reason is written out; 11 see -Quiet; 12 the same as 1, because a game runs. (-Steam, -Account, -Game, -Later, -Data, -Wait: tests)
 param([switch]$Ask, [switch]$Quiet, [switch]$Remove, [string]$Steam, [long]$Account = -1, [int]$Game = -1, [int]$Later = -1, [string]$Data, [int]$Wait = 60)
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\system32\WindowsPowerShell\v1.0\Modules"
@@ -17,7 +17,7 @@ $here = Join-Path $PSScriptRoot 'steam'
 $exe = Join-Path $here 'OpenSmash-Steam.exe'
 $real = -not $Steam
 $raw = [Text.Encoding]::GetEncoding(28591)   # (one character for each byte: what is not ours goes back as it was)
-function Stop-Here($why) { Write-Output "Steam: $why"; exit 1 }
+function Stop-Here($why, $code = 1) { Write-Output "Steam: $why"; exit $code }
 function Read-Reg($key, $name) { $v = Get-ItemProperty "HKCU:\Software\Valve\Steam$key" -ErrorAction SilentlyContinue; if ($v) { $v.$name } }
 
 # Steam's binary list: 0 name { ... 8, 1 name text 0, 2 name 4 bytes, 7 name 8 bytes. Any other form: it is left alone.
@@ -218,7 +218,7 @@ $did = $false
 if ($jobs | Where-Object { $_.Plan.Do }) {
     $open = Get-Steam
     if ($open -and $Quiet) { Write-Output 'Steam: it is open.'; exit 11 }
-    if ($open -and (Test-Game)) { Stop-Here 'a game is running. Close it, then run this again.' }
+    if ($open -and (Test-Game)) { Stop-Here 'a game is running. Close it, then run this again.' 12 }
     if ($open -and $Ask) {
         Write-Host ''
         Write-Host $(if ($Remove) { 'Steam closes and opens again once to take "Super Smash Bros Ultimate" out of your library.' } else { 'Smash is added to your Steam library, so your Steam friends see you playing. Steam closes and opens again once for it.' })
@@ -226,7 +226,7 @@ if ($jobs | Where-Object { $_.Plan.Do }) {
         if ($LASTEXITCODE -ne 1) { Stop-Here 'left as it was.' }
     }
     if ($open) {
-        if (Test-Game -Second) { Stop-Here 'a game was started meanwhile. Close it, then run this again.' }
+        if (Test-Game -Second) { Stop-Here 'a game was started meanwhile. Close it, then run this again.' 12 }
         Start-Process (Join-Path $Steam 'steam.exe') '-shutdown'
         for ($i = 0; $i -lt 2 * $Wait -and (Get-Steam); $i++) { Start-Sleep -Milliseconds 500 }
         if (Get-Steam) { Stop-Here 'it did not close. Nothing was changed.' }

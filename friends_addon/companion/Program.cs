@@ -182,14 +182,14 @@ namespace OpenSmash.Launcher
         const string Unfinished = "the OpenSmash update is not finished";
         static readonly TimeSpan Patience = TimeSpan.FromMinutes(15);   // (it may be waiting for an answer: then it is shown after all)
         bool OwnUpdate => _engine.NoTab == Unfinished;
-        DateTime _updates, _again;
+        DateTime _updates, _again, _shown;
         void TendUpdate()
         {
             if (_updates == default) _updates = DateTime.UtcNow;
             var old = OldLauncher.Running(_root, _addon);
             if (OldLauncher.Finished(_root, _addon)) { if (old.Count > 0) Run(Swap(old[0], true)); else if (!_swaps && !OurGames.Any()) { _updates = default; _engine.NoTab = ""; OpenLauncher(); } }
             else if (old.Count == 0) { if (!_swaps && !OurGames.Any() && DateTime.UtcNow - _again > TimeSpan.FromMinutes(1)) { _again = DateTime.UtcNow; if (_updates < DateTime.UtcNow - TimeSpan.FromSeconds(20)) OpenLauncher(); } }   // (it was closed half way: it goes on)
-            else if (DateTime.UtcNow - _updates is var since && since > Patience && since < Patience + TimeSpan.FromSeconds(30)) OldLauncher.Away(old[0], false);
+            else if (DateTime.UtcNow - _updates is var since && since > Patience && _shown != _updates && !OurGames.Any()) { _shown = _updates; OldLauncher.Away(old[0], false); }   // (once)
         }
 
         async Task Check()
@@ -373,9 +373,8 @@ namespace OpenSmash.Launcher
             _engine.Tick();
             TellPort();
             _gameIcon.Look();
-            if (_openLater && !_swaps && !OurGames.Any()) { _openLater = false; if (!LauncherRuns()) OpenLauncher(); }
-            if (OwnUpdate) TendUpdate();
-            else { _updates = default; if (OldLauncher.Running(_root, _addon) is { Count: > 0 } old) Run(Swap(old[0])); }   // (one that did not come to the front)
+            if (OwnUpdate) { _openLater = false; TendUpdate(); }   // (it opens ours itself)
+            else { if (_openLater && !_swaps && !OurGames.Any()) { _openLater = false; if (!LauncherRuns()) OpenLauncher(); } _updates = default; if (OldLauncher.Running(_root, _addon) is { Count: > 0 } old) Run(Swap(old[0])); }   // (one that did not come to the front)
             if (_steamFix.State == "restart") Run(SteamAlone());
             Run(LookAtSteam(false));
             Run(LookAtGames());
@@ -384,7 +383,7 @@ namespace OpenSmash.Launcher
             if (_tidy && _window == null) { _tidy = false; GC.Collect(2, GCCollectionMode.Aggressive, true, true); }   // (Steam's and the game's files were read: their memory goes back)
             if (_engine.Net.Result == "checking" && !_checking) Run(Check());
             // TRAY off: Friends closes with the launcher
-            if (_engine.Data.Tray || _window != null || !_sawLauncher || _server.Clients.Any(c => c.IsLauncher) || LauncherRuns()) { _lonely = 0; return; }
+            if (_engine.Data.Tray || _openLater || _swaps || _window != null || !_sawLauncher || _server.Clients.Any(c => c.IsLauncher) || LauncherRuns()) { _lonely = 0; return; }
             if (++_lonely >= 2) ExitThread();
         }
 
@@ -832,7 +831,7 @@ namespace OpenSmash.Launcher
         public (string Why, string Says, string Back) Kept => (Keep.Why, Keep.Says, Keep.Back);
         async Task TendKeep()
         {
-            if (Quiet && Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_KEEP") != "1" || GameChat.Smash() != 0) return;
+            if (Quiet && Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_KEEP") != "1" || OurGames.Any()) return;
             string word = await Keep.Tend(_server.Clients.Any(c => c.IsLauncher && c.Busy) || _engine.View().Playing);
             if (word == "again") { await Keep.Reopen(); return; }
             if (word.Length == 0) return;

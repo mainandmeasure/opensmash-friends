@@ -51,7 +51,10 @@ try {
     Start-Sleep -Milliseconds 500; Check ((Fakes) -eq 1) 'and it is open again'
     Run -Account $user -Game 0; Check ($code -eq 0 -and (Asked) -eq 1) 'ready already: Steam is not closed again'
     Stop-Fake; Remove-Item "$steam\own.vdf"; Set-Text $two; Start-Fake
-    Run -Account $user -Game 77; Check ($code -eq 1 -and (Asked) -eq 1 -and (Get-Text) -ceq $two -and $said -match 'game is running') 'a Steam game runs: nothing is closed or changed'
+    Run -Account $user -Game 77; Check ($code -eq 12 -and (Asked) -eq 1 -and (Get-Text) -ceq $two -and $said -match 'game is running') 'a Steam game runs: nothing is closed or changed'
+    New-Item -ItemType Directory "$box\race" | Out-Null; Copy-Item "$steam\steam.exe" "$box\race\mkw.exe"; Start-Process "$box\race\mkw.exe" 'run'; Start-Sleep -Milliseconds 700
+    Run -Account $user; Check ($code -eq 12 -and (Asked) -eq 1 -and (Get-Text) -ceq $two -and $said -match 'game is running') 'Mario Kart runs, and Steam does not know it: nothing is closed or changed'
+    Set-Content "$box\race\kill" 'x'; Start-Sleep -Milliseconds 700
     Set-Content "$steam\deaf" 'x'; Run -Account $user -Game 0
     Check ($code -eq 1 -and (Get-Text) -ceq $two -and $said -match 'did not close' -and (Fakes) -eq 1) 'Steam does not close: nothing is changed, nothing is killed'
     Remove-Item "$steam\deaf"; Stop-Fake
@@ -82,7 +85,7 @@ try {
     Set-Text $two; Run -Account $user; [IO.File]::WriteAllBytes("$steam\own.vdf", $raw.GetBytes((List $other $hand2))); Start-Fake; Run -Account $user -Remove -Game 0
     Check ($code -eq 0 -and (Get-Text) -ceq (List $other $hand2)) 'ours is gone from the list that Steam writes at its end: nothing else is taken instead'
     Start-Sleep -Milliseconds 500; Stop-Fake; Remove-Item "$steam\own.vdf"
-    Set-Text $two; $had = Asked; Start-Fake; Run -Account $user -Game 0 -Later 77; Check ($code -eq 1 -and (Asked) -eq $had -and (Get-Text) -ceq $two -and $said -match 'meanwhile') 'a game started while it asked: Steam is not closed'; Stop-Fake
+    Set-Text $two; $had = Asked; Start-Fake; Run -Account $user -Game 0 -Later 77; Check ($code -eq 12 -and (Asked) -eq $had -and (Get-Text) -ceq $two -and $said -match 'meanwhile') 'a game started while it asked: Steam is not closed'; Stop-Fake
     Set-Text (List $other ((Entry 'S' 'X:\OpenSmash-Steam.exe' 7).Substring(11))); $t = Get-Text; Run -Account $user; Check ($code -eq 1 -and (Get-Text) -ceq $t) 'an entry of ours without its number: the list is left alone'
     $lock = $null; Set-Text $two; $lock = [IO.File]::Open($list, 'Open', 'Read', 'Read'); Run -Account $user; $lock.Dispose()
     Check ($code -eq 1 -and (Get-Text) -ceq $two -and $said -match 'as it was') 'the list cannot be replaced: it stays whole, and that is said'

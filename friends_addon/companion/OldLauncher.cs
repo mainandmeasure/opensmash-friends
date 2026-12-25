@@ -80,7 +80,8 @@ namespace OpenSmash.Launcher
                 if (!atWork && DateTime.Now - p.StartTime > TimeSpan.FromSeconds(Fresh)) return false;
                 var hidden = new HashSet<nint>();
                 for (int i = 0; i < 40 && !p.HasExited; i++)
-                {   // (its window may still be on its way: each one that comes is taken)
+                {   // (its window may still be on its way: each one that comes is taken. A game that begins meanwhile is not disturbed)
+                    if (OurGames.Any()) { await Task.Delay(200); continue; }
                     foreach (var w in Windows(process))
                     {
                         if (hidden.Add(w)) ShowWindow(w, 0);
@@ -89,7 +90,7 @@ namespace OpenSmash.Launcher
                     await Task.Delay(200);
                 }
                 if (p.HasExited) return true;
-                foreach (var w in hidden) ShowWindow(w, 5);
+                foreach (var w in hidden) ShowWindow(w, OurGames.Any() ? 7 : 5);   // (7: in the taskbar, not over the game)
                 return false;
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return true; }   // (gone)

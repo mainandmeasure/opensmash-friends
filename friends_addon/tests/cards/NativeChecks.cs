@@ -14,12 +14,15 @@ public static class NativeChecks
         public readonly FriendsView View = new() { MyName = "P1", GameChat = true, AutoVoice = true };
         public readonly List<FriendsCommand> Commands = new();
         public bool? Mic;
+        public Engine? Arena;
         public readonly Dictionary<string, (string From, string Text, DateTime At)> Said = new();
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             switch (method?.Name)
             {
+                case "get_ArenaEngine": return Arena;
+                case "get_ArenaSpeaking": return false;
                 case "get_View": return View;
                 case "get_Root": return "";
                 case "get_Muted": return Mic;
@@ -346,7 +349,7 @@ public static class NativeChecks
                     menuType!.GetProperty("Leave", instance)!.SetValue(menu, (Action)(() => left = true));
                     Press("open", "myarena");
                     Title("My Arena");
-                    Same("Everything of an arena, and the Vault", "Open My Arena", "Join Friends", "Invite Friends", "Vault");
+                    Same("Everything of an arena, and the Vault", "Open My Arena", "Join Friends", "Invite Friends", "Tournament", "Vault");
                     Choose("vault");
                     Record(left, "The Vault is still there: the menu goes and the game opens it");
                     Choose("friends");
@@ -374,7 +377,9 @@ public static class NativeChecks
                     host.Mic = null;
                     Press("open", "arena");
                     Title("Arena Menu");
-                    Same("No microphone outside the voice chat", "Invite Friends", "Messages", "Settings & Controls");
+                    Same("No microphone outside the voice chat", "Invite Friends", "Player List", "Soundboard", "Messages", "Settings & Controls");
+                    Choose("people"); Title("Player List"); Back();
+                    Choose("sounds"); Title("Soundboard"); Back();
                     host.Mic = false;
                     Record(Row("mic")[6] == "On", "The microphone is on");
                     Choose("mic");
@@ -422,6 +427,17 @@ public static class NativeChecks
         using var hud = (IDisposable)Activator.CreateInstance(type, folder, true, (Func<int>)(() => game), (Func<string>)(() => "off"), (Action<string>)(_ => { }), (Func<bool>)(() => false),
             (Func<int, bool, List<(string, int, int)>>)((_, _) => new()), (Func<int>)(() => 0), (Func<string>)(() => "switchpro"))!;
         type.GetProperty("Friends")!.SetValue(hud, menu);
+        // the arena's TV, without a sound; the "copied" link is the one in tv.txt
+        var tvType = app.GetType("OpenSmash.Launcher.Tv", true)!;
+        var made = tvType.GetConstructors()[0];
+        var page = Delegate.CreateDelegate(made.GetParameters()[4].ParameterType, app.GetType("OpenSmash.Launcher.TvPage", true)!.GetMethod("Open")!);
+        string link = Path.Combine(folder, "tv.txt");
+        using var tv = (IDisposable)made.Invoke(new object?[] { true, (Action<string>)(t => Console.WriteLine("tv tells " + t)), (Func<string>)(() => File.Exists(link) ? File.ReadAllText(link) : ""),
+            (Func<(uint, OpenSmash.FriendsCore.Near.Scene, IReadOnlyDictionary<int, string>)>)(() => (1u, OpenSmash.FriendsCore.Near.Scene.None, new Dictionary<int, string>())), page, null });
+        tvType.GetMethod("Louder")!.Invoke(tv, new object[] { -100 });
+        tvType.GetProperty("Changed")!.SetValue(tv, (Action)(() => menuType.GetMethod("News")!.Invoke(menu, null)));
+        menuType.GetProperty("Tv")!.SetValue(menu, tv);
+        type.GetProperty("Tv")!.SetValue(hud, tv);
         type.GetProperty("Learned")!.SetValue(hud, Path.Combine(folder, "never", "quickmenu.txt"));
         var end = new System.Windows.Forms.Timer { Interval = seconds * 1000 };
         end.Tick += (_, _) => System.Windows.Forms.Application.ExitThread();

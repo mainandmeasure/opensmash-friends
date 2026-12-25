@@ -238,6 +238,9 @@ static class NewsTests
         Peer(2).Send(Encoding.UTF8.GetBytes("OSF2 invite 00000000000000F1 p-ABCDEFGHJKMNPQRSTVWX " + DateTimeOffset.UtcNow.AddMinutes(20).ToUnixTimeSeconds()), new IPEndPoint(IPAddress.Loopback, port)); Until(() => View().InviteId != ""); string lobbyId = View().InviteId;
         Tell(2, "msg", Engine.ComePlay); Check(Until(() => home.Get(() => e1.Invites.Count) == 2) && home.Get(() => e1.Invites.Any(i => i.Id == lobbyId && i.Room.Length > 0)), "an invite to a private lobby stays when an arena invite comes after it");
         foreach (var i in home.Get(() => e1.Invites.ToArray())) Do(new() { Op = "notnow", Id = i.Id });
+        for (int i = 0; i < 7; i++) Tell(2, "msg", "quick " + i);
+        Tell(2, "msg", Engine.ComePlay); Check(Until(() => home.Get(() => e1.Invites.Any(i => i.Room.Length == 0))), "an invite after a lot of quick messages still comes");
+        foreach (var i in home.Get(() => e1.Invites.ToArray())) Do(new() { Op = "notnow", Id = i.Id });
         Do(new() { Op = "notnow", Id = lobbyId }); Check(View().InviteId == "" && View().Message.Contains("over"), "Decline on one that is gone already says so");
         Tell(2, "room", "-"); Check(Until(() => !home.Get(() => e1.InArena(Code(2)))), "the friend's arena is over"); front.Arenas = 0; Thread.Sleep(2100);
         Do(new() { Op = "join", Name = "Maker" }); Check(Until(() => front.Arenas == 1) && front.Host && front.Asked.Contains("Invite them"), "Join with nothing to join: one YES invites them instead: " + View().Message);

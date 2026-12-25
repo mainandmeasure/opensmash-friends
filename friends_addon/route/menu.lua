@@ -12,6 +12,9 @@ function osf.set(k, v) ask("osf", "set", k, tostring(v)) end
 function osf.label(t) return ask("osf", "label", t) end
 function osf.event(...) ask("osf", "event", table.concat({...}, "\31")) end
 
+-- the ways to somewhere else than an arena, by the game's own names
+local AWAY = {training = "SEQUENCE_OTHER_TRAINING", bracket = "SEQUENCE_MELEE_TOURNAMENT"}
+
 local dev = osf.get("dev") ~= ""   -- (a build for tests only)
 function osf.tick()
   local sound = osf.do_("sound")
@@ -19,11 +22,11 @@ function osf.tick()
   local wants = osf.do_("wants")
   local title, before = wants:match("^([^\31]+)\31(.*)$")
   local way = wants:match("^walk:(%l+)$")
-  if wants == "vault" then osf.set("vault", "1") end
+  if wants == "vault" or wants == "replays" then osf.set("vault", wants) end
   if way then   -- (into an arena from the game's menus: as when the game starts with it)
     osf.do_("walkon")
     osf.set("walk", way) osf.set("walked", "")
-    if osf.online then osf.set("arena", "1") end
+    if osf.online and not AWAY[way] then osf.set("arena", "1") end
   end
   if title then
     osf.event("typing")
@@ -85,11 +88,19 @@ osf.patch["menu/main/main_menu_footer"] = function(m)
       osf.set("go", "")
       if to then root_type = to state:set(STATE_TERM) end
     end
-    if layer and layer == osf.first and osf.get("vault") == "1" then   -- (from My Arena: the game's own Vault, as its tile did)
+    -- (as "go" above, but it needs no connection. Not while the menu still comes in: its next state would be put over this one, and it is at its first page for a moment on the way to Online)
+    if osf.online and AWAY[osf.get("walk")] and state and STATE_TERM and (state:get() == STATE_ONLINE or state:get() == STATE_TOP) and state:count() >= 30 then
+      local to = _G[AWAY[osf.get("walk")]]
+      osf.set("walk", "")
+      if to then root_type = to state:set(STATE_TERM) else osf.log("the game has no such place") end
+    end
+    if layer and layer == osf.first and osf.get("vault") ~= "" then
+      local replay = osf.get("vault") == "replays" and SEQUENCE_COLLECTION_REPLAY and STATE_TERM
       osf.set("vault", "")
       local r = update(self, layer, ...)
       layer.layout_root:set_enable_input(false)
-      state:push(STATE_COLLECTION_IN)
+      if replay then root_type = SEQUENCE_COLLECTION_REPLAY state:set(STATE_TERM)
+      else state:push(STATE_COLLECTION_IN) end   -- without a named route, let the player choose in the Vault
       return r
     end
     return update(self, layer, ...)
@@ -139,6 +150,15 @@ function osf.walk()
     osf.set("walked", "1")
     w.began = now
   end
+  if AWAY[way] then   -- (from the arenas' door back to the main menu, which takes it from there)
+    if now - w.began > 30000 then return finish("it took too long") end
+    osf.do_("walk", "-")
+    if panel == "" or now - w.since < 500 or now - w.pressed < 1500 then return end
+    if panel ~= "top" or w.count > 3 then return finish("another screen: " .. panel) end
+    w.count, w.pressed = w.count + 1, now
+    osf.do_("walk", "B")
+    return
+  end
   local waits = way == "join" and panel == "top" and open == 0
   if waits then   -- (the friend's arena is not there yet; the player may do something else)
     if now - w.began > 300000 then finish("no friend's arena in five minutes") end
@@ -155,7 +175,9 @@ function osf.walk()
     if w.count > 30 then return finish("too many presses") end
     osf.do_("walk", b)
   end
-  if panel == "detail" then press(w.step % 2 == 0 and "RIGHT" or "A")   -- (Cancel is chosen first)
+  if way == "setup" then
+    if panel == "top" then press("A") else finish("choose rules on " .. panel) end
+  elseif panel == "detail" then press(w.step % 2 == 0 and "RIGHT" or "A")   -- (Cancel is chosen first)
   elseif way == "host" then
     if panel == "top" then press("A")
     elseif panel == "make" then press("PLUS")
@@ -165,6 +187,7 @@ function osf.walk()
   elseif panel == "search" then w.answers = answers press("A")
   elseif panel == "search_list" then
     if answers == w.answers then return end
+    if not w.answers then w.answers = answers press("X") return end   -- (begun on this very screen: its list is from before)
     if shown == 1 and not w.took then if now - w.since > 1000 and now - w.pressed > 1000 then w.took = true press("A") end
     elseif shown == 1 then   -- (an arena that opened this moment is in the answer, but not on the screen yet: once more)
       if now - w.pressed > 2500 then w.took = nil w.answers = answers press("X") end

@@ -15,9 +15,9 @@ namespace OpenSmash.Launcher
     enum DropKey { Up = 1, Down, Left, Right, Yes, Back, Previous, Next, More }
 
     /// <summary>the memory shared with route\drop.c</summary>
-    sealed class DropLink : IDisposable
+    sealed partial class DropLink : IDisposable
     {
-        const int Events = 32, Head = 64, Scene_ = Head + Events * 4, Size = Scene_ + 32;
+        const int Events = 32, Head = 64, Scene_ = Head + Events * 4, Vote = Scene_ + 32, Size = Vote + 4;
         MemoryMappedFile? _file;
         MemoryMappedViewAccessor? _view;
         int _process, _seen, _close;
@@ -50,6 +50,7 @@ namespace OpenSmash.Launcher
         /// <summary>the game's right panel is open, over the tiles</summary>
         public bool Panel => _view?.ReadInt32(44) is not null and not 0;
         /// <summary>ZL opens it too</summary>
+        public void Rematch(bool ask) => _view?.Write(Vote, ask ? 1 : 0);
         public void Zl(bool on) => _view?.Write(40, on ? 1 : 0);
         public void Sound(int which) => _view?.Write(32, which);
         /// <summary>the main menu's first screen, where the game shows NEWS</summary>
@@ -77,7 +78,7 @@ namespace OpenSmash.Launcher
     }
 
     /// <summary>its pictures and where they are, on a screen of 1920 x 1080 with 0, 0 in its middle</summary>
-    sealed class DropPanel
+    sealed partial class DropPanel
     {
         internal const int First = HudLink.Quick, Tab = First, Badge = First + 1, Top = First + 2, Bottom = First + 3, Ring = First + 4, Rows = First + 5, Tile = HudLink.Images - 3, Menu = Tile + 1, Asks = Tile + 2, Kept = Tile - Rows, Seen = 5;
         internal const float Wide = 536, HeadHigh = 82, FootHigh = 52, Card = 86, Step = 98, PillHigh = 50, PillStep = 62, Edge = 21;
@@ -100,7 +101,7 @@ namespace OpenSmash.Launcher
             _used[slot] = Environment.TickCount64;
             if (_drawn[slot] == what) return;
             using var b = draw();
-            _link.Picture(slot, b);
+            _link.Picture(slot, b, slot >= Rows);
             _drawn[slot] = what;
         }
         // a row keeps its picture while it is seen; the one that was not needed for the longest time makes room
@@ -121,8 +122,8 @@ namespace OpenSmash.Launcher
                 string zl = GameHud.ZlOf(pad), minus = GameHud.MinusOf(pad).Word;
                 Need(Menu, "a" + pad, () => ButtonOf("Arena Menu", minus.Length > 0 ? minus : "\u2212"));
                 Need(Asks, "i" + pad, () => ButtonOf("Invite", zl));
-                to.Add(HudSprite.Still(Menu, 560, -342, 288, 62));
-                to.Add(HudSprite.Still(Asks, 820, -342, 216, 62));
+                to.Add(Sign(Menu, 560, -342, 288, 62));
+                to.Add(Sign(Asks, 820, -342, 216, 62));
                 if (waiting > 0) Number(to, 560 + 132, -318, 34, waiting);
                 return;
             }
@@ -130,7 +131,7 @@ namespace OpenSmash.Launcher
             Need(Tile, "ring", ArenaOf);
             if (!panel) to.Add(HudSprite.Still(Tile, 517, 92, 150, 112));
             Need(Tab, "t" + pad, () => TabOf(pad));
-            to.Add(HudSprite.Still(Tab, -960 + 443, 540 - 33, 264, 66));
+            to.Add(Sign(Tab, -960 + 443, 540 - 33, 264, 66));
             if (waiting <= 0) return;
             Number(to, -960 + 443 + 118, 540 - 18, 34, waiting);
             Number(to, 914, -66, 46, waiting);
@@ -152,12 +153,13 @@ namespace OpenSmash.Launcher
             float High(int i) => tiles[i].Look == TileLook.Card ? Step : tiles[i].Look == TileLook.Pill ? i + 1 < tiles.Count && tiles[i].Row >= 0 && tiles[i + 1].Row == tiles[i].Row ? 0 : PillStep : SaidHigh(tiles[i]) + 12;
             if (tiles.Count > 0)
             {
-                int chosen = Math.Clamp(_menu.Chosen, 0, tiles.Count - 1);
+                int chosen = Math.Clamp(Scrolled ? _first : _menu.Chosen, 0, tiles.Count - 1);
                 if (chosen < _first || _first >= tiles.Count) _first = chosen;
                 float Sum(int a, int b) { float h = 0; for (int i = a; i <= b; i++) h += High(i); return h; }
                 while (_first < chosen && Sum(_first, chosen) > room) _first++;
                 while (_first > 0 && Sum(_first - 1, tiles.Count - 1) <= room) _first--;   // (no empty place below when there is more above)
             }
+            else _first = 0;
             int last = _first;
             float used = 0;
             while (last < tiles.Count && used + High(last) <= room) used += High(last++);
@@ -180,6 +182,7 @@ namespace OpenSmash.Launcher
             Need(Bottom, foot, () => FootOf(foot));
             Put(Top, x, topY - HeadHigh / 2, Wide, HeadHigh);
             float bottomY = topY - high;
+            MouseLayout(x, topY, high);
             Put(-1, x, (topY - HeadHigh + bottomY + FootHigh) / 2, Wide, high - HeadHigh - FootHigh + 1, 0xffe6e4e4);
             Put(Bottom, x, bottomY + FootHigh / 2, Wide, FootHigh);
             float y = topY - HeadHigh - 12;
@@ -207,12 +210,14 @@ namespace OpenSmash.Launcher
                     while (tile.Row >= 0 && a + n < tiles.Count && tiles[a + n].Row == tile.Row) n++;
                     float wide = n == 1 ? 300 : (Wide - 2 * Edge - 12 * (n - 1)) / n, px = n == 1 ? x : x - Wide / 2 + Edge + wide / 2 + (i - a) * (wide + 12);
                     int slot = Row("p" + (int)wide + tile.Name, () => PillOf(tile.Name, (int)wide));
+                    MouseRow(i, px, y - PillHigh / 2, wide, PillHigh);
                     if (on) Frame(px, y - PillHigh / 2, wide, PillHigh);
                     Put(slot, px, y - PillHigh / 2, wide, PillHigh);
                     if (High(i) > 0) y -= PillStep;
                 }
                 else
                 {
+                    MouseRow(i, x, y - Card / 2, Wide - 2 * Edge, Card);
                     if (on) Frame(x, y - Card / 2, Wide - 2 * Edge, Card);
                     Put(Row("c" + tile.Name + "|" + tile.Line + "|" + tile.Button + "|" + tile.Dot + "|" + tile.Face, () => CardOf(tile, tile.Face.Length > 0 ? _face(tile.Face, tile.Dot == 2, 128) : null)), x, y - Card / 2, Wide - 2 * Edge, Card);
                     y -= Step;

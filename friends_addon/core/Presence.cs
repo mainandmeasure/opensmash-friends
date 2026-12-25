@@ -27,6 +27,7 @@ namespace OpenSmash.FriendsCore
         readonly ConcurrentDictionary<string, string> _state = new();
         volatile bool _closed;
         internal volatile LobbyVoice? Group;
+        internal volatile VideoShare? Video;
         internal void SendGroup(IPEndPoint to, byte[] packet)
         {
             try { if (!_closed) _udp.Send(packet, packet.Length, to); }
@@ -60,10 +61,13 @@ namespace OpenSmash.FriendsCore
         // What a friend's companion answers. Anything else, or nothing, is "not confirmed".
         public const string Shown = "shown", Waiting = "waiting", Again = "again", Limited = "limited", Expired = "expired";
 
+        /// <summary>tests: two players on one PC, each at an address of this PC's own (127.x). Never another one</summary>
+        internal static readonly IPAddress? Here = IPAddress.TryParse(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_HERE"), out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && IPAddress.IsLoopback(ip) ? ip : null;
+
         public Presence(int port, Func<IPAddress, bool> known)
         {
             _known = known;
-            _udp = new UdpClient(new IPEndPoint(IPAddress.Any, port));
+            _udp = new UdpClient(new IPEndPoint(Here ?? IPAddress.Any, port));
             _ = Listen();
         }
 
@@ -194,6 +198,7 @@ namespace OpenSmash.FriendsCore
                     Group?.Receive(from, got.Buffer);
                     continue;
                 }
+                if (got.Buffer.AsSpan().StartsWith("OSFT"u8)) { Video?.Receive(from, got.Buffer); continue; }   // (the Arena TV)
                 if (got.Buffer.Length > 12 && got.Buffer[3] == 'V' && got.Buffer[0] == 'O')
                 {   // (only the one running call's, from its friend)
                     if (_call is { } c && c.To.Address.Equals(from.Address) && got.Buffer.Length <= 12 + VoiceCodec.PacketMax && got.Buffer.AsSpan(0, 12).SequenceEqual(c.Head)) c.Sound(got.Buffer[12..]);
@@ -230,7 +235,7 @@ namespace OpenSmash.FriendsCore
             if (words[1] == "got") { if (_sent.TryGetValue(words[2], out var said) && said.Ip.Equals(from.Address)) said.Answer.TrySetResult(words[3]); return; }
             if (_sent.ContainsKey(words[2])) return;   // (this PC's own words, sent back by the router to its own address: a friend behind the same one)
             bool meet = words[1] is "add" or "in" or "plays" or "move" || friend && (words[1] is "key" or "who" or "know" or "meet");
-            bool picture = friend && (words[1] is "kart" or "karthop" or "kartstate" or "kartcheck" or "karttag" or "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "room" or "own" or "ses" or "bug");
+            bool picture = friend && (words[1] is "kart" or "karthop" or "kartstate" or "kartcheck" or "karttag" or "pic" or "bit" or "ask" or "rep" or "knock" or "arena" or "room" or "vote1" or "keep" or "plan1" or "own" or "ses" or "bug" or "tv");
             if (!meet && !picture && !(friend && words[1] is "msg" or "call" or "yes" or "no" or "bye" or "typing")) return;
             string text;
             try { text = new UTF8Encoding(false, true).GetString(Convert.FromBase64String(words[3])); } catch (Exception e) when (e is FormatException or ArgumentException) { return; }

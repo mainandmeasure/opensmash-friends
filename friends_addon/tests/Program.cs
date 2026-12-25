@@ -11,6 +11,8 @@ using OpenSmash.FriendsCore;
 Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_STEAM", "off");
 if (!args.Contains("ota")) Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_UPDATE", "off");   // (nor is the real Steam list read)
 if (args is ["kartapp", _]) return KartTests.App(args[1]);   // (the app's side for the mod's own test: MKWMP_TEST_APP there)
+if (args is ["keeper"]) return ArenaKeeperTests.Run();
+if (args is ["menuinput"]) return MenuInputTests.Run();
 if (args.Contains("kart")) return await KartTests.Run();
 if (args.Contains("cups"))
 {
@@ -28,8 +30,10 @@ if (args.Contains("discord"))
     return failed == 0 ? 0 : 1;
 }
 if (args.Contains("bugs")) { int f = 0, n = 0; void Said(bool ok, string what) { n++; if (!ok) f++; if (!ok || what.StartsWith("bug: ")) Console.WriteLine((ok ? "PASS " : "FAIL ") + what); } BugTests.Run(Said); if (!GameStart.Running()) BugTests.Transfer(Said); else Console.WriteLine("a game is running: the way was not tested"); Console.WriteLine($"Bugs: {n} checks, {f} failed"); return f == 0 ? 0 : 1; }
+if (args is ["arena"]) return ArenaTests.Run();
 if (args.Contains("group")) return LobbyTests.Run();
 if (args.Contains("keep")) return KeepTests.Run();
+if (args.Contains("video")) return VideoTests.Run();
 if (args.Contains("games")) return GamesTests.Run();
 if (args.Contains("news")) { bool plays = !args.Contains("whole") && GameStart.Running(); if (plays && !args.Contains("sound")) Console.WriteLine("a game is running: only the sound and the proofs are tested"); return NewsTests.Run(plays || args.Contains("sound")); }
 if (args.Contains("talk")) return await TalkTests.Run();

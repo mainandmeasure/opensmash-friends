@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The big screen of an arena: where it hangs and how it moves, which channel is on, and its remote. The game draws it (route\tv.c).
+// It is there only in an arena and never in a match: then nothing of it runs, no channel, no browser, no thread.
+#nullable enable
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Media;
+using OpenSmash.FriendsCore;
+
+namespace OpenSmash.Launcher
+{
+    enum TvPlace { Off, Wall, Full, Corner }
+
+    sealed class Tv : IDisposable
+    {
+        /// <summary>of a hundred: voices are always at their full, so what is here is under them at any setting</summary>
+        internal const int Loudest = 50;
+        const int StaticMs = 420, MoveMs = 520;
+        const float WallX = -57, ScreenWide = 416, ScreenHigh = 234, ScreenY = 415, RoomWide = 640, RoomHigh = 300, RoomY = 390;
+
+        readonly TvLink _link = new();
+        readonly List<ITvSource> _channels = new();
+        readonly Func<(uint Arena, Near.Scene Scene, IReadOnlyDictionary<int, string> Names)> _who;
+        readonly Func<string> _clipboard;
+        readonly bool _quiet;
+        readonly Action<string> _tell;
+        readonly AutoResetEvent _wake = new(false);
+        readonly TvYouTube _tube;
+        TvSprite[] _sprites = Array.Empty<TvSprite>();
+        Thread? _pump;
+        volatile bool _runs;
+        volatile ITvSource? _seen;     // the one whose pictures are shown now
+        long _staticUntil, _offAt, _tick;
+        int _game, _turn;
+        bool _drawn, _on;
+        uint _arena;
+        SoundPlayer? _noise;
+
+        public TvShow Show { get; }
+        public TvScores Scores { get; } = new();
+        public TvPlace Place { get; private set; } = TvPlace.Wall;
+        TvPlace _back = TvPlace.Wall;
+        public ITvSource Channel { get; private set; }
+        public IReadOnlyList<ITvSource> Channels => _channels;
+        /// <summary>0 to 100, of this player's TV alone</summary>
+        public int Volume { get; private set; } = 40;
+        /// <summary>something the remote shows is another now</summary>
+        public Action Changed { get; set; } = () => { };
+        /// <summary>it is seen now</summary>
+        public bool On => _on;
+        internal bool Showing => _seen != null;
+
+        /// <param name="page">opens the unseen browser with that page: null when this build has none</param>
+        public Tv(bool quiet, Action<string> tell, Func<string> clipboard, Func<(uint, Near.Scene, IReadOnlyDictionary<int, string>)> who, Func<string, Func<int>, Action<string>, ITvPage?> page, Func<long>? clock = null)
+        {
+            (_quiet, _clipboard, _who, _tell) = (quiet, clipboard, who, tell);
+            Show = new TvShow(tell, clock);
+            _tube = new TvYouTube(Show, heard => page(TvYouTube.Page, () => _link.Told.EveryMs, heard));
+            _channels.Add(Scores); _channels.Add(_tube);
+            Channel = Scores;
+        }
+
+        /// <summary>one more channel: a live match, a friend's screen, a replay</summary>
+        public void Add(ITvSource source) { if (!_channels.Contains(source)) _channels.Add(source); Changed(); }
+        public void Remove(ITvSource source) { if (source == Scores || source == _tube || !_channels.Remove(source)) return; if (Channel == source) Tune(Scores); source.Stop(); Changed(); }
+
+        // ---- the remote
+
+        /// <summary>that channel, after a moment of static</summary>
+        public void Tune(ITvSource to)
+        {
+            if (to == Channel || !_channels.Contains(to)) return;
+            _byItself = false;
+            Channel.Stop();
+            Channel = to;
+            Hear();
+            if (_on) { Static(); to.Start(); }
+            Changed();
+        }
+        /// <summary>a friend's match, or the screen that they share, that can be watched now: it comes on by itself where the scoreboard was, and goes when it is over</summary>
+        public Func<ITvSource?> Fight { get; set; } = () => null;
+        /// <summary>the player's own name on the scoreboard</summary>
+        public Func<string> Me { get; set; } = () => "";
+        int _said; long _saidAt;
+        ITvSource? _fight; bool _byItself;
+        void LookToFight()
+        {
+            var now = Fight();
+            if (now != null && Place != TvPlace.Off && (_fight == null && Channel == Scores || _byItself && now != _fight && Channel == _fight)) { Tune(now); _byItself = true; }
+            else if (now == null && _byItself) { _byItself = false; if (Channel == _fight) Tune(Scores); }
+            _fight = now ?? (_byItself ? _fight : null);
+        }
+        public void Next() => Tune(_channels[(_channels.IndexOf(Channel) + 1) % _channels.Count]);
+
+        /// <summary>the copied YouTube link: what became of it, in a few words</summary>
+        public string Paste()
+        {
+            string id = TvLinks.Read(_clipboard());
+            if (id.Length == 0) return "Copy a YouTube link first.";
+            int at = Show.Add(id);
+            Tune(_tube);
+            Changed();
+            return at switch { 0 => "It starts now.", -1 => "It is on the list already.", -2 => "The list is full.", _ => "Up next: number " + at + "." };
+        }
+        public void PlayPause() { Show.PlayPause(); Changed(); }
+        public void Skip() { Show.Skip(); Changed(); }
+        public bool Tube => Channel == _tube;
+        public string Title => Tube ? _tube.Title : "";
+        public void Louder(int by) { Volume = Math.Clamp(Volume + by, 0, 100); Hear(); Changed(); }
+        void Hear() => Channel.Volume = Heard(Volume);
+        internal static int Heard(int volume) => volume * Loudest / 100;
+
+        public void Move(TvPlace to)
+        {
+            if (to == Place) return;
+            var was = Place;
+            Place = to;
+            if (to != TvPlace.Off) _back = to == TvPlace.Full ? TvPlace.Wall : to;   // (after a match it does not cover the arena)
+            if (_arena != 0 && _drawn) { Arrange(was, to); if (to == TvPlace.Off) { _offAt = Environment.TickCount64 + MoveMs; Channel.Stop(); } else if (was == TvPlace.Off) { Static(); Channel.Start(); } }
+            Changed();
+        }
+
+        /// <summary>a friend says that they have just won here</summary>
+        public Action<string> Won { get; set; } = _ => { };
+        /// <summary>a friend in this arena said something about it</summary>
+        public void Heard(string friend, string text)
+        {
+            if (text.StartsWith("2 ", StringComparison.Ordinal)) { if (text.Length is 3 or 4 or 5 && int.TryParse(text.AsSpan(2), System.Globalization.NumberStyles.None, null, out int wins) && Scores.Told(friend, wins)) Won(friend); return; }
+            if (!_there) return;
+            string before = Show.Now.Id;
+            Show.Hear(friend, text);
+            if (Place != TvPlace.Off && Show.Now.Id.Length > 0 && before != Show.Now.Id && Channel == Scores) Tune(_tube);   // (somebody put it on: it is one TV for all)
+        }
+
+        // ---- when it is there
+
+        bool _there;
+        /// <summary>16 times a second and more, on the window's thread. there: in an arena, and in no match</summary>
+        public void Step(int game, bool there, int phase)
+        {
+            if (game != _game) { if (_on) Leave(); _game = game; }
+            if (game == 0) { if (_there || _on) { Leave(); Show.Clear(); } _there = false; _arena = 0; return; }
+            long now = Environment.TickCount64;
+            if (there || phase != 0) { var (arena, scene, names) = _who(); if (arena != 0 && arena != _arena) { _arena = arena; Show.Clear(); } if (now >= _tick || phase != 0) Scores.Watch(arena, phase, scene, names); }
+            _there = there && phase == 0;
+            bool wanted = _there && (Place != TvPlace.Off || now < _offAt);
+            if (!wanted || !_link.Attach(game)) { if (_on) Leave(); if (_there) Late(now); return; }
+            if (!_on) Come();
+            _link.Beat();
+            Late(now);
+            if (Show.Turn != _turn) { _turn = Show.Turn; Changed(); }
+            if (Place == TvPlace.Off) return;
+            if (_seen != Channel && now >= _staticUntil) { _seen = Channel; _wake.Set(); }
+        }
+        void Late(long now)   // (four times a second)
+        {
+            if (now < _tick) return;
+            _tick = now + 250;
+            Show.Tick();
+            if (_there && Me() is { Length: > 0 } me && Scores.Wins.GetValueOrDefault(me) is > 0 and < 1000 and var wins && (wins != _said || now - _saidAt >= 10000)) { (_said, _saidAt) = (wins, now); _tell("2 " + wins); }
+            if (_on) LookToFight();
+            if (_on && Channel == _tube && Place != TvPlace.Off) _tube.Tick();
+        }
+
+        void Come()
+        {
+            _on = true;
+            Place = Place == TvPlace.Off ? TvPlace.Off : _back;
+            if (!_drawn) { using var b = Around(); _link.Picture(1, b); _drawn = true; }
+            Arrange(TvPlace.Off, Place);
+            Static();
+            Hear();
+            Channel.Start();
+            _runs = true;
+            _pump = new Thread(Pump) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "arena TV" };
+            _pump.Start();
+            _link.On(true);
+        }
+
+        void Leave()
+        {
+            _on = false; _runs = false;
+            if (_byItself) { _byItself = false; Channel.Stop(); Channel = Scores; }
+            _fight = null;
+            _link.On(false);
+            _wake.Set();
+            _pump?.Join(500);
+            _pump = null;
+            Channel.Stop();
+            _seen = null; _drawn = false; _offAt = 0;   // (the game's side may be another one next time: the frame is said again)
+            StopNoise();
+        }
+
+        // ---- its places
+
+        static (float X, float Y, float Wide, float High, float Around, float RoomY) At(TvPlace p) => p switch
+        {
+            TvPlace.Full => (0, 0, 1920, 1080, 0, RoomY + 340),
+            TvPlace.Corner => (728, -200, 400, 225, 0, RoomY + 340),
+            TvPlace.Wall => (WallX, ScreenY, ScreenWide, ScreenHigh, 1, RoomY),
+            _ => (WallX, ScreenY + 340, ScreenWide, ScreenHigh, 1, RoomY + 340)
+        };
+
+        void Arrange(TvPlace from, TvPlace to)
+        {
+            uint now = (uint)Environment.TickCount;
+            var (a, b) = (At(from), At(to));
+            uint swing = to == TvPlace.Full ? 0u : 1u;   // (over the whole screen nothing swings: its edge would be seen)
+            TvSprite One(int image, uint colour, float ax, float ay, float aw, float ah, float bx, float by, float bw, float bh, float aa = 1, float ba = 1) => new()
+            { FromX = ax, FromY = ay, FromWide = aw, FromHigh = ah, ToX = bx, ToY = by, ToWide = bw, ToHigh = bh, At = now, Ms = MoveMs, Swing = swing, Colour = colour, Image = image, FromAlpha = aa, ToAlpha = ba };
+            var all = new[]
+            {
+                One(-1, 0xff281c16, a.X, a.Y, a.Wide + 14, a.High + 14, b.X, b.Y, b.Wide + 14, b.High + 14),
+                One(-1, 0xff30a0ff, a.X, a.Y, a.Wide + 8, a.High + 8, b.X, b.Y, b.Wide + 8, b.High + 8),
+                One(-1, 0xff000000, a.X, a.Y, a.Wide, a.High, b.X, b.Y, b.Wide, b.High),
+                One(0, 0xffffffff, a.X, a.Y, a.Wide, a.High, b.X, b.Y, b.Wide, b.High),
+                One(1, 0xffffffff, WallX, a.RoomY, RoomWide, RoomHigh, WallX, b.RoomY, RoomWide, RoomHigh)
+            };
+            _sprites = all;
+            _link.Show(all);
+        }
+
+        /// <summary>the stand it is on: two loudspeakers, the frame, and the row of lights under it (docs: arena-v6)</summary>
+        internal static Bitmap Around()
+        {
+            const float s = 1.2f, L = (RoomWide - ScreenWide) / 2, T = RoomY + RoomHigh / 2 - ScreenY - ScreenHigh / 2, R = L + ScreenWide, B = T + ScreenHigh;
+            var b = new Bitmap((int)(RoomWide * s), (int)(RoomHigh * s), PixelFormat.Format32bppArgb);
+            using var g = Graphics.FromImage(b);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.ScaleTransform(s, s);
+            PointF[] Screen(float o) => new PointF[] { new(L - o, T - o), new(R + o, T - o), new(R - 9 + o, B + o), new(L + 9 - o, B + o) };
+            using (var foot = new LinearGradientBrush(new RectangleF(0, B + 10, RoomWide, 34), Color.FromArgb(255, 26, 60, 92), Color.FromArgb(255, 8, 24, 42), 90f))
+                g.FillPolygon(foot, new PointF[] { new(26, B + 12), new(RoomWide - 26, B + 12), new(RoomWide - 32, B + 36), new(32, B + 36) });
+            using (var glow = new SolidBrush(Color.FromArgb(70, 60, 210, 255))) g.FillRectangle(glow, 34, B + 16, RoomWide - 68, 12);
+            using (var light = new SolidBrush(Color.FromArgb(150, 240, 255))) for (int i = 0; i < 20; i++) g.FillRectangle(light, 42 + i * 28.2f, B + 19, 20, 6);
+            foreach (float x in new[] { L - 74, R + 10 })
+            {
+                using (var body = new LinearGradientBrush(new RectangleF(x, 100, 64, B - 88), Color.FromArgb(255, 74, 92, 118), Color.FromArgb(255, 34, 42, 60), 0f)) g.FillRectangle(body, x, 104, 64, B - 92);
+                using var ring = new Pen(Color.FromArgb(255, 160, 60), 3);
+                using var dark = new SolidBrush(Color.FromArgb(22, 26, 38));
+                using var mid = new SolidBrush(Color.FromArgb(150, 170, 200));
+                foreach (var (y, r) in new[] { (126f, 11f), (164f, 17f), (212f, 20f) }) { g.FillEllipse(dark, x + 32 - r, y - r, 2 * r, 2 * r); g.DrawEllipse(ring, x + 32 - r, y - r, 2 * r, 2 * r); g.FillEllipse(mid, x + 32 - r / 3, y - r / 3, r / 1.5f, r / 1.5f); }
+            }
+            // (the frame, with its middle cut out: a little narrower below, and it covers the corners of the picture)
+            using (var way = new GraphicsPath(FillMode.Alternate))
+            {
+                way.AddPolygon(new PointF[] { new(L - 10, 0), new(R + 10, 0), new(R + 4, B + 9), new(L - 4, B + 9) });
+                way.AddPolygon(Screen(0));
+                using var gold = new LinearGradientBrush(new RectangleF(0, 0, RoomWide, B + 12), Color.FromArgb(255, 190, 90), Color.FromArgb(214, 104, 20), 90f);
+                g.FillPath(gold, way);
+            }
+            using (var inside = new Pen(Color.FromArgb(220, 60, 24, 6), 2)) g.DrawPolygon(inside, Screen(0));
+            using (var shine = new Pen(Color.FromArgb(180, 255, 236, 196), 1.6f)) g.DrawPolygon(shine, Screen(6));
+            return b;
+        }
+
+        // ---- the pictures
+
+        void Pump()
+        {
+            object? last = null;
+            int serial = 0;
+            uint dice = 0x2545F491;
+            var snow = new byte[160 * 90 * 4];
+            while (_runs)
+            {
+                var (_, _, every) = _link.Told;
+                var from = _seen;
+                if (from == null) { Snow(snow, ref dice); _link.Film(new TvPicture(snow, 160, 90, 0)); last = null; }
+                else if (from.Newest is { } p && (last != from || p.Serial != serial)) { (last, serial) = (from, p.Serial); _link.Film(p); }
+                _wake.WaitOne(from == null ? Math.Max(45, every) : Math.Max(12, every / 2));
+            }
+        }
+
+        /// <summary>what a TV shows between two channels: grey noise, and a bright bar that rolls through</summary>
+        internal static void Snow(byte[] to, ref uint dice)
+        {
+            int bar = (int)(dice % 90);
+            for (int y = 0, i = 0; y < 90; y++)
+            {
+                int more = Math.Max(0, 60 - 8 * Math.Abs(y - bar));
+                for (int x = 0; x < 160; x++, i += 4)
+                {
+                    dice ^= dice << 13; dice ^= dice >> 17; dice ^= dice << 5;
+                    to[i] = to[i + 1] = to[i + 2] = (byte)Math.Min(255, (dice >> 24) * 3 / 4 + more); to[i + 3] = 255;
+                }
+            }
+        }
+
+        void Static()
+        {
+            _seen = null;
+            _staticUntil = Environment.TickCount64 + StaticMs;
+            _wake.Set();
+            if (_quiet || Volume == 0) return;
+            StopNoise();
+            _noise = new SoundPlayer(new MemoryStream(Noise(Heard(Volume) / 100f)));
+            try { _noise.Play(); } catch (Exception e) when (e is InvalidOperationException or TimeoutException) { }
+        }
+        void StopNoise() { if (_noise is not { } n) return; _noise = null; n.Stop(); n.Dispose(); }
+
+        /// <summary>made here: a click, then a hiss that fades. A WAV</summary>
+        internal static byte[] Noise(float loud)
+        {
+            const int Rate = 22050, N = Rate * StaticMs / 1000;
+            var m = new MemoryStream();
+            using var w = new BinaryWriter(m);
+            w.Write("RIFF"u8); w.Write(36 + N * 2); w.Write("WAVEfmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(Rate); w.Write(Rate * 2); w.Write((short)2); w.Write((short)16); w.Write("data"u8); w.Write(N * 2);
+            uint dice = 0x9E3779B9;
+            float low = 0;
+            for (int i = 0; i < N; i++)
+            {
+                dice ^= dice << 13; dice ^= dice >> 17; dice ^= dice << 5;
+                float t = (float)i / N, hiss = (int)dice / 2147483648f;
+                low += (hiss - low) * .45f;
+                float click = i < 500 ? MathF.Sin(i * .055f) * (1 - i / 500f) : 0;
+                w.Write((short)(Math.Clamp((low * .5f * MathF.Min(1, t * 12) * (1 - t) + click * .4f) * loud * .45f, -1, 1) * 32767));
+            }
+            w.Flush();
+            return m.ToArray();
+        }
+
+        public void Dispose() { if (_on) Leave(); Channel.Stop(); _link.Dispose(); _runs = false; _wake.Set(); }
+    }
+}

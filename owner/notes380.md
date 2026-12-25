@@ -1,9 +1,14 @@
-Mario Kart World joins the launcher: friends hop into each other's room with one press.
+The arena got its big screen, and a lot more to do together while you wait.
 
-- Hop In or Join on a friend's card opens Mario Kart and takes you into their room by itself. No code, and nobody has to approve it.
-- When your friend plays Mario Kart without a room, theirs opens by itself, never in the middle of a race.
-- Updates shows Mario Kart's friends version too, with a way back to the one before.
-- Mario Kart's game files were moved or lost: Choose Folder finds them again.
-- Both of you need this version, and Mario Kart's friends version 2.0.21+friends.5. That one installs itself when Mario Kart is closed.
+- Arena TV: paste a YouTube link and everybody in the arena watches together. On the wall, in the corner, or full screen.
+- The TV also shows the match that is being played, a shared screen, instant replays, highlights and the scoreboard.
+- TV Remote in the Arena Menu: channel, pause, volume.
+- While you wait: Training (you come back by yourself, and are told when it is your turn), or a side match against somebody who waits too.
+- Tournament with your friends: the bracket fills itself in as you play.
+- Rematch with one press. Soundboard and a victory song.
+- Player List, and Copy Room ID.
+- The host's game ended? The next player opens a new arena and the others follow. Lost the connection? You are brought back. Arena full? You walk in when a place is free.
+- The menus in the arena take the mouse.
+- Fixed: an invite could get lost among quick messages.
 
-Tested on one PC with two games, not yet between two PCs. If this version of Friends does not start on your PC, the one before comes back by itself.
+Everybody in the arena needs this version for the new things. Tested with three games on one PC, not yet between two PCs. If this version of Friends does not start on your PC, the one before comes back by itself.

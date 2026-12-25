@@ -79,6 +79,8 @@ namespace OpenSmash.Launcher
         readonly Dictionary<string, ChatWindow> _chats = new(StringComparer.OrdinalIgnoreCase);
         GameChat? _gameChat;
         readonly HashSet<string> _writing = new();   // (who the messages over the game say is writing)
+        Engine? IGameMenuHost.ArenaEngine => _engine;
+        bool IGameMenuHost.ArenaSpeaking => _voice is { Speaking: true, Muted: false, MicrophoneLost: false };
         NativeMenu? _gameMenu;
         GameHud? _hud;
         MovingCard? _moving;
@@ -130,7 +132,7 @@ namespace OpenSmash.Launcher
             {
                 _engine.VoicePulse();
                 if (_voice is not { } v) return;
-                v.Scene = CurrentScene();
+                _share?.Pulse(v.Scene = CurrentScene());
             };
             _timer.Tick += (s, e) => Tick();
             _timer.Start();
@@ -143,9 +145,19 @@ namespace OpenSmash.Launcher
                 _ = Task.Run(() => Sounds.MakeKart(_root, _addon, FriendsPlace.Folder, exe));
             };
             _kartTimer.Start();
-            _gameMenu = new NativeMenu(this);
+            _gameMenu = new NativeMenu(this) { ArenaEngine = _engine };
+            _engine.ArenaCard = text => _hud?.Notice(() => Banner.Picture("Friends", text, "B to cancel in Friends", "", "", _root), () => _engine.Keeper.Pending, () => { });
+            _gameMenu.Tv = new Tv(Quiet, _engine.TellTv, ReadClipboard, () => (_engine.ArenaNow, _engine.Finale is { Present: not 0 } over ? over : _voice?.Scene ?? Near.Scene.None, TvSeats()), TvPage.Open) { Won = name => _engine.Group?.Winner(name), Changed = () => _gameMenu.News() };
+            _engine.TvHeard = _gameMenu.Tv.Heard;
+            _share = new ArenaShare(() => _engine.Video, () => GameId.Windows(_gameMenu?.Game ?? 0).FirstOrDefault(), Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_DIR") is { Length: > 0 } test ? Path.Combine(test, "clips") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "OpenSmash Friends")) { ShareMatch = _engine.Data.ShareMatch, Voice = () => _engine.Group, Quiet = Quiet, Showing = () => _gameMenu.Tv.Showing };
+            _share.Changed = () => _home.Post(_ => { _engine.SetShareMatch(_share.ShareMatch); Changed(); }, null);
+            foreach (var c in _share.Channels) _gameMenu.Tv.Add(c);
+            _gameMenu.Tv.Me = MyRow;
+            _gameMenu.Tv.Fight = () => _share.Fight;
+            _gameMenu.Share = _share;
             if (!Quiet) _discord = new DiscordSwitch(new DiscordButton(), Path.Combine(FriendsPlace.Folder, "discordbutton.txt"));
-            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
+            _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Tv = _gameMenu.Tv, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
+            if (!Quiet) _hud.Badge = new MatchMic(this, () => _voice, () => _engine.SoundScene(_near, false), Again);
             _front.Tick += (s, e) => Front();
             if (!Quiet) { _front.Start(); _switched = (_, _, w, _, _, _, _) => { Front(); if (OldLauncher.Of(w, _root, _addon) is > 0 and int old) Run(Swap(old)); }; _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
@@ -784,7 +796,7 @@ namespace OpenSmash.Launcher
             if (link.Length > 0) rows.Add((link, 0, -1));
             if (_voice is { } voice)
             {
-                if (voice.Speaking && !voice.Muted && !voice.MicrophoneLost) rows.Add(("You", Math.Max(1, voice.Level), voice.Scene.Local));
+                if (voice.Scene.Local < 0 && voice.Speaking && !voice.Muted && !voice.MicrophoneLost) rows.Add(("You", Math.Max(1, voice.Level), -1));
                 if (_engine.Group is { } group) group.Speakers(rows);
                 else if (_engine.Talk.State == CallState.On && voice.OtherLevel is > 0 and var level)
                     rows.Add((_engine.Talk.With, level, voice.Scene is { Local: >= 0 } s && System.Numerics.BitOperations.PopCount((uint)s.Present) == 2 ? System.Numerics.BitOperations.TrailingZeroCount(s.Present & ~(1 << s.Local)) : -1));
@@ -1048,6 +1060,10 @@ namespace OpenSmash.Launcher
             ChatChanged();
         }
 
+        // who each fighter is, for the TV's scoreboard
+        Dictionary<int, string> TvSeats() { var all = _engine.Group?.SlotNames() ?? new(); if (_voice?.Scene.Local is >= 0 and var me) all[me] = MyRow(); return all; }
+        string MyRow() => View.MyName.Length > 0 ? View.MyName : "You";
+        ArenaShare? _share;   // the arena TV's pictures from and to friends
         Near.Scene CurrentScene()
         {
             var scene = _engine.SoundScene(_near, Voice.Tuned.Near != 0);
@@ -1080,7 +1096,7 @@ namespace OpenSmash.Launcher
             if (_voice is { } voice) voice.Muted = muted;
         }
 
-        public void CloseSound() { _voice?.Dispose(); _still?.Dispose(); _voice = _still = null; _sendSound = null; _nearby.Stop(); _near.Dispose(); Voice.Distance = 1; if (_voiceForm != null) _home.Post(_ => { if (_voiceForm != null && _voice == null && _trial == null) Try(); }, null); }
+        public void CloseSound() { _share?.Gone(); _voice?.Dispose(); _still?.Dispose(); _voice = _still = null; _sendSound = null; _nearby.Stop(); _near.Dispose(); Voice.Distance = 1; if (_voiceForm != null) _home.Post(_ => { if (_voiceForm != null && _voice == null && _trial == null) Try(); }, null); }
 
         static string Short(string text) => text.Length > 63 ? text[..63] : text;
 
@@ -1129,7 +1145,7 @@ namespace OpenSmash.Launcher
                 foreach (var w in _chats.Values.ToList()) w.Close();
                 if (_switch != 0) UnhookWinEvent(_switch);
                 _front.Dispose();
-                try { _discord?.End().Wait(2500); } catch (AggregateException) { } _hud?.Dispose(); _gameMenu?.Dispose(); _moving?.Dispose();
+                try { _discord?.End().Wait(2500); } catch (AggregateException) { } _share?.Dispose(); _hud?.Dispose(); _gameMenu?.Dispose(); _moving?.Dispose();
                 _gameChat?.Dispose();
                 _voiceForm?.Close();
                 CloseSound();

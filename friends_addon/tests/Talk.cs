@@ -100,6 +100,11 @@ static class TalkTests
             File.AppendAllText(fightLog, "[rb] net mode (player 1): done\n");
             fight.Read(fightLog, 91, true);
             Check(fight.Local == -1 && !fight.Stocks, "finished match clears slot and stocks before spectating");
+            const string three = "[rb] online: a Battle Arena match with 2 other players' games: left to the game's own netcode (rollback plays 2)\n[net] online step: state 0, delay 1 (base 2, flag 0), setting -1, call 1; relay role 0 (mode 20, flag 0), station 2, result 0, end 0/0\n[rb] mastery: a match's first fight: 3 players (fox, fox, fox), 3 stocks each, time limit 18000 frames\n";
+            File.AppendAllText(fightLog, three); fight.Read(fightLog, 91, true); Check(fight.Local == -1 && !fight.Seats, "in no arena its lines say nothing");
+            File.AppendAllText(fightLog, three); fight.Read(fightLog, 91, true, true); Check(fight.Seats && fight.Local == 2 && fight.Players == 8 && fight.Stocks, "an arena of three: the seat is the fighter's place");
+            File.AppendAllText(fightLog, "[net] online step: the game's own netcode's match ended by its scene (code 1: the match done; 2 other games heard, the fight decided or timed out): counted as over\n[net] online step: state 5, delay 3 (base 3, flag 1), setting -1, call 7; relay role 0 (mode 20, flag 0), station 2, result 0, end 2/1\n");
+            fight.Read(fightLog, 91, true, true); Check(!fight.Seats && fight.Local == -1 && !fight.Stocks, "and it is over with the match");
             File.AppendAllText(fightLog, "[rb] online: arena: this game is player 2;\n[rb] mastery: a match's first fight: stage, 3 stocks each, ready\n");
             fight.Read(fightLog, 91, true, true);
             File.AppendAllText(fightLog, "[rb] net mode: 2 players, this game player 2; ready\n");

@@ -11,7 +11,7 @@ using System.Text;
 
 namespace OpenSmash.FriendsCore
 {
-    public sealed class LobbyVoice : IDisposable
+    public sealed partial class LobbyVoice : IDisposable
     {
         sealed class Peer
         {
@@ -19,7 +19,8 @@ namespace OpenSmash.FriendsCore
             public ulong Session, Last;
             public long Heard, Alive = Environment.TickCount64;   // (Alive: when it was last there, or first expected)
             public bool Met;
-            public int Slot = -1;
+            public int Slot = -1, Percent = 100, LastSlot = -1;
+            public Clip? Sound;
             public VoiceQueue Audio = new();
             public VoiceTune.Balance Balance = new();
             public VoiceFx Fx = new();
@@ -61,6 +62,8 @@ namespace OpenSmash.FriendsCore
             lock (_gate) foreach (var p in _peers.Values)
                 if (Active(p) && !Scene.Muted(p.Slot) && !Silent.Contains(p.Name) && p.Audio.Speaking is > 0 and var level) rows.Add((p.Name, level, p.Slot));
         }
+        /// <summary>which fighter each friend here is, as their own game says it</summary>
+        public Dictionary<int, string> SlotNames() { var all = new Dictionary<int, string>(); lock (_gate) foreach (var p in _peers.Values) if (Active(p) && p.Slot >= 0) all[p.Slot] = p.Name; return all; }
         public string Names { get { lock (_gate) return string.Join(", ", _peers.Values.Where(Active).Select(p => p.Name).OrderBy(s => s)); } }
 
         /// <summary>who was here and says nothing any more, and who never came: their PC is gone, or no way leads there</summary>
@@ -112,10 +115,11 @@ namespace OpenSmash.FriendsCore
         public void Receive(IPEndPoint from, byte[] packet)
         {
             int n = packet.Length - Header - Meta;
-            if (n is not (0 or 1 or 2 or VoiceCodec.PacketMax) || !packet.AsSpan().StartsWith("OSFG"u8)) return;
+            if (n is not (0 or 1 or 2 or VoiceCodec.PacketMax or BoardSize) || !packet.AsSpan().StartsWith("OSFG"u8)) return;
             lock (_gate)
             {
                 if (_done || !_peers.TryGetValue(from, out var p)) return;
+                if (n == BoardSize && (!Ready(Environment.TickCount64) || !Hears(p) || Silent.Contains(p.Name))) return;
                 Span<byte> clear = stackalloc byte[Meta + n];
                 try { p.Cipher.Decrypt(packet.AsSpan(4,12), packet.AsSpan(Header), packet.AsSpan(16,16), clear, "OSFG"u8); }
                 catch (CryptographicException) { return; }
@@ -133,9 +137,11 @@ namespace OpenSmash.FriendsCore
                 if (n == 1) { p.Heard = 0; p.Audio = new(); p.Slot = -1; return; }
                 if (n == 0 && !Active(p) && _peers.Values.Count(Active) >= 7) return;
                 if (n > 0 && !Active(p)) return;
+                if (n == BoardSize) { ReadClip(p, clear[Meta..]); return; }
                 p.Heard = p.Alive = Environment.TickCount64;
                 p.Met = true;
                 p.Slot = clear[24] - 1;
+                if (p.Slot >= 0) p.LastSlot = p.Slot;
                 if (n > 0 && VoiceCodec.Unpack(clear[Meta..].ToArray(), out var number, out var pcm) && pcm != null)
                     p.Audio.Put(number, pcm);
             }
@@ -157,12 +163,15 @@ namespace OpenSmash.FriendsCore
             {
                 if (_done) return;
                 long now = Environment.TickCount64;
+                bool board = Ready(now) && scene.Present == 0;
+                if (board) MixClip(_own, mix, Volume);
                 int listen = ListenSlot;
                 var ears = scene.Local < 0 && scene.Spatial && scene.Has(listen) && !scene.Muted(listen)
                     ? scene with { Local = listen } : scene;
                 foreach (var p in _peers.Values)
                 {
                     if (!Active(p)) continue;
+                    if (board && p.Sound != null && Hears(p) && !Silent.Contains(p.Name)) MixClip(p.Sound, mix, p.Percent);
                     int slot = p.Slot;
                     bool sure = slot >= 0 && slot != scene.Local && !_peers.Values.Any(q => q != p && Active(q) && q.Slot == slot);
                     p.Fx.Look(scene, sure ? slot : -1, Funny, now);
@@ -173,7 +182,7 @@ namespace OpenSmash.FriendsCore
                     p.Audio.Measure(pcm);
                     p.Fx.Apply(pcm);
                     var (gain, pan) = ears.Mix(slot);
-                    p.Balance.Add(pcm, mix, gain * Volume / 100, pan);
+                    p.Balance.Add(pcm, mix, gain * Volume / 100 * p.Percent / 100, pan);
                 }
             }
         }
@@ -253,6 +262,7 @@ namespace OpenSmash.FriendsCore
                     PlaysToo(_presence, f, to) && (secrets == null || Together(to, secrets))) peers.TryAdd(to, f.Name);
             if (secrets != null && peers.Count == 0) { LeaveVoice(); Changed(); return; }   // (nobody of theirs is in the arena any more: the microphone closes)
             group.Refresh(peers, pulse, secrets);
+            VideoPulse(peers, secrets);
             string names = group.Names;
             if (_voiceNames != names) { _voiceNames = names; Changed(); }
         }
@@ -274,6 +284,7 @@ namespace OpenSmash.FriendsCore
             voice.Muted = Data.LobbyMuted;
             voice.Silent = _silent;
             _presence.Group = Group = voice;
+            VideoOn();
             _inArena = arena;
             if (_voiceId.Length == 0) _voiceId = Guid.NewGuid().ToString("N");   // (MUTE names the voice it was drawn for)
             Talk.GroupActive = true; _pulse = 0;
@@ -354,6 +365,7 @@ namespace OpenSmash.FriendsCore
         void LeaveVoice()
         {
             if (Group == null) return;
+            VideoOff();
             if (_presence != null) _presence.Group = null;
             Group.Dispose(); Group = null; _inArena = false; Talk.GroupActive = false;
             _voiceNames = "";

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The arena's TV without a game: tests\apart.py, as Program.cs says at its top -->
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><RollForward>Major</RollForward><ImplicitUsings>enable</ImplicitUsings><Nullable>annotations</Nullable><AllowUnsafeBlocks>true</AllowUnsafeBlocks><PlatformTarget>x64</PlatformTarget><NuGetAudit>false</NuGetAudit></PropertyGroup>
+  <ItemGroup><ProjectReference Include="..\..\companion\OpenSmash.Friends.csproj" /></ItemGroup>
+</Project>

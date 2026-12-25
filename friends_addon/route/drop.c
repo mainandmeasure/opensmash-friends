@@ -10,7 +10,7 @@ enum { DB_A = 1, DB_B = 2, DB_X = 4, DB_L = 1 << 6, DB_R = 1 << 7, DB_ZL = 1 << 
        DB_WAYS = DB_LEFT | DB_UP | DB_RIGHT | DB_DOWN, DB_STICKS = 0xff << 16 };
 enum { DE_UP = 1, DE_DOWN, DE_LEFT, DE_RIGHT, DE_YES, DE_BACK, DE_PREV, DE_NEXT, DE_MORE };
 
-enum { DP_MINUS, DP_INBOX, DP_INVITE, DP_ARENA };
+enum { DP_MINUS, DP_INBOX, DP_INVITE, DP_ARENA, DP_FRIENDS, DP_MENU };
 
 typedef struct DropShared {
     char mark[4];               /* "OSD1" */
@@ -25,9 +25,10 @@ typedef struct DropShared {
     volatile LONG page;         /* ours: what it was opened for (DP_), written before `open` */
     volatile LONG zl;           /* the companion's: ZL opens it too, at the friends to invite */
     volatile LONG panel;        /* ours: the game's right panel is open, over its tiles */
-    LONG spare[4];
+    volatile LONG mouse, position, click, wheel;
     volatile LONG event[D_EVENTS];
     char scene[32];             /* ours: the game's own name of what is on the screen */
+    volatile LONG vote;         /* the companion's: a rematch is asked for, - answers it */
 } DropShared;
 
 static struct {
@@ -100,7 +101,8 @@ static void drop_step(uint64_t *x, int fight, uint32_t now) {   /* x: the contro
     if (drop.pad[k].sticks) { x[1] &= ~(uint64_t)DB_STICKS; x[2] = x[3] = 0; }
     if (fresh & DB_A) drop.last = x[0];
     int page = -1;
-    if (drop.ask) {   /* (the one who pressed has it; is that controller gone, the next one) */
+    if (!fight && !drop.owner && s->may && s->zl && s->vote && (!drop.last || x[0] == drop.last)) page = DP_MINUS;
+    else if (drop.ask) {   /* (the one who pressed has it; is that controller gone, the next one) */
         if (now - drop.ask_at > 1500 || fight) InterlockedExchange(&drop.ask, 0);
         else if (x[0] == drop.last || now - drop.ask_at > 300) page = InterlockedExchange(&drop.ask, 0);
     } else if (fresh & DB_MINUS && !(b & (DB_L | DB_R))) page = DP_MINUS;

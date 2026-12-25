@@ -103,14 +103,17 @@ namespace OpenSmash.FriendsCore
         void WatchRooms()
         {
             int game = _game is { HasExited: false } g ? g.Id : 0;
-            if (game != _lobbyGame) { _lobbyGame = game; _lobby = ""; _lobbyRead = 0; _room = 0; }
+            if (game != _lobbyGame) { _lobbyGame = game; _lobby = ""; _lobbyRead = 0; _room = 0; _errorRead = -21; _errorAt = -1000000; }
             if (game != 0)
             {
                 ReadLobby();
                 LookToArena();
                 WalkOn();
-                _room = ArenaOf?.Invoke(game) ?? (OperatingSystem.IsWindows() ? _doorway.Arena(game) : 0);
+                _room = _outOf == game ? 0 : ArenaOf?.Invoke(game) ?? (OperatingSystem.IsWindows() ? _doorway.Arena(game) : 0);
             }
+            RefreshArena(game);
+            KeepArena(game);
+            RefreshPlan(game);
             foreach (string old in _rooms.Where(a => DateTime.UtcNow - a.Value.At > ArenaFor || !Data.List.Any(f => f.Code == a.Key)).Select(a => a.Key).ToList()) _rooms.Remove(old);
             if (game != 0)
                 SmashList.Write(game, SmashList.Text(Data.Sorted().Where(f => !Data.IsBlocked(f.Name) && !Data.BlockedAddress(f.Code)).Select(f =>
@@ -121,20 +124,24 @@ namespace OpenSmash.FriendsCore
                     if (AddressOf(f.Code, _port) is { } to && line.Online(to.Address)) TellRoom(line, f, to);
         }
 
+        long _errorRead = -21, _errorAt = -1000000;   // the last error that the game showed: where in its log, and when it was seen
         void ReadLobby()
         {
             // (a private lobby is a server of its own: who is in it has its secret, and nobody else can tell which it is)
-            if (_private) { _lobby = _voiceRoom.Length > 0 ? SmashList.Hash("private\n" + _voiceRoom) : ""; return; }
+            if (_private) _lobby = _voiceRoom.Length > 0 ? SmashList.Hash("private\n" + _voiceRoom) : "";
             try
             {
                 using var log = new FileStream(Path.Combine(_root, "build", "play.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                if (log.Length < _lobbyRead) { _lobbyRead = 0; _lobby = ""; }   // (a new game's)
+                if (log.Length < _lobbyRead) { _lobbyRead = 0; _errorRead = -21; if (!_private) _lobby = ""; }   // (a new game's)
                 long from = Math.Max(0, _lobbyRead - 400);   // (a line that was not whole the last time)
                 if (log.Length == _lobbyRead) return;
                 log.Seek(from, SeekOrigin.Begin);
                 var bytes = new byte[Math.Min(log.Length - from, 64 << 20)];
                 int n = log.ReadAtLeast(bytes, bytes.Length, false);
-                if (SmashList.LobbyOf(Encoding.UTF8.GetString(bytes, 0, n)) is { Length: > 0 } found) _lobby = found;
+                string text = Encoding.UTF8.GetString(bytes, 0, n);
+                if (!_private && SmashList.LobbyOf(text) is { Length: > 0 } found) _lobby = found;
+                int error = text.LastIndexOf("[game] error shown", StringComparison.Ordinal);
+                if (error >= 0 && from + Encoding.UTF8.GetByteCount(text.AsSpan(0, error)) is var at && at > _errorRead + 20) (_errorRead, _errorAt) = (at, Environment.TickCount64);
                 _lobbyRead = from + n;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><RollForward>Major</RollForward><ImplicitUsings>enable</ImplicitUsings><Nullable>annotations</Nullable><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
+  <ItemGroup><Compile Include="..\..\companion\Video*.cs;..\..\companion\ShareSound.cs;..\..\companion\ArenaShare.cs;..\..\companion\TvSource.cs" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="..\..\core\OpenSmash.Friends.Core.csproj" /></ItemGroup>
+</Project>

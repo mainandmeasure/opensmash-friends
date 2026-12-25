@@ -8,6 +8,7 @@ static void say(const char *t) { (void)t; }
 static struct { void (*log)(const char *); } api_ = {say}, *api = &api_;
 static int peek(uint64_t a, void *to, size_t n) { (void)a; (void)to; (void)n; return 0; }
 #include "../route/drop.c"
+#include "../route/press.h"
 static int bad;
 #define CHECK(c, t) do { int ok_ = !!(c); bad += !ok_; printf("%s %s\n", ok_ ? "ok  " : "FAIL", t); } while (0)
 static DropShared mem;
@@ -26,7 +27,42 @@ static void fresh(void) { memset(&mem, 0, sizeof mem); memset(&drop, 0, sizeof d
 static int is_open(void) { return mem.open & 1; }
 static int last(void) { return mem.events ? mem.event[(mem.events - 1) % D_EVENTS] : 0; }
 static void opened(void) { fresh(); go(1, DB_MINUS, 0, 0, 64); go(1, 0, 0, 0, 64); }
+/* the one press in the arena's screen */
+static volatile LONG turn, size;
+static char page[64];
+static void asks(const char *t) { strcpy(page, t); size = (LONG)strlen(t); turn += 2; }
+static int pressed(const char *scene, uint32_t held, uint32_t other, int busy, uint32_t ms) {   /* how many presses the game saw */
+    int n = 0; uint32_t was = held;
+    for (uint32_t end = now + ms; now < end; now += 16) {
+        press_look(&turn, &size, page, scene, now);
+        x[0] = 1 + other; x[1] = held; x[2] = x[3] = x[4] = x[5] = 0; press_step(x, !other, busy, now);
+        n += (uint32_t)x[1] & ~was ? 1 : 0; was = (uint32_t)x[1];
+    }
+    return n;
+}
+static void presses(void) {
+    const char *ring = "OnlineMeleeRoomScene";
+    now = 500000;
+    pressed(ring, 0, 0, 0, 100); asks("press:plus");
+    CHECK(pressed(ring, 0, 0, 0, 1300) == 0, "+ waits until the arena is calm");
+    CHECK(pressed(ring, 0, 0, 0, 30000) == 1, "then once, and never twice");
+    asks("press:out"); pressed(ring, 0, 0, 0, 48); CHECK((int32_t)x[3] > 20000 && x[1] == P_UP, "leaving: the hand goes up,"); pressed(ring, P_UP, 0, 0, 1300); CHECK((int32_t)x[2] < -20000 && x[1] == P_LEFT, "and to the left");
+    CHECK(pressed(ring, P_LEFT, 0, 0, 2200) == 1, "A on Leave"); CHECK(pressed(ring, 0, 0, 0, 9000) == 0 && !press_.want, "no question came: nothing more");
+    asks("press:out"); pressed(ring, 0, 0, 0, 3400);
+    { int n = 0, right = 0, yes = 0; for (int i = 0; i < 180; i++) { if (!yes) press_.question = (LONG)now + 16 * (i & 1); pressed(ring, 0, 0, 0, 16); if (x[1] == P_RIGHT) right++; if (x[1] == P_A) { yes++; n = right; } }
+      CHECK(right && yes && n == right && !press_.want, "its question: Yes, once"); }
+    asks("press:out"); pressed(ring, 0, 0, 0, 500); pressed(ring, P_B, 0, 0, 32); CHECK(!press_.want && (x[1] & P_B), "the player's B ends it, and the game gets it"); pressed(ring, 0, 0, 0, 200);
+    asks("press:plus"); CHECK(pressed("MainMenuScene", 0, 0, 0, 200) + pressed(ring, 0, 0, 0, 5000) == 0, "on another screen: never, also not later");
+    asks("press:plus"); CHECK(pressed(ring, 0, 0, 1, 3000) == 0 && pressed(ring, 0, 0, 0, 200) == 1, "a match or an open menu: it waits"); pressed(ring, 0, 0, 0, 200);
+    asks("press:plus"); CHECK(pressed(ring, 0, 0, 1, 11000) == 0 && pressed(ring, 0, 0, 0, 3000) == 0, "too late: not at all");
+    asks("press:plus"); CHECK(pressed(ring, 0, 1, 0, 1000) == 0, "not on another controller"); pressed(ring, 0, 0, 0, 200);
+    asks("press:plus"); CHECK(pressed(ring, P_PLUS, 0, 0, 100) == 0 && pressed(ring, 0, 0, 0, 3000) == 0, "the player pressed it first");
+    asks("press:plus"); CHECK(pressed(ring, 1, 0, 0, 1000) == 0 && pressed(ring, 0, 0, 0, 200) == 1, "never together with another button"); pressed(ring, 0, 0, 0, 200);
+    asks("press:other"); CHECK(pressed(ring, 0, 0, 0, 3000) == 0, "no other button");
+    asks("walk:join"); CHECK(pressed(ring, 0, 0, 0, 3000) == 0, "a walk is no press");
+}
 int main(void) {
+    presses();
     fresh();
     CHECK(go(1, DB_MINUS, 0, 0, 16) == 0 && is_open(), "- opens it, and the game does not get the press");
     go(1, DB_MINUS, 0, 0, 1000);
@@ -70,6 +106,10 @@ int main(void) {
     go(2, 0, 0, 0, 300); CHECK(is_open() && mem.page == DP_ARENA, "unless the first one is gone");
     fresh(); go(1, DB_ZL, 0, 0, 32); CHECK(!is_open(), "ZL is the game's outside an arena");
     fresh(); mem.zl = 1; go(1, DB_ZL, 0, 0, 32); CHECK(is_open() && mem.page == DP_INVITE, "in an arena it invites");
+    fresh(); mem.vote = 1; go(1, 0, 0, 0, 32); CHECK(!is_open(), "no question outside the arena");
+    mem.zl = 1; fight = 1; go(1, 0, 0, 0, 32); CHECK(!is_open(), "no question during a fight");
+    fight = 0; go(1, DB_A, 0, 0, 64); CHECK(is_open() && !mem.events, "rematch opens without accepting a held button");
+    mem.vote = 0; mem.close++; go(1, 0, 0, 0, 64); CHECK(!is_open(), "vote expires");
     fresh(); mem.there_at = (LONG)(now - 9000); CHECK(!drop_ask(DP_ARENA, now), "without the companion the Vault is the Vault");
     fresh(); mem.may = 0; CHECK(!drop_ask(DP_INBOX, now), "nor on another screen");
     mem.sound = 2; CHECK(!strcmp(drop_sound(), "se_system_fixed") && !*drop_sound(), "a sound is played once");

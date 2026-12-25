@@ -37,6 +37,7 @@ int main(void) {
     memcpy(to + 13 + at, in + at, 8); Check(!memcmp(to + 17, in + 4, n - 4), "nothing else in the arena is changed");
     for (int i = 0; i < 2; i++) { n = 0; u32(1); arena(65536, i ? 6 : 7, i ? 30 : 31, 1); cut_answer(in, n, k, 1, to, sizeof to, &kept); broken += kept != 1 || memcmp(to + 17, in + 4, n - 4); }
     Check(!broken, "data that is not known is left as it is");
+    { uint32_t was = k[1].arena; k[1].arena = k[0].arena = 65536; n = 0; u32(1); arena(65536, 6, 30, 1); cut_answer(in, n, k, 2, to, sizeof to, &kept); Check(kept == 2 && cut_arenas == 1, "two friends in one arena: an entry for each, and one arena"); k[1].arena = was; }
     n = 0; u32(0); Check(cut_answer(in, n, k, 1, to, sizeof to, &kept) == 4 && !kept, "no arena is open");
     Check(sizeof(List) == 65536 && offsetof(List, text) == 20, "OSL1 shared layout");
     printf(bad ? "%d FAILED\n" : "ALL PASS\n", bad); return bad;

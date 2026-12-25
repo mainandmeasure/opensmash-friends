@@ -13,7 +13,7 @@ using System.Text.RegularExpressions;
 
 namespace OpenSmash.FriendsCore
 {
-    public sealed class Near : IDisposable
+    public sealed partial class Near : IDisposable
     {
         const uint OSN2 = 0x324e534f, OSN3 = 0x334e534f;   // (2: a game that an earlier Friends started)
 
@@ -28,6 +28,24 @@ namespace OpenSmash.FriendsCore
                 float left = Math.Min(Math.Min(x - z[0], z[1] - x) / w, Math.Min(z[2] - y, y - z[3]) / h);
                 float t = Math.Clamp((.18f - left) / .18f, 0, 1);
                 return t * t * (3 - 2 * t);
+            }
+            /// <summary>The places without gaps: in an arena the game gives each fighter the number of their seat, so two who fight can be 1 and 2 while
+            /// seat 0 watches. All who fight see the same places, so each of them comes to the same numbers.</summary>
+            public Scene Packed()
+            {
+                if ((Present & (Present + 1)) == 0) return this;
+                int n = 0, local = -1, positioned = 0, silent = 0;
+                var xy = new float[XY.Length]; var stocks = Stocks == null ? null : Enumerable.Repeat((byte)255, Stocks.Length).ToArray();
+                for (int i = 0; i < 8; i++)
+                {
+                    if ((Present & 1 << i) == 0) continue;
+                    if (i == Local) local = n;
+                    positioned |= (Positioned >> i & 1) << n; silent |= (Silent >> i & 1) << n;
+                    if (XY.Length == 16) (xy[2 * n], xy[2 * n + 1]) = (XY[2 * i], XY[2 * i + 1]);
+                    if (stocks is { Length: 8 }) stocks[n] = Stocks![i];
+                    n++;
+                }
+                return this with { Local = local, Present = (1 << n) - 1, Positioned = positioned, Silent = silent, XY = xy, Stocks = stocks };
             }
             /// <summary>-1: not known</summary>
             public int StocksOf(int i) => Has(i) && Stocks is { Length: 8 } s && s[i] != 255 ? s[i] : -1;
@@ -66,9 +84,23 @@ namespace OpenSmash.FriendsCore
                 if (_view.ReadInt32(4) != seq) continue;
                 if (Old(0x314e534f, at, (uint)Environment.TickCount64) || mask == 0) return Scene.None;
                 if (count is < 2 or > 8 || local < 0 || local >= count || (mask & ~((1 << count) - 1)) != 0) local = -1;
-                return new Scene(local, mask, positions, dead | (stocks ? outMask : 0), xy, spatial, more ? zone : null, more && stocks ? left : null);
+                return new Scene(local, mask, positions, dead | (stocks ? outMask : 0), xy, spatial, more ? zone : null, more && stocks ? left : null).Packed();
             }
             return Scene.None;
+        }
+
+        /// <summary>a fight that is over, while its fighters are still there: the stocks they were left with. The last one is lost in the very frame that ends it</summary>
+        [SupportedOSPlatform("windows")]
+        public Scene Finale(int process)
+        {
+            if (Look(process) is not (OSN3, _, _) || _view is not { Capacity: >= 128 } v) return Scene.None;
+            int seq = v.ReadInt32(4), mask = v.ReadByte(118);
+            var left = new byte[8];
+            v.ReadArray(120, left, 0, 8);
+            uint at = v.ReadUInt32(8);
+            System.Threading.Thread.MemoryBarrier();
+            if ((seq & 1) != 0 || v.ReadInt32(4) != seq || mask == 0 || Old(0x314e534f, at, (uint)Environment.TickCount64)) return Scene.None;
+            return new Scene(-1, mask, 0, 0, new float[16], false, null, left).Packed();
         }
 
         /// <summary>the Battle Arena that game is in, 0: none, or it does not tell</summary>
@@ -142,11 +174,14 @@ namespace OpenSmash.FriendsCore
         public int Local { get; private set; } = -1;
         public int Players { get; private set; }
         public bool Stocks { get; private set; }
+        /// <summary>An arena with more than two people: the game's own netcode plays its fights, Local is the seat, and only the game's memory
+        /// tells how many fight</summary>
+        public bool Seats { get; private set; }
         int _ping;
         long _until;
         public int Ping => Environment.TickCount64 < _until ? _ping : -1;
         bool _netMode;
-        void ResetFight() { _until = 0; Local = -1; Players = 0; Stocks = _netMode = false; }
+        void ResetFight() { _until = 0; Local = -1; Players = 0; Stocks = _netMode = Seats = false; }
         long _to, _next;
         bool _read;   // the last look at the log worked
         internal (int Port, string Name)? Match;
@@ -191,6 +226,9 @@ namespace OpenSmash.FriendsCore
                         Players = 2;
                         Local = me.Groups[1].Value[0] - '1';
                     }
+                    if (arena && Regex.IsMatch(line, @"^\[rb\] online: a Battle Arena match with [2-7] other players' games: left to the game's own netcode")) { ResetFight(); Seats = true; }
+                    if (Seats && Regex.Match(line, @"^\[net\] online step: state [0-4], .*, station ([0-7]),") is { Success: true } seat) (Local, Players) = (seat.Groups[1].Value[0] - '0', 8);
+                    if (line.StartsWith("[net] online step: the game's own netcode's match ended", StringComparison.Ordinal)) ResetFight();
                     if (line.StartsWith("[rb] mastery: a match's first fight:", StringComparison.Ordinal))
                         Stocks = Regex.IsMatch(line, @", [1-9][0-9]? stocks each,");
                     if (!line.StartsWith("[net] ", StringComparison.Ordinal)) continue;
@@ -217,6 +255,9 @@ namespace OpenSmash.FriendsCore
         GameId? _besideIn;
         int _besideAt;
         readonly LobbyLog _lobbyLog = new();
+
+        [SupportedOSPlatform("windows")]
+        (int Slot, int Players) Fighters => _lobbyLog.Seats && Group is { } g ? (g.Scene.Local, System.Numerics.BitOperations.PopCount((uint)g.Scene.Present)) : (_lobbyLog.Local, _lobbyLog.Players);
 
         [SupportedOSPlatform("windows")]
         public Near.Scene SoundScene(Near near, bool spatial)
@@ -261,7 +302,7 @@ namespace OpenSmash.FriendsCore
         public (int Ping, int Port, string Name) MatchInfo(int game)
         {
             if (_game is not { HasExited: false } current || current.Id != game ||
-                !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game, arena: _inArena || Friends.Arena(_voiceRoom)))
+                !_lobbyLog.Read(Path.Combine(_root, "build", "play.log"), game, arena: _room != 0 || _inArena || Friends.Arena(_voiceRoom)))
                 return (-1, 0, "");
             if (_lobbyLog.Match == null)
             {

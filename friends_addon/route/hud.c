@@ -375,12 +375,14 @@ static void hud_pad(Ctx *c, void *user) {   /* (only while something is asked, b
 }
 
 /* the drawing of panes is only listened to while something is to be shown */
+#include "mouse.c"
 static DWORD WINAPI hud_watch(void *user) {
     LONG padding = 0;
     int none = 0;
     for (;; Sleep(50)) {
         int phase = hud_phase(hud->phase);
         drop_scene();
+        mouse_watch();
         none = phase ? 0 : none + 1;
         if (none && none < 4) phase = hud->phase;   /* (one look that failed is not the end of a match) */
         if (phase != hud->phase) { hud->phase_at = (LONG)((uint32_t)GetTickCount64() | 1); InterlockedExchange(&hud->phase, phase); }

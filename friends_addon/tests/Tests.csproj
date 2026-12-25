@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><RollForward>Major</RollForward><ImplicitUsings>enable</ImplicitUsings><Nullable>annotations</Nullable><EnableDefaultCompileItems>false</EnableDefaultCompileItems></PropertyGroup>
   <ItemGroup><Compile Include="Quiet.cs" /><Compile Include="Apart.cs" /><Compile Include="KartTests.cs" /><Compile Include="Program.cs" /><Compile Include="Starts.cs" /><Compile Include="Steams.cs" /><Compile Include="Tunes.cs" /><Compile Include="Otas.cs" /><Compile Include="Talk.cs" /><Compile Include="LobbyTests.cs" /><Compile Include="Cups.cs" /><Compile Include="DiscordTests.cs" /><Compile Include="Bugs.cs" /><Compile Include="DiscordMuteTests.cs" /><Compile Include="Reports.cs" /><Compile Include="SoundFiles.cs" /><Compile Include="News.cs" /><Compile Include="Games.cs;Keeps.cs" /><ProjectReference Include="..\core\OpenSmash.Friends.Core.csproj" /></ItemGroup>
+  <ItemGroup><Compile Include="MenuInputTests.cs;..\companion\MenuInput.cs" /></ItemGroup>
 </Project>

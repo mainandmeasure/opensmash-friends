@@ -146,6 +146,7 @@ namespace OpenSmash.Launcher
             _gameMenu = new NativeMenu(this);
             if (!Quiet) _discord = new DiscordSwitch(new DiscordButton(), Path.Combine(FriendsPlace.Folder, "discordbutton.txt"));
             _hud = new GameHud(FriendsPlace.Folder, Quiet, () => _gameMenu?.Game ?? 0, DiscordNow, m => Send(new FriendsCommand { Op = "discordmic", Note = m }), () => _voice is { Muted: false }, HudRows, () => _voice?.Scene.Present ?? 0, Pad) { Quick = Quiet ? null : this, Friends = _gameMenu, Face = Face, NoGame = () => _discord?.End(), Learned = Path.Combine(FriendsPlace.Folder, "quickmenu.txt") };
+            if (!Quiet) _hud.Badge = new MatchMic(this, () => _voice, () => _engine.SoundScene(_near, false), Again);
             _front.Tick += (s, e) => Front();
             if (!Quiet) { _front.Start(); _switched = (_, _, w, _, _, _, _) => { Front(); if (OldLauncher.Of(w, _root, _addon) is > 0 and int old) Run(Swap(old)); }; _switch = SetWinEventHook(3, 3, 0, _switched, 0, 0, 0); }   // (at once when another window comes to the front)
             _engine.Tick();
@@ -783,7 +784,7 @@ namespace OpenSmash.Launcher
             if (link.Length > 0) rows.Add((link, 0, -1));
             if (_voice is { } voice)
             {
-                if (voice.Speaking && !voice.Muted && !voice.MicrophoneLost) rows.Add(("You", Math.Max(1, voice.Level), voice.Scene.Local));
+                if (voice.Scene.Local < 0 && voice.Speaking && !voice.Muted && !voice.MicrophoneLost) rows.Add(("You", Math.Max(1, voice.Level), -1));
                 if (_engine.Group is { } group) group.Speakers(rows);
                 else if (_engine.Talk.State == CallState.On && voice.OtherLevel is > 0 and var level)
                     rows.Add((_engine.Talk.With, level, voice.Scene is { Local: >= 0 } s && System.Numerics.BitOperations.PopCount((uint)s.Present) == 2 ? System.Numerics.BitOperations.TrailingZeroCount(s.Present & ~(1 << s.Local)) : -1));

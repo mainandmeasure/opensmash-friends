@@ -10,7 +10,7 @@ enum { DB_A = 1, DB_B = 2, DB_X = 4, DB_L = 1 << 6, DB_R = 1 << 7, DB_ZL = 1 << 
        DB_WAYS = DB_LEFT | DB_UP | DB_RIGHT | DB_DOWN, DB_STICKS = 0xff << 16 };
 enum { DE_UP = 1, DE_DOWN, DE_LEFT, DE_RIGHT, DE_YES, DE_BACK, DE_PREV, DE_NEXT, DE_MORE };
 
-enum { DP_MINUS, DP_INBOX, DP_INVITE, DP_ARENA };
+enum { DP_MINUS, DP_INBOX, DP_INVITE, DP_ARENA, DP_FRIENDS, DP_MENU };
 
 typedef struct DropShared {
     char mark[4];               /* "OSD1" */
@@ -25,7 +25,7 @@ typedef struct DropShared {
     volatile LONG page;         /* ours: what it was opened for (DP_), written before `open` */
     volatile LONG zl;           /* the companion's: ZL opens it too, at the friends to invite */
     volatile LONG panel;        /* ours: the game's right panel is open, over its tiles */
-    LONG spare[4];
+    volatile LONG mouse, position, click, wheel;
     volatile LONG event[D_EVENTS];
     char scene[32];             /* ours: the game's own name of what is on the screen */
 } DropShared;

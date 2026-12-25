@@ -31,11 +31,11 @@ static void opened(void) { fresh(); go(1, DB_MINUS, 0, 0, 64); go(1, 0, 0, 0, 64
 static volatile LONG turn, size;
 static char page[64];
 static void asks(const char *t) { strcpy(page, t); size = (LONG)strlen(t); turn += 2; }
-static int pressed(const char *scene, uint32_t held, uint32_t slot, int busy, uint32_t ms) {   /* how many presses the game saw */
+static int pressed(const char *scene, uint32_t held, uint32_t other, int busy, uint32_t ms) {   /* how many presses the game saw */
     int n = 0; uint32_t was = held;
     for (uint32_t end = now + ms; now < end; now += 16) {
         press_look(&turn, &size, page, scene, now);
-        x[0] = 1; x[1] = held; press_step(x, slot, busy, now);
+        x[0] = 1 + other; x[1] = held; x[2] = x[3] = x[4] = x[5] = 0; press_step(x, !other, busy, now);
         n += (uint32_t)x[1] & ~was ? 1 : 0; was = (uint32_t)x[1];
     }
     return n;
@@ -46,7 +46,12 @@ static void presses(void) {
     pressed(ring, 0, 0, 0, 100); asks("press:plus");
     CHECK(pressed(ring, 0, 0, 0, 1300) == 0, "+ waits until the arena is calm");
     CHECK(pressed(ring, 0, 0, 0, 30000) == 1, "then once, and never twice");
-    asks("press:out"); CHECK(pressed(ring, 0, 0, 0, 16) == 1 && (x[1] & 2), "B leaves, at once when it is calm already"); pressed(ring, 0, 0, 0, 200);
+    asks("press:out"); pressed(ring, 0, 0, 0, 48); CHECK((int32_t)x[3] > 20000 && x[1] == P_UP, "leaving: the hand goes up,"); pressed(ring, P_UP, 0, 0, 1300); CHECK((int32_t)x[2] < -20000 && x[1] == P_LEFT, "and to the left");
+    CHECK(pressed(ring, P_LEFT, 0, 0, 2200) == 1, "A on Leave"); CHECK(pressed(ring, 0, 0, 0, 9000) == 0 && !press_.want, "no question came: nothing more");
+    asks("press:out"); pressed(ring, 0, 0, 0, 3400);
+    { int n = 0, right = 0, yes = 0; for (int i = 0; i < 180; i++) { if (!yes) press_.question = (LONG)now + 16 * (i & 1); pressed(ring, 0, 0, 0, 16); if (x[1] == P_RIGHT) right++; if (x[1] == P_A) { yes++; n = right; } }
+      CHECK(right && yes && n == right && !press_.want, "its question: Yes, once"); }
+    asks("press:out"); pressed(ring, 0, 0, 0, 500); pressed(ring, P_B, 0, 0, 32); CHECK(!press_.want && (x[1] & P_B), "the player's B ends it, and the game gets it"); pressed(ring, 0, 0, 0, 200);
     asks("press:plus"); CHECK(pressed("MainMenuScene", 0, 0, 0, 200) + pressed(ring, 0, 0, 0, 5000) == 0, "on another screen: never, also not later");
     asks("press:plus"); CHECK(pressed(ring, 0, 0, 1, 3000) == 0 && pressed(ring, 0, 0, 0, 200) == 1, "a match or an open menu: it waits"); pressed(ring, 0, 0, 0, 200);
     asks("press:plus"); CHECK(pressed(ring, 0, 0, 1, 11000) == 0 && pressed(ring, 0, 0, 0, 3000) == 0, "too late: not at all");

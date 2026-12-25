@@ -97,10 +97,10 @@ namespace OpenSmash.FriendsCore
         /// <summary>what the player reads over the game: a few words, "" for nothing</summary>
         public string Card => Step switch
         {
-            TripStep.Leaving when _asked => "Leave the arena? Say Yes",
+            TripStep.Leaving when _asked => Kind == TripKind.Training ? "Off to Training" : "Off to your match",
             TripStep.Called => "Your turn!",
             TripStep.Returning when _scene != Arena && _scene != Main && _scene != Door => "Your turn! Leave Training",
-            TripStep.Returning when _scene == Arena && _out => "Say Yes to go back",
+            TripStep.Returning when _scene == Arena && _out => "Back to your arena",
             _ => ""
         };
         /// <summary>what is left of the count-down, 1 to 0; -1: none runs</summary>

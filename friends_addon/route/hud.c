@@ -172,7 +172,8 @@ static void hud_draw(Ctx *c, const uint64_t args[4], uint64_t slot) {
         if (!(turn & 1) && hud->turn == turn) break;
         if (i == 3) return;
     }
-    const int tvs = tv_sprites(s, hud->phase, now);
+    const int page = hud->page_at && (int32_t)(now - (uint32_t)hud->page_at) < 1000;   /* (a page or question of the game's own: the TV waits behind it) */
+    const int tvs = tv_sprites(s, hud->phase || page, now);
     const uint64_t most = (uint64_t)(HUD_SPRITES + tvs) * HUD_ROOM;
     uint64_t p = args[0], m = *(uint64_t *)(p + 0xd8), was = *(uint64_t *)(slot + 8);
     uint64_t cb = *(uint64_t *)(args[1] + 0xc8), size = *(uint64_t *)(cb + 0x18), end = hud_end(cb);
@@ -299,7 +300,7 @@ static void show(Ctx *c, void *user) {
     show_o(c);
     (void)user;
     uint64_t name;
-    if (hud && hud_there() && peek(args[0] + PANE_NAME, &name, 8) && name == 0x5f706f705f636970ull) InterlockedExchange(&hud->page_at, (LONG)((uint32_t)GetTickCount64() | 1));   /* pic_pop_...: the dark behind it */
+    if (hud && hud_there() && peek(args[0] + PANE_NAME, &name, 8) && (name == 0x5f706f705f636970ull || (name == 0x6d5f656c63726963ull && !hud->phase && (InterlockedExchange(&press_.question, (LONG)((uint32_t)GetTickCount64() | 1)), 1)))) InterlockedExchange(&hud->page_at, (LONG)((uint32_t)GetTickCount64() | 1));   /* pic_pop_...: the dark behind it; circle_m...: a question (Leave the arena?) */
     if (!hud_wanted() || !peek(args[1] + 0xc8, &cb, 8) || !peek(cb + 0x18, &size, 8)) return;
     int plain = hud_plain(args[0], &slot);
     hud_list(args, cb, plain);
@@ -372,9 +373,8 @@ static void hud_pad(Ctx *c, void *user) {   /* (only while something is asked, b
     walk_pad(c);
     if (drop.shared && !walk_holds()) {
         AcquireSRWLockExclusive(&drop_lock);
-        uint32_t slot = 1;
         drop_step(c->x, hud && hud->phase, (uint32_t)GetTickCount64());
-        if (press_.want && peek(c->x[0] + 8, &slot, 4)) press_step(c->x, slot, !hud || hud->phase || drop.owner, (uint32_t)GetTickCount64());
+        if (press_.want) press_step(c->x, !drop.last || drop.last == c->x[0], !hud || hud->phase || drop.owner, (uint32_t)GetTickCount64());
         ReleaseSRWLockExclusive(&drop_lock);
     }
     LONG bit = hud ? hud->asks : 0;
@@ -402,8 +402,8 @@ static DWORD WINAPI hud_watch(void *user) {
         if (phase != hud->phase) { hud->phase_at = (LONG)((uint32_t)GetTickCount64() | 1); InterlockedExchange(&hud->phase, phase); }
         if (hud->held_since && (int32_t)((uint32_t)GetTickCount64() - (uint32_t)hud->held_at) > 200) hud->held_since = 0;   /* (its controller is gone) */
         LONG asks = hud->asks && hud_there();
-        if (hud_pad_id && (asks | (walk_holds() || drop_wanted() ? 1L << 30 : 0)) != padding) { padding = asks | (walk_holds() || drop_wanted() ? 1L << 30 : 0); if (!asks) hud->held_since = 0; if (padding) api->enable(hud_pad_id); else api->remove(hud_pad_id); }
-        LONG want = hud_wanted() || (hud->page_at && hud_there() && (uint32_t)GetTickCount64() - (uint32_t)hud->page_at < 1000);   /* (nothing is drawn over a page of the game's own: its end has to be seen) */
+        if (hud_pad_id && (asks | (walk_holds() || press_.want || drop_wanted() ? 1L << 30 : 0)) != padding) { padding = asks | (walk_holds() || press_.want || drop_wanted() ? 1L << 30 : 0); if (!asks) hud->held_since = 0; if (padding) api->enable(hud_pad_id); else api->remove(hud_pad_id); }
+        LONG want = hud_wanted() || press_.want || (hud->page_at && hud_there() && (int32_t)((uint32_t)GetTickCount64() - (uint32_t)hud->page_at) < 1000);   /* (nothing is drawn over a page of the game's own: its end has to be seen) */
         if (InterlockedExchange(&show_on, want) != want) { if (want) { memset(hud_filled, 0, sizeof hud_filled); hud_began = hud_frame; api->enable(unmap_id); api->enable(frame_id); api->enable(show_id); } else { api->remove(show_id); api->remove(frame_id); api->remove(unmap_id); } }
     }
     (void)user;

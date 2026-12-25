@@ -88,7 +88,8 @@ osf.patch["menu/main/main_menu_footer"] = function(m)
       osf.set("go", "")
       if to then root_type = to state:set(STATE_TERM) end
     end
-    if osf.online and AWAY[osf.get("walk")] and state and STATE_TERM then   -- (as "go" above, but it needs no connection)
+    -- (as "go" above, but it needs no connection. Not while the menu still comes in: its next state would be put over this one, and it is at its first page for a moment on the way to Online)
+    if osf.online and AWAY[osf.get("walk")] and state and STATE_TERM and (state:get() == STATE_ONLINE or state:get() == STATE_TOP) and state:count() >= 30 then
       local to = _G[AWAY[osf.get("walk")]]
       osf.set("walk", "")
       if to then root_type = to state:set(STATE_TERM) else osf.log("the game has no such place") end

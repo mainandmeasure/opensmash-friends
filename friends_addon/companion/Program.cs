@@ -385,8 +385,8 @@ namespace OpenSmash.Launcher
             _engine.Tick();
             TellPort();
             _gameIcon.Look();
-            if (OwnUpdate) TendUpdate();
             if (_openLater && !_swaps && !OurGames.Any()) { _openLater = false; if (!LauncherRuns()) OpenLauncher(); }
+            if (OwnUpdate) TendUpdate();
             else { _updates = default; if (OldLauncher.Running(_root, _addon) is { Count: > 0 } old) Run(Swap(old[0])); }   // (one that did not come to the front)
             if (_steamFix.State == "restart") Run(SteamAlone());
             Run(LookAtSteam(false));

@@ -7,6 +7,7 @@ using OpenSmash.FriendsCore;
 using OpenSmash.Launcher;
 
 if (args.Contains("window")) return OwnWindow.Run();
+if (args.Contains("heard")) return HeardSound.Run();
 int bad = 0, all = 0;
 void Check(bool ok, string what) { all++; if (!ok) bad++; Console.WriteLine((ok ? "PASS " : "FAIL ") + what); }
 const int W = VideoGuard.Wide, H = VideoGuard.High;

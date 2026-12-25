@@ -158,7 +158,7 @@ namespace OpenSmash.FriendsCore
             {
                 case "msg":
                     string text = Clean(w.Text);
-                    if (text.Length == 0 || !Messages.Allow(friend, Environment.TickCount64)) break;
+                    if (text.Length == 0 || (text == Engine.ComePlay ? Messages.Muted(friend) : !Messages.Allow(friend, Environment.TickCount64))) break;   // (an invite is not lost among quick messages)
                     var line = new ChatLine { Text = text };
                     Add(friend, line);
                     _writes.Remove(friend);

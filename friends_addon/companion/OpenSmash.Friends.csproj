@@ -32,10 +32,18 @@
     <InternalsVisibleTo Include="TvTests" />
   </ItemGroup>
   <!-- The arena TV's YouTube plays in Windows' own browser part, WebView2 (TvWeb.cs). The two small files of Microsoft's that lead there
-       come with Friends (webview2\LICENSE.txt): nothing is downloaded for it, and without them all else works. -->
-  <PropertyGroup Condition="Exists('webview2\Microsoft.Web.WebView2.Core.dll')"><DefineConstants>$(DefineConstants);WEBVIEW</DefineConstants><TvWeb>true</TvWeb></PropertyGroup>
+       come with Friends (webview2\LICENSE.txt): nothing is downloaded for it, and without them all else works. They are packed, because
+       an update of Friends takes no .dll as a file of its own (Ota.Allowed, also in the versions players have); only these exact two are used. -->
+  <PropertyGroup Condition="Exists('webview2\webview2.zip')">
+    <DefineConstants>$(DefineConstants);WEBVIEW</DefineConstants><TvWeb>true</TvWeb><TvWebAt>$(BaseIntermediateOutputPath)webview2\</TvWebAt>
+  </PropertyGroup>
   <ItemGroup Condition="'$(TvWeb)' == 'true'">
-    <Reference Include="Microsoft.Web.WebView2.Core"><HintPath>webview2\Microsoft.Web.WebView2.Core.dll</HintPath></Reference>
-    <None Include="webview2\WebView2Loader.dll" Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Reference Include="Microsoft.Web.WebView2.Core"><HintPath>$(TvWebAt)Microsoft.Web.WebView2.Core.dll</HintPath></Reference>
+    <None Include="$(TvWebAt)WebView2Loader.dll" Link="WebView2Loader.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="TvWebUnpack" Condition="'$(TvWeb)' == 'true'" BeforeTargets="BeforeBuild;AssignTargetPaths;ResolveAssemblyReferences">
+    <Unzip SourceFiles="webview2\webview2.zip" DestinationFolder="$(TvWebAt)" OverwriteReadOnlyFiles="true" />
+    <VerifyFileHash File="$(TvWebAt)Microsoft.Web.WebView2.Core.dll" Hash="D60E6E94245078CB56E44EBD5F360DC04BF18E460136BE93BFC4CFCA43B98505" />
+    <VerifyFileHash File="$(TvWebAt)WebView2Loader.dll" Hash="3426DCC55FDFB8B5E7AC623CF33B4CCF283FBF68A0C5A65BDDFDB4D749A8ABEE" />
+  </Target>
 </Project>

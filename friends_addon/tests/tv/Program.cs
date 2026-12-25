@@ -159,7 +159,7 @@ static class Program
         int turn = v.ReadInt32(20); link.Film(new TvPicture(new byte[10], 640, 360, 5)); link.Film(new TvPicture(new byte[10], 0, -1, 5)); Check(v.ReadInt32(20) == turn, "one that lies about its size is left out");
         var clock = System.Diagnostics.Stopwatch.StartNew(); var big = Colour.Of(1920, 1080, 6, 1, 2, 3); clock.Restart(); for (int i = 0; i < 30; i++) link.Film(big);
         Console.WriteLine($"note a 1920 x 1080 picture is made small in {clock.ElapsedMilliseconds / 30.0:0.0} ms, on the TV's own thread");
-        using (var b = Tv.Around()) { link.Picture(1, b); Check(v.ReadInt32(TvLink.StillsAt + 4) == b.Width && b.Width <= TvLink.StillWide && b.Height <= TvLink.StillHigh && b.GetPixel(b.Width / 2, b.Height / 3).A == 0, "the frame, with a hole for the picture"); }
+        using (var b = Tv.Around()) { link.Picture(1, b); Check(v.ReadInt32(TvLink.StillsAt + 4) == b.Width && b.Width <= TvLink.StillWide && b.Height <= TvLink.StillHigh && b.GetPixel(b.Width * 7 / 10, b.Height / 2).A == 0 && b.GetPixel(b.Width / 2, b.Height / 3).A < 60, "the frame, with a hole for the picture, and a thin light on its glass"); }
     }
 
     static void Whole()

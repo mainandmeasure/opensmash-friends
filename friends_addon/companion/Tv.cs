@@ -230,28 +230,88 @@ namespace OpenSmash.Launcher
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.ScaleTransform(s, s);
             PointF[] Screen(float o) => new PointF[] { new(L - o, T - o), new(R + o, T - o), new(R - 9 + o, B + o), new(L + 9 - o, B + o) };
-            using (var foot = new LinearGradientBrush(new RectangleF(0, B + 10, RoomWide, 34), Color.FromArgb(255, 26, 60, 92), Color.FromArgb(255, 8, 24, 42), 90f))
-                g.FillPolygon(foot, new PointF[] { new(26, B + 12), new(RoomWide - 26, B + 12), new(RoomWide - 32, B + 36), new(32, B + 36) });
-            using (var glow = new SolidBrush(Color.FromArgb(70, 60, 210, 255))) g.FillRectangle(glow, 34, B + 16, RoomWide - 68, 12);
-            using (var light = new SolidBrush(Color.FromArgb(150, 240, 255))) for (int i = 0; i < 20; i++) g.FillRectangle(light, 42 + i * 28.2f, B + 19, 20, 6);
-            foreach (float x in new[] { L - 74, R + 10 })
+            void Fill(Color a, Color z, float angle, params PointF[] shape)
             {
-                using (var body = new LinearGradientBrush(new RectangleF(x, 100, 64, B - 88), Color.FromArgb(255, 74, 92, 118), Color.FromArgb(255, 34, 42, 60), 0f)) g.FillRectangle(body, x, 104, 64, B - 92);
-                using var ring = new Pen(Color.FromArgb(255, 160, 60), 3);
-                using var dark = new SolidBrush(Color.FromArgb(22, 26, 38));
-                using var mid = new SolidBrush(Color.FromArgb(150, 170, 200));
-                foreach (var (y, r) in new[] { (126f, 11f), (164f, 17f), (212f, 20f) }) { g.FillEllipse(dark, x + 32 - r, y - r, 2 * r, 2 * r); g.DrawEllipse(ring, x + 32 - r, y - r, 2 * r, 2 * r); g.FillEllipse(mid, x + 32 - r / 3, y - r / 3, r / 1.5f, r / 1.5f); }
+                float x0 = shape.Min(p => p.X), y0 = shape.Min(p => p.Y);
+                using var brush = new LinearGradientBrush(new RectangleF(x0 - 1, y0 - 1, shape.Max(p => p.X) - x0 + 2, shape.Max(p => p.Y) - y0 + 2), a, z, angle);
+                g.FillPolygon(brush, shape);
             }
+            void Soft(float x, float y, float wide, float high, int dark)   // (a shadow without an edge)
+            {
+                for (int i = 0; i < 8; i++) { using var one = new SolidBrush(Color.FromArgb(dark / 8, 0, 6, 16)); g.FillEllipse(one, x + i * wide / 40, y + i * high / 18, wide - i * wide / 20, high - i * high / 9); }
+            }
+            // The light comes from above, and it is seen from a little above too: every part has its top, its front and a side that is in the dark.
+            Soft(8, B + 30, RoomWide - 16, 26, 200);
+            Fill(Color.FromArgb(70, 112, 150), Color.FromArgb(30, 58, 88), 90, new(44, B + 4), new(RoomWide - 44, B + 4), new(RoomWide - 26, B + 18), new(26, B + 18));   // (the stage: its top)
+            Soft(L - 90, B + 3, R - L + 180, 14, 170);
+            Fill(Color.FromArgb(24, 52, 80), Color.FromArgb(5, 14, 28), 90, new(26, B + 18), new(RoomWide - 26, B + 18), new(RoomWide - 32, B + 40), new(32, B + 40));   // (its front)
+            using (var edge = new Pen(Color.FromArgb(200, 150, 205, 235), 1.4f)) g.DrawLine(edge, 27, B + 18, RoomWide - 27, B + 18);
+            using (var glow = new SolidBrush(Color.FromArgb(60, 60, 210, 255))) g.FillRectangle(glow, 36, B + 21, RoomWide - 72, 13);
+            for (int i = 0; i < 20; i++)
+            {
+                using var light = new LinearGradientBrush(new RectangleF(0, B + 23, 1, 9), Color.FromArgb(235, 255, 255), Color.FromArgb(70, 190, 235), 90f);
+                g.FillRectangle(light, 42 + i * 28.2f, B + 24, 20, 7);
+            }
+            foreach (bool left in new[] { true, false })
+            {
+                const float top = 100, wide = 60;
+                float x = left ? L - 78 : R + 18, inner = left ? x + wide : x, far = inner + (left ? 11 : -11);
+                Fill(Color.FromArgb(24, 30, 44), Color.FromArgb(8, 11, 20), 90, new(inner, top), new(far, top - 7), new(far, B + 4), new(inner, B + 12));   // (the side that looks at the screen)
+                Fill(Color.FromArgb(150, 172, 200), Color.FromArgb(98, 118, 148), 90, new(x, top), new(x + wide, top), left ? new(far, top - 7) : new(x + wide - 8, top - 7), left ? new(x + 8, top - 7) : new(far, top - 7));
+                Fill(Color.FromArgb(82, 98, 124), Color.FromArgb(26, 32, 48), 90, new(x, top), new(x + wide, top), new(x + wide, B + 12), new(x, B + 12));
+                using (var lit = new Pen(Color.FromArgb(150, 205, 222, 245), 1.3f)) g.DrawLines(lit, new PointF[] { new(x + .7f, B + 11), new(x + .7f, top + .7f), new(x + wide, top + .7f) });
+                foreach (var (y, r) in new[] { (122f, 11f), (160f, 17f), (209f, 21f) })
+                {
+                    float cx = x + wide / 2;
+                    RectangleF Round(float o, float down = 0) => new(cx - o, y - o + down, 2 * o, 2 * o);
+                    using (var under = new SolidBrush(Color.FromArgb(110, 0, 0, 0))) g.FillEllipse(under, Round(r + 2, 2.5f));
+                    using (var ring = new LinearGradientBrush(Round(r + 2), Color.FromArgb(255, 212, 130), Color.FromArgb(150, 66, 12), 90f)) g.FillEllipse(ring, Round(r + 1.5f));
+                    using (var hole = new GraphicsPath())   // (the cone goes in: dark above, where its edge throws a shadow)
+                    {
+                        hole.AddEllipse(Round(r - 1.5f));
+                        using var cone = new PathGradientBrush(hole) { CenterPoint = new(cx, y + r * .35f), CenterColor = Color.FromArgb(84, 98, 122), SurroundColors = new[] { Color.FromArgb(8, 10, 18) } };
+                        g.FillPath(cone, hole);
+                    }
+                    using (var cap = new GraphicsPath())
+                    {
+                        cap.AddEllipse(Round(r * .36f));
+                        using var ball = new PathGradientBrush(cap) { CenterPoint = new(cx - r * .12f, y - r * .16f), CenterColor = Color.FromArgb(226, 236, 250), SurroundColors = new[] { Color.FromArgb(72, 86, 112) } };
+                        g.FillPath(ball, cap);
+                    }
+                }
+            }
+            // (the box behind the frame: what of its sides and its underside is seen, and never over the picture)
+            var whole = g.Save();
+            using (var pane = new GraphicsPath()) { pane.AddPolygon(Screen(1)); g.SetClip(pane, CombineMode.Exclude); }
+            Fill(Color.FromArgb(110, 46, 8), Color.FromArgb(48, 18, 6), 90, new(L - 15, 0), new(R + 15, 0), new(R + 9, B + 15), new(L - 9, B + 15));
+            Fill(Color.FromArgb(76, 28, 6), Color.FromArgb(28, 10, 4), 90, new(L - 4, B + 9), new(R + 4, B + 9), new(R + 9, B + 15), new(L - 9, B + 15));
+            g.Restore(whole);
             // (the frame, with its middle cut out: a little narrower below, and it covers the corners of the picture)
             using (var way = new GraphicsPath(FillMode.Alternate))
             {
                 way.AddPolygon(new PointF[] { new(L - 10, 0), new(R + 10, 0), new(R + 4, B + 9), new(L - 4, B + 9) });
                 way.AddPolygon(Screen(0));
-                using var gold = new LinearGradientBrush(new RectangleF(0, 0, RoomWide, B + 12), Color.FromArgb(255, 190, 90), Color.FromArgb(214, 104, 20), 90f);
+                using var gold = new LinearGradientBrush(new RectangleF(0, 0, RoomWide, B + 12), Color.FromArgb(255, 206, 116), Color.FromArgb(196, 88, 14), 90f);
                 g.FillPath(gold, way);
             }
-            using (var inside = new Pen(Color.FromArgb(220, 60, 24, 6), 2)) g.DrawPolygon(inside, Screen(0));
-            using (var shine = new Pen(Color.FromArgb(180, 255, 236, 196), 1.6f)) g.DrawPolygon(shine, Screen(6));
+            using (var lit = new Pen(Color.FromArgb(230, 255, 240, 206), 1.6f)) g.DrawLines(lit, new PointF[] { new(L - 3.6f, B + 8), new(L - 9.4f, .8f), new(R + 9.4f, .8f) });
+            using (var dim = new Pen(Color.FromArgb(200, 120, 48, 6), 1.6f)) g.DrawLines(dim, new PointF[] { new(R + 9.4f, 1), new(R + 3.6f, B + 8.4f), new(L - 3.6f, B + 8.4f) });
+            // (the glass lies deeper: the frame's shadow on it, most of it above, and a light that slides over it)
+            var glass = g.Save();
+            using (var pane = new GraphicsPath())
+            {
+                pane.AddPolygon(Screen(0));
+                g.SetClip(pane, CombineMode.Intersect);
+                Fill(Color.FromArgb(150, 0, 0, 0), Color.FromArgb(0, 0, 0, 0), 90, new(L, T), new(R, T), new(R, T + 15), new(L, T + 15));
+                Fill(Color.FromArgb(110, 0, 0, 0), Color.FromArgb(0, 0, 0, 0), 0, new(L, T), new(L + 11, T), new(L + 20, B), new(L + 9, B));
+                Fill(Color.FromArgb(0, 0, 0, 0), Color.FromArgb(80, 0, 0, 0), 0, new(R - 9, T), new(R, T), new(R - 9, B), new(R - 18, B));
+                Fill(Color.FromArgb(46, 255, 255, 255), Color.FromArgb(4, 255, 255, 255), 90, new(L + 40, T), new(L + 150, T), new(L + 62, B), new(L - 48, B));
+                Fill(Color.FromArgb(30, 255, 255, 255), Color.FromArgb(2, 255, 255, 255), 90, new(L + 164, T), new(L + 188, T), new(L + 100, B), new(L + 76, B));
+            }
+            g.Restore(glass);
+            using (var inside = new Pen(Color.FromArgb(235, 52, 20, 4), 2)) g.DrawPolygon(inside, Screen(0));
+            var hole2 = Screen(1.6f);
+            using (var lip = new Pen(Color.FromArgb(210, 255, 226, 170), 1.3f)) g.DrawLines(lip, new[] { hole2[1], hole2[2], hole2[3] });
             return b;
         }
 

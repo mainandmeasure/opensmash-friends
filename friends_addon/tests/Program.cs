@@ -32,6 +32,7 @@ if (args.Contains("bugs")) { int f = 0, n = 0; void Said(bool ok, string what) {
 if (args is ["arena"]) return ArenaTests.Run();
 if (args.Contains("group")) return LobbyTests.Run();
 if (args.Contains("keep")) return KeepTests.Run();
+if (args.Contains("video")) return VideoTests.Run();
 if (args.Contains("games")) return GamesTests.Run();
 if (args.Contains("news")) { bool plays = !args.Contains("whole") && GameStart.Running(); if (plays && !args.Contains("sound")) Console.WriteLine("a game is running: only the sound and the proofs are tested"); return NewsTests.Run(plays || args.Contains("sound")); }
 if (args.Contains("talk")) return await TalkTests.Run();

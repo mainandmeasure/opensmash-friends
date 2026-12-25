@@ -7,6 +7,8 @@ namespace OpenSmash.Launcher
     {
         /// <summary>null: there is no TV in this one</summary>
         public Tv? Tv { get; set; }
+        /// <summary>the matches, screens and replays that friends share</summary>
+        public ArenaShare? Share { get; set; }
 
         delegate Tile AddCard(string key, string name, string line = "", string help = "", string button = "", Action? go = null);
         delegate Tile AddPill(string key, string name, Action? go = null, int row = -1);
@@ -24,6 +26,7 @@ namespace OpenSmash.Launcher
                 pill("tvplay", now.Playing ? "Pause" : "Play", tv.PlayPause, 1);
                 pill("tvnext", now.Next.Count == 0 ? "Stop" : "Next (" + now.Next.Count + ")", tv.Skip, 1);
             }
+            if (Share is { } share) foreach (var r in share.Rows()) card(r.Key, r.Name, r.Line, r.Help, r.Button, r.Go);
             pill("tvless", "Quieter", () => tv.Louder(-10), 2);
             pill("tvmore", "Louder", () => tv.Louder(10), 2);
             string Mark(TvPlace p, string name) => tv.Place == p ? name + " \u2713" : name;

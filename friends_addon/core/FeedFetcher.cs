@@ -193,29 +193,126 @@ namespace OpenSmash.FriendsCore
             throw new HttpRequestException("HTTP 429 rate limited after retries");
         }
 
+        static readonly Regex JunkReleaseTag = new(@"\b(diag\d*|builder[-_ ]?parts?|toolchain|symbols|pdb|test[-_ ]?build|broken|nightly[-_ ]?test|canary[-_ ]?diag)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        static bool IsJunkRelease(string? tag, string? name) =>
+            (!string.IsNullOrEmpty(tag) && JunkReleaseTag.IsMatch(tag)) ||
+            (!string.IsNullOrEmpty(name) && JunkReleaseTag.IsMatch(name));
+
+        static string? RepoNameFromGitHubUrl(string url)
+        {
+            var m = Regex.Match(url, @"github\.com/(?:repos/)?[^/]+/([^/?#]+)", RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value : null;
+        }
+
+        public static string? RepoSlugFromUrl(string? url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return null;
+            var m = Regex.Match(url, @"github\.com/(?:repos/)?([^/]+/[^/?#]+)", RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value : null;
+        }
+
+        static readonly (string Token, string GameTitle)[] KnownRecompTitles =
+        {
+            ("opensmash", "Super Smash Bros. Ultimate"),
+            ("mkw-recomp", "Mario Kart World"),
+            ("kar-ns2-recomp", "Kirby Air Riders"),
+            ("kar-recomp", "Kirby Air Riders"),
+            ("kirby-air-ride-recompiled", "Kirby Air Ride"),
+            ("mtf-recompiled", "Mario Tennis Fever"),
+            ("mtf recomp", "Mario Tennis Fever"),
+            ("dkb-pc-recomp", "Donkey Kong Bananza"),
+            ("heylisten", "The Legend of Zelda: Ocarina of Time"),
+            ("shipwright", "The Legend of Zelda: Ocarina of Time"),
+            ("ship of harkinian", "The Legend of Zelda: Ocarina of Time"),
+            ("dewey delta", "The Legend of Zelda: Ocarina of Time"),
+            ("zelda64recomp", "The Legend of Zelda: Majora's Mask"),
+            ("2ship2harkinian", "The Legend of Zelda: Majora's Mask"),
+            ("spaghettikart", "Mario Kart 64"),
+            ("bolognese", "Mario Kart 64"),
+            ("starship", "Star Fox 64"),
+            ("barnard", "Star Fox 64"),
+            ("ghostship", "Super Mario 64"),
+            ("sm64coopdx", "Super Mario 64"),
+            ("super-mario-64-recomp", "Super Mario 64"),
+            ("banjorecomp", "Banjo-Kazooie"),
+            ("banjotooierecompiled", "Banjo-Tooie"),
+            ("unleashedrecomp", "Sonic Unleashed"),
+            ("jak-project", "Jak and Daxter: The Precursor Legacy"),
+            ("gta-vcs-recomp", "Grand Theft Auto: Vice City Stories"),
+            ("super-smash-bros-recomp", "Super Smash Bros."),
+            ("goemon64recomp", "Mystical Ninja Starring Goemon"),
+            ("dino-recomp", "Dinosaur Planet"),
+        };
+
+        /// <summary>
+        /// Resolves the actual game title for a Catalog release card face (hiding raw recomp/release codenames like
+        /// "mkw-recomp", "Dewey Delta 9.3.3", "Bolognese Alfa 1.0.0", "Starship - Barnard Alfa", "MTF Recomp v1.1.0", "HeyListen v0.4.4").
+        /// Underlying technical release title and repo slug remain available on CatalogReleaseRow for Details / Easy Setup.
+        /// </summary>
+        public static string ResolveGameTitle(CatalogReleaseRow rel)
+        {
+            string probe = $"{rel.SourceUrl} {rel.SourceName} {rel.Title}".ToLowerInvariant();
+            foreach (var (token, gameTitle) in KnownRecompTitles)
+                if (probe.Contains(token, StringComparison.OrdinalIgnoreCase)) return gameTitle;
+
+            // For single-repo GitHub sources, the source name is usually the game title while rel.Title is a release tag/codename
+            if (rel.SourceKind == "github_releases" && !string.IsNullOrWhiteSpace(rel.SourceName)
+                && !rel.SourceName.StartsWith("GitHub", StringComparison.OrdinalIgnoreCase)
+                && !rel.SourceName.Contains("Releases", StringComparison.OrdinalIgnoreCase))
+            {
+                return rel.SourceName.Trim();
+            }
+
+            // Strip trailing version / recomp noise from custom RSS/JSON feed titles
+            string cleaned = Regex.Replace(rel.Title, @"\s*[-–—]?\s*\bv?\d+(\.\d+){1,3}(?:[-_a-z0-9]*)?\b\s*$", "", RegexOptions.IgnoreCase).Trim();
+            return cleaned.Length > 0 ? cleaned : rel.Title;
+        }
+
         public static List<CatalogReleaseInput> ParseGitHubReleases(string json, string sourceUrl)
         {
             var result = new List<CatalogReleaseInput>();
             using var doc = JsonDocument.Parse(json);
-            IEnumerable<JsonElement> nodes = doc.RootElement.ValueKind switch
+            var nodes = doc.RootElement.ValueKind switch
             {
-                JsonValueKind.Array => doc.RootElement.EnumerateArray(),
-                JsonValueKind.Object => new[] { doc.RootElement },
-                _ => Array.Empty<JsonElement>()
+                JsonValueKind.Array => doc.RootElement.EnumerateArray().ToList(),
+                JsonValueKind.Object => new List<JsonElement> { doc.RootElement },
+                _ => new List<JsonElement>()
             };
+
+            // If there is at least one non-prerelease stable release in the feed, prefer stable releases
+            bool hasStable = nodes.Any(el =>
+                !(el.TryGetProperty("draft", out var d) && d.ValueKind == JsonValueKind.True) &&
+                !(el.TryGetProperty("prerelease", out var p) && p.ValueKind == JsonValueKind.True) &&
+                !IsJunkRelease(
+                    el.TryGetProperty("tag_name", out var tg) ? tg.GetString() : null,
+                    el.TryGetProperty("name", out var nm) ? nm.GetString() : null));
+
+            string? repoFallback = RepoNameFromGitHubUrl(sourceUrl);
 
             foreach (var el in nodes)
             {
                 if (el.TryGetProperty("draft", out var draftProp) && draftProp.ValueKind == JsonValueKind.True) continue;
+                bool isPre = el.TryGetProperty("prerelease", out var preProp) && preProp.ValueKind == JsonValueKind.True;
+                string? tag = el.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() : null;
+                string? name = el.TryGetProperty("name", out var nameProp) ? nameProp.GetString()?.Trim() : null;
+                if (IsJunkRelease(tag, name)) continue;
+                if (hasStable && isPre) continue;
+
                 string postId = el.TryGetProperty("id", out var idProp)
                     ? idProp.ValueKind == JsonValueKind.Number ? idProp.GetRawText() : idProp.GetString() ?? ""
                     : "";
-                string? tag = el.TryGetProperty("tag_name", out var tagProp) ? tagProp.GetString() : null;
                 if (string.IsNullOrEmpty(postId)) postId = tag ?? "";
                 if (string.IsNullOrEmpty(postId)) continue;
 
-                string? name = el.TryGetProperty("name", out var nameProp) ? nameProp.GetString()?.Trim() : null;
                 string title = !string.IsNullOrEmpty(name) ? name! : (!string.IsNullOrEmpty(tag) ? tag! : "Untitled Release");
+                // If release title is just a bare version tag like "v0.1.27" or "Release 0.4.4", group under repo project key
+                string rawKey = NormalizeTitleKey(title);
+                bool bareTagTitle = LooksLikeVersion(title) || rawKey.Length == 0 || rawKey is "release" or "latest" or "update" || LooksLikeVersion(rawKey);
+                string titleKey = bareTagTitle && !string.IsNullOrEmpty(repoFallback)
+                    ? NormalizeTitleKey(repoFallback)
+                    : rawKey;
+                if (bareTagTitle && !string.IsNullOrEmpty(repoFallback)) title = repoFallback;
                 string htmlUrl = el.TryGetProperty("html_url", out var urlProp) ? urlProp.GetString() ?? sourceUrl : sourceUrl;
                 string? body = el.TryGetProperty("body", out var bodyProp) ? bodyProp.GetString() : null;
                 string? publishedAt = el.TryGetProperty("published_at", out var pubProp) ? pubProp.GetString() : null;
@@ -259,7 +356,7 @@ namespace OpenSmash.FriendsCore
                     SourcePostId = postId,
                     SourceUrl = htmlUrl,
                     Title = title,
-                    TitleKey = NormalizeTitleKey(title),
+                    TitleKey = titleKey,
                     Version = tag,
                     DownloadUrl = downloadUrl,
                     Sha256 = sha256,

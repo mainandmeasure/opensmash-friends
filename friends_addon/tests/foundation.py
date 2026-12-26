@@ -46,7 +46,10 @@ def game():
 def native():
     clang, sdk = root / "deps/llvm/bin/clang-cl.exe", root / "deps/msvc"
     if not clang.is_file(): skipped.append("add-ins, lobbies: this folder has no compiler (deps/llvm)"); return
-    nex = ["tunnel", "nex/net_nex_core", "nex/net_nex_match", "nex/net_nex_ranked"]; libs = ["ws2_32.lib", "ole32.lib", "oleaut32.lib", "iphlpapi.lib", "bcrypt.lib", "user32.lib"]
+    nex = ["tunnel", "nex/net_nex_core", "nex/net_nex_match", "nex/net_nex_ranked"]
+    test_libs = ["ws2_32.lib", "ole32.lib", "oleaut32.lib", "iphlpapi.lib", "bcrypt.lib", "user32.lib"]
+    # Match per-DLL link libraries to production friends.ps1 Build-Route so missing libs cannot be masked by foundation.py
+    dll_libs = {"osf_route.dll": [], "osf_menu.dll": ["user32.lib"], "osf_lobby.dll": ["ws2_32.lib", "ole32.lib", "oleaut32.lib", "iphlpapi.lib", "bcrypt.lib"]}
     # (the file under test may bring a source with it: the others are given beside it)
     jobs = {"osf_route.dll": ["route", "friends"], "osf_menu.dll": ["menu"], "osf_lobby.dll": ["lobby"] + nex,
             "test_route": [], "test_friends": [], "test_quick": [], "test_drop": [], "test_tv": [], "test_mouse": [], "test_tunnel": ["tunnel"], "test_lobby": nex}
@@ -54,12 +57,17 @@ def native():
         name, units = job; box = out / name.replace(".", "_"); box.mkdir(); dll = name.endswith(".dll")
         sources = [addon / f"route/{u}.c" for u in units] + ([] if dll else [here / f"{name}.c"])
         exe = box / (name if dll else "t.exe")
+        libs = dll_libs[name] if dll else test_libs
         code, said = run([clang, "/nologo", "/O2" if dll else "/O1", "/MT", "/W3", "-D_CRT_SECURE_NO_WARNINGS=", *(["/LD"] if dll else []), "/winsysroot", sdk, *sources, f"/Fo{box}/", f"/Fe{exe}", "-fuse-ld=lld", "/link", "/incremental:no", f"/winsysroot:{sdk}", *libs])
         if code or not exe.is_file(): return name, False, "did not build: " + last("\n".join(l for l in said.splitlines() if "error" in l) or said)
         if dll: return name, True, ""
         code, said = run([exe], 300, cwd=box); return name, code == 0 and "FAIL" not in said, last(said)
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for name, ok, why in pool.map(one, jobs.items()): check(ok, ("lobbies: account numbers stay masked, each room for itself" if name == "test_lobby" else "add-ins: " + name), why)
+    # Also exercise real production friends.ps1 Build-Route / Add-Route recovery against bundled clang-cl + deps\msvc
+    if (here / "test_route_build.ps1").is_file():
+        code, said = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", here / "test_route_build.ps1", "-Root", root])
+        check(code == 0 and "FAIL" not in said, "add-ins: production Build-Route, stale route.failed and partial recovery", last("\n".join(l for l in said.splitlines() if "FAIL" in l) or said))
     lobby = text(addon / "route/lobby.c")
     check("protected_login() ? masked(*to) : 0" in lobby, "lobbies: without protection no account number goes out at all", "that line in route/lobby.c is another one now: look at it closely")
 

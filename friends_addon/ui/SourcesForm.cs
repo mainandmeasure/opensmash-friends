@@ -17,19 +17,19 @@ namespace OpenSmash.Launcher
 {
     internal sealed class SourcesForm : Form
     {
-        static readonly Color Surface = Color.FromArgb(245, 247, 250);
-        static readonly Color CardBg = Color.FromArgb(255, 255, 255);
-        static readonly Color BorderSoft = Color.FromArgb(218, 224, 232);
-        static readonly Color TextInk = Color.FromArgb(30, 36, 46);
-        static readonly Color TextSoft = Color.FromArgb(100, 110, 125);
-        static readonly Color Cyan = Color.FromArgb(0, 195, 227);
-        static readonly Color CyanDark = Color.FromArgb(0, 166, 196);
-        static readonly Color Green = Color.FromArgb(34, 208, 122);
-        static readonly Color GreenSoft = Color.FromArgb(224, 248, 236);
-        static readonly Color GreenInk = Color.FromArgb(20, 122, 72);
-        static readonly Color RedSoft = Color.FromArgb(253, 232, 232);
-        static readonly Color RedInk = Color.FromArgb(185, 28, 28);
-        static readonly Color PillBg = Color.FromArgb(236, 240, 245);
+        static Color Surface => Modern.Surface;
+        static Color CardBg => Modern.Field;
+        static Color BorderSoft => Modern.Edge;
+        static Color TextInk => Modern.Ink;
+        static Color TextSoft => Modern.MutedInk;
+        static Color Cyan => Modern.Cyan;
+        static Color CyanDark => Modern.CyanHover;
+        static Color Green => Modern.Green;
+        static Color GreenSoft => Look.Dark ? Color.FromArgb(28, 72, 54) : Color.FromArgb(224, 248, 236);
+        static Color GreenInk => Look.Dark ? Color.FromArgb(108, 242, 168) : Color.FromArgb(20, 122, 72);
+        static Color RedSoft => Look.Dark ? Color.FromArgb(84, 34, 42) : Color.FromArgb(253, 232, 232);
+        static Color RedInk => Look.Dark ? Color.FromArgb(255, 138, 148) : Color.FromArgb(185, 28, 28);
+        static Color PillBg => Modern.Raised;
 
         readonly CatalogDb _db;
         readonly float _s;
@@ -78,7 +78,7 @@ namespace OpenSmash.Launcher
                 TabStop = false,
             };
             closeBtn.FlatAppearance.BorderSize = 0;
-            closeBtn.FlatAppearance.MouseOverBackColor = Color.FromArgb(232, 236, 242);
+            closeBtn.FlatAppearance.MouseOverBackColor = Modern.Raised;
             closeBtn.Click += (_, _) => Close();
             Controls.Add(closeBtn);
 
@@ -133,7 +133,7 @@ namespace OpenSmash.Launcher
                 Size = new Size(Px(190), Px(28)),
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 Font = new Font("Segoe UI", 13 * _s, FontStyle.Regular, GraphicsUnit.Pixel),
-                BackColor = Color.White,
+                BackColor = CardBg,
                 ForeColor = TextInk,
             };
             _kindBox.Items.AddRange(new object[] { "github_releases", "rss", "json_feed" });
@@ -214,7 +214,7 @@ namespace OpenSmash.Launcher
             Location = new Point(x, y),
             Size = new Size(w, Px(28)),
             Font = new Font("Segoe UI", 13 * _s, FontStyle.Regular, GraphicsUnit.Pixel),
-            BackColor = Color.White,
+            BackColor = CardBg,
             ForeColor = TextInk,
             BorderStyle = BorderStyle.FixedSingle,
             PlaceholderText = placeholder,
@@ -449,7 +449,7 @@ namespace OpenSmash.Launcher
             protected override void OnPaint(PaintEventArgs e)
             {
                 Modern.Smooth(e.Graphics);
-                Modern.Fill(e.Graphics, new RectangleF(0, 0, Width, Height), Height / 2f, _checked ? Green : Color.FromArgb(200, 206, 214));
+                Modern.Fill(e.Graphics, new RectangleF(0, 0, Width, Height), Height / 2f, _checked ? Green : Modern.SwitchOff);
                 float d = Height - 6;
                 float x = _checked ? Width - d - 3 : 3;
                 Modern.Fill(e.Graphics, new RectangleF(x, 3, d, d), d / 2f, Color.White);

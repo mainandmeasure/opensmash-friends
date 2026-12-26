@@ -248,6 +248,16 @@ function Test-HadTab($folder) {
     catch { $false }
 }
 
+function Test-HadRoute($folder) {
+    try {
+        $f = "$folder\app\built.txt"
+        if (-not (Test-Path -LiteralPath $f)) { return $false }
+        $lines = [IO.File]::ReadAllLines($f)
+        ($lines -match ' route\\osf_route\.dll$') -and ($lines -match ' route\\osf_menu\.dll$') -and ($lines -match ' route\\osf_lobby\.dll$') -and ($lines -match ' route\\menu\.lua$')
+    }
+    catch { $false }
+}
+
 if ($Keep) {
     # (the setup that put a version aside holds the lock and says so. Any other has put nothing aside: what lies there is not its own)
     if ($env:OSF_SETUP -and $env:OSF_SETUP.TrimEnd('\') -eq $here.TrimEnd('\')) {
@@ -388,6 +398,7 @@ try {
     foreach ($f in $app) { Copy-Whole $f.FullName ("$safe\app" + $f.FullName.Substring("$place\app".Length)) }
     [IO.File]::WriteAllLines("$safe\none.txt", [string[]]@(if (-not $app) { 'app' }; if (-not (Test-Path -LiteralPath "$place\state.json")) { 'state.json' }))   # (going back takes away what the new version made of these)
     $hadTab = $false
+    $hadRoute = Test-HadRoute $place
     if (Test-Path -LiteralPath "$place\state.json") { Copy-Whole "$place\state.json" "$safe\state.json"; $hadTab = Test-HadTab $safe }
     if (Test-Path -LiteralPath "$place\files.txt") { Copy-Whole "$place\files.txt" "$safe\was.txt" }
     Copy-Whole "$here\files.txt" "$safe\new.txt"
@@ -412,6 +423,7 @@ if ($Auto) {
     $line = "$($said | Select-Object -Last 1)"
     if ($said -match '^the companion before is kept: a game started$') { $why = 'a game started' }
     elseif ($code -notin 0, 2 -or $said -match '^(the companion before is kept|no companion)' -or ($hadTab -and $said -match '^no tab')) { $why = "it did not build here: $line"; $again = $line -match 'did not finish|a game|still running|not whole|is put in place' }
+    elseif ($hadRoute -and (Test-Path -LiteralPath "$root\deps\llvm\bin\clang-cl.exe") -and -not (Test-HadRoute $place)) { $why = 'the in-game arena/menu add-in did not build here' }
     $mark = "$data\started.txt"
     if (-not $why) { $why = Test-Startup $place $root $mark }
     if ($why) {

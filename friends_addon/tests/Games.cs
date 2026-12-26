@@ -314,6 +314,26 @@ static class GamesTests
                     && gh[0].Sha256 == new string('a', 64),
                     "FeedFetcher.ParseGitHubReleases parses releases, skips drafts, picks win64 zip & sha256");
 
+                // Release deduplication & diag/builder-parts filtering
+                var noisyGh = FeedFetcher.ParseGitHubReleases("""
+                    [
+                      { "id": 1, "tag_name": "v0.4.4-diag4", "name": "HeyListen v0.4.4-diag4", "draft": false, "assets": [] },
+                      { "id": 2, "tag_name": "builder-parts", "name": "builder-parts", "draft": false, "assets": [] },
+                      { "id": 3, "tag_name": "v0.1.27", "name": "v0.1.27", "published_at": "2026-12-25T12:00:00Z", "draft": false, "assets": [] },
+                      { "id": 4, "tag_name": "v0.1.26", "name": "v0.1.26", "published_at": "2026-12-24T12:00:00Z", "draft": false, "assets": [] }
+                    ]
+                    """, "https://api.github.com/repos/Sacrappy/HeyListen/releases");
+                Check(noisyGh.Count == 2 && noisyGh.All(r => r.TitleKey == "heylisten"),
+                    "FeedFetcher filters out diag/builder-parts tags and groups bare version tags under repo key");
+                using (var dedupDb = CatalogDb.OpenMemory())
+                {
+                    var ds = dedupDb.AddSource("HeyListen", "https://api.github.com/repos/Sacrappy/HeyListen/releases", "github_releases", true);
+                    foreach (var item in noisyGh) dedupDb.UpsertGameRelease(ds.Id, item);
+                    var shown = dedupDb.ListCatalog();
+                    Check(shown.Count == 1 && shown[0].Version == "v0.1.27",
+                        "CatalogDb.ListCatalog collapses multiple repo tags into ONE clean card showing latest version");
+                }
+
                 var rss = FeedFetcher.ParseRss("""
                     <?xml version="1.0" encoding="UTF-8"?>
                     <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
@@ -442,6 +462,33 @@ static class GamesTests
                 bool blockedSlip = false;
                 try { CatalogSync.ExtractZipSafe(evilZip, updDir); } catch (InvalidDataException) { blockedSlip = true; }
                 Check(blockedSlip, "CatalogSync.ExtractZipSafe refuses zip-slip traversal entries");
+
+                // Games-first title resolution hides raw recomp/release codenames
+                Check(FeedFetcher.ResolveGameTitle(new CatalogReleaseRow { SourceKind = "github_releases", SourceName = "Mario Kart World", Title = "mkw-recomp" }) == "Mario Kart World"
+                    && FeedFetcher.ResolveGameTitle(new CatalogReleaseRow { SourceKind = "github_releases", SourceName = "Ship of Harkinian", Title = "Dewey Delta 9.3.3" }) == "The Legend of Zelda: Ocarina of Time"
+                    && FeedFetcher.ResolveGameTitle(new CatalogReleaseRow { SourceKind = "github_releases", SourceName = "Mario Tennis Fever", Title = "MTF Recomp v1.1.0" }) == "Mario Tennis Fever"
+                    && FeedFetcher.ResolveGameTitle(new CatalogReleaseRow { SourceKind = "github_releases", SourceName = "HeyListen", Title = "HeyListen v0.4.4" }) == "The Legend of Zelda: Ocarina of Time"
+                    && FeedFetcher.ResolveGameTitle(new CatalogReleaseRow { SourceKind = "github_releases", SourceName = "SpaghettiKart", Title = "Bolognese Alfa 1.0.0" }) == "Mario Kart 64"
+                    && FeedFetcher.ResolveGameTitle(new CatalogReleaseRow { SourceKind = "github_releases", SourceName = "Starship", Title = "Starship - Barnard Alfa" }) == "Star Fox 64",
+                    "FeedFetcher.ResolveGameTitle maps raw recomp/release codenames to actual game titles");
+
+                // Default seeding expands past 8 cards, repairs broken 404 Kirby URL, and persists local cover paths
+                using var seedDb = CatalogDb.OpenMemory();
+                var legacyKar = seedDb.AddSource("Kirby Air Riders", "https://api.github.com/repos/gooner-team/kar-recomp/releases", "github_releases", true);
+                seedDb.RecordSyncError(legacyKar.Id, "HTTP 404 Not Found");
+                seedDb.SeedDefaultsIfEmpty();
+                var seededSources = seedDb.ListSources();
+                var repairedKar = seededSources.FirstOrDefault(s => s.Name == "Kirby Air Riders");
+                var seededCatalog = seedDb.ListCatalog();
+                Check(seededSources.Count >= 18 && seededCatalog.Count >= 18
+                    && repairedKar != null && repairedKar.Url.Contains("Duck912/kar-ns2-recomp") && string.IsNullOrEmpty(repairedKar.LastError),
+                    $"CatalogDb seeds multi-row catalog ({seededCatalog.Count} games) and repairs broken Kirby Air Riders 404 URL");
+                if (seededCatalog.Count > 0)
+                {
+                    seedDb.UpdateCoverPath(seededCatalog[0].Id, @"C:\cache\cover.jpg");
+                    Check(seedDb.ListCatalog().First(r => r.Id == seededCatalog[0].Id).CoverUrl == @"C:\cache\cover.jpg",
+                        "CatalogDb persists local cover path in SQLite for instant offline loads");
+                }
             }
         }
         finally { try { Directory.Delete(box, true); } catch (IOException) { } }

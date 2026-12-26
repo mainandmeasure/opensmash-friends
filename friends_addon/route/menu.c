@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
+#pragma comment(lib, "user32.lib")
 
 typedef struct Ctx { uint64_t x[32]; } Ctx;   /* (the beginning of it: hook.h) */
 typedef void (*HookFn)(Ctx *c, void *user);
@@ -77,11 +78,13 @@ static const char *text_arg(uint64_t L, int i) {
     uint64_t a = arg_at(L, i);
     return a && (*(int *)(a + 8) & 15) == 4 ? (const char *)(*(uint64_t *)a + 0x18) : "";
 }
+#ifdef OSF_DEV
 static uint64_t object_arg(uint64_t L, int i) {
     uint64_t a = arg_at(L, i);
     int kind = a ? *(int *)(a + 8) & 15 : 0;
     return kind == 7 ? *(uint64_t *)a + 0x28 : kind == 2 ? *(uint64_t *)a : 0;
 }
+#endif
 
 /* a chunk of ours in this Lua state; its stack may move meanwhile, so its height is kept and not its address */
 static void chunk(Ctx *c, uint64_t L, const char *text, size_t size, const char *name) {

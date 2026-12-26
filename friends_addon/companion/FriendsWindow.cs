@@ -17,6 +17,8 @@ namespace OpenSmash.Launcher
         readonly System.Windows.Forms.Timer _fade = new() { Interval = 15 };
         readonly Action _openLauncher;
         readonly IFriendsLink _link;
+        readonly PadNav _padNav;
+        bool _fromPad;
         public FriendsPage Page { get; }
         string _hover = "", _pressed = "";
 
@@ -44,9 +46,15 @@ namespace OpenSmash.Launcher
             Room.Take(this);
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             _fade.Tick += (s, e) => Step();
-            KeyDown += (s, e) => Page.Key(e);
+            KeyDown += (s, e) => { _fromPad = false; Page.Key(e); };
             MouseWheel += (s, e) => Page.Wheel(e.Delta);
             Shown += (s, e) => Page.Enter();
+            _padNav = new PadNav(this, () => _link.View.Playing, k =>
+            {
+                _fromPad = true;
+                try { Page.Key(new KeyEventArgs(k)); }
+                finally { _fromPad = false; }
+            });
         }
 
         public float S => Math.Min(ClientSize.Height / 720f, ClientSize.Width / 1280f);   // (snapped to a side it is narrow)
@@ -54,7 +62,7 @@ namespace OpenSmash.Launcher
         public string Hover => _hover;
         public float GutterPx => 56;
         public float HeaderPx => 0;   // (the page draws the whole window)
-        public bool FromPad => false;
+        public bool FromPad => _fromPad;
         public IReadOnlyList<(string Id, string Name, string Why)> Pages => new[] { ("play", "Open the Launcher", "Play Smash, mods and settings") };
         public void OpenPage(string id) { if (Plays() != null) Opens(); else _openLauncher(); }
         public Action Opens = () => { };
@@ -169,7 +177,7 @@ namespace OpenSmash.Launcher
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { _fade.Dispose(); foreach (var f in _fonts.Values) f.Dispose(); }
+            if (disposing) { _padNav.Dispose(); _fade.Dispose(); foreach (var f in _fonts.Values) f.Dispose(); }
             base.Dispose(disposing);
         }
     }

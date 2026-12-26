@@ -15,11 +15,83 @@ using OpenSmash.FriendsCore;
 
 namespace OpenSmash.Launcher
 {
-    /// <summary>the page's colors</summary>
+    /// <summary>Switch 2-style Day/Night frosted palette (Auto/Light/Dark, syncing live with Windows AppsUseLightTheme)</summary>
     static class Look
     {
-        public static readonly Color Back = Color.FromArgb(235, 235, 235), Card = Color.White, Ink = Color.FromArgb(45, 45, 45), Soft = Color.FromArgb(112, 112, 116), Line = Color.FromArgb(212, 212, 214),
-            Mark = Color.FromArgb(0, 195, 227), Blue = Color.FromArgb(0, 116, 200), Green = Color.FromArgb(0, 146, 70), Orange = Color.FromArgb(196, 98, 0), Red = Color.FromArgb(230, 0, 18), Off = Color.FromArgb(168, 168, 172);
+        static string _mode = LoadMode();   // "auto" | "light" | "dark"
+        static bool _systemDark = QuerySystemDark();
+        internal static bool? DarkOverrideForTest;
+
+        public static string Mode => _mode;
+        public static bool SystemDark => _systemDark;
+        public static bool Dark => DarkOverrideForTest ?? (_mode == "dark" || (_mode == "auto" && _systemDark));
+        public static string ModeLabel => _mode switch { "light" => "Light", "dark" => "Dark", _ => "Auto (System)" };
+
+        static string ThemeFile => System.IO.Path.Combine(FriendsPlace.Folder, "theme.txt");
+        static string LoadMode()
+        {
+            try
+            {
+                string f = ThemeFile;
+                if (System.IO.File.Exists(f))
+                {
+                    string v = System.IO.File.ReadAllText(f).Trim().ToLowerInvariant();
+                    if (v is "auto" or "light" or "dark") return v;
+                }
+            }
+            catch (Exception) { }
+            return "auto";
+        }
+
+        public static void SetMode(string mode)
+        {
+            if (mode is not ("auto" or "light" or "dark")) mode = "auto";
+            _mode = mode;
+            try
+            {
+                System.IO.Directory.CreateDirectory(FriendsPlace.Folder);
+                System.IO.File.WriteAllText(ThemeFile, mode);
+            }
+            catch (Exception) { }
+        }
+
+        public static void CycleMode() => SetMode(_mode switch { "auto" => "light", "light" => "dark", _ => "auto" });
+
+        public static void RefreshSystemTheme() => _systemDark = QuerySystemDark();
+
+        static bool QuerySystemDark()
+        {
+            try
+            {
+                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+                if (key?.GetValue("AppsUseLightTheme") is int v) return v == 0;
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        public static Color Back => Dark ? Color.FromArgb(26, 30, 38) : Color.FromArgb(235, 238, 244);
+        public static Color Card => Dark ? Color.FromArgb(40, 46, 58) : Color.White;
+        public static Color Glass => Dark ? Color.FromArgb(204, 42, 48, 62) : Color.FromArgb(196, 255, 255, 255);
+        public static Color GlassStrong => Dark ? Color.FromArgb(228, 46, 54, 68) : Color.FromArgb(216, 255, 255, 255);
+        public static Color GlassBorder => Dark ? Color.FromArgb(145, 96, 112, 136) : Color.FromArgb(215, 255, 255, 255);
+        public static Color SurfaceAlt => Dark ? Color.FromArgb(52, 60, 74) : Color.FromArgb(236, 240, 245);
+        public static Color InputBg => Dark ? Color.FromArgb(32, 38, 48) : Color.FromArgb(245, 247, 250);
+        public static Color CardHighlight => Dark ? Color.FromArgb(54, 64, 80) : Color.White;
+        public static Color Ink => Dark ? Color.FromArgb(240, 244, 250) : Color.FromArgb(38, 42, 50);
+        public static Color Soft => Dark ? Color.FromArgb(156, 166, 182) : Color.FromArgb(106, 112, 122);
+        public static Color Line => Dark ? Color.FromArgb(66, 76, 92) : Color.FromArgb(212, 216, 224);
+        public static Color Mark => Dark ? Color.FromArgb(0, 214, 245) : Color.FromArgb(0, 195, 227);
+        public static Color Blue => Dark ? Color.FromArgb(86, 204, 255) : Color.FromArgb(0, 116, 200);
+        public static Color Green => Dark ? Color.FromArgb(62, 224, 148) : Color.FromArgb(0, 146, 70);
+        public static Color Orange => Dark ? Color.FromArgb(255, 174, 72) : Color.FromArgb(196, 98, 0);
+        public static Color Red => Dark ? Color.FromArgb(255, 82, 96) : Color.FromArgb(230, 0, 18);
+        public static Color Off => Dark ? Color.FromArgb(74, 84, 100) : Color.FromArgb(168, 174, 184);
+        public static Color TabActiveBg => Dark ? Color.FromArgb(175, 0, 168, 210) : Color.FromArgb(185, 128, 226, 246);
+        public static Color ChipActiveBg => Dark ? Color.FromArgb(85, 0, 204, 240) : Color.FromArgb(55, 0, 195, 227);
+        public static Color BadgeCyanBg => Dark ? Color.FromArgb(224, 20, 62, 82) : Color.FromArgb(232, 232, 250, 255);
+        public static Color BadgeGreenBg => Dark ? Color.FromArgb(224, 22, 68, 52) : Color.FromArgb(232, 218, 250, 232);
+        public static Color ToastBg => Dark ? Color.FromArgb(18, 22, 30) : Color.FromArgb(28, 34, 44);
         public static Color Of(int place) => place switch { 0 or 1 => Green, 2 => Orange, _ => Soft };
     }
 
@@ -173,8 +245,8 @@ namespace OpenSmash.Launcher
         static readonly string Family = new[] { "Segoe UI Variable Display Semib", "Segoe UI Semibold", "Segoe UI" }.First(n => { using var f = new Font(n, 10); return f.Name == n || n == "Segoe UI"; });
         Font F(float units, bool bold = true)
         {
-            float px = Math.Max(1, MathF.Round(units * _u * 2) / 2);
-            if (!_fonts.TryGetValue((px, bold), out var f)) _fonts[(px, bold)] = f = new Font(bold ? Family : "Segoe UI", px, bold && Family != "Segoe UI" ? FontStyle.Bold : bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+            float px = Math.Max(1, MathF.Round(units * _u));
+            if (!_fonts.TryGetValue((px, bold), out var f)) _fonts[(px, bold)] = f = new Font(bold ? Family : "Segoe UI", px, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
             return f;
         }
         float X(float x) => _ox + x * _u;
@@ -184,7 +256,8 @@ namespace OpenSmash.Launcher
         {
             var font = F(size, bold);
             var (fitted, wide) = FriendWords.FitMeasured(g, UiLocale.Text(text), font, w);
-            FriendWords.DrawFitted(g, fitted, font, _h.A(ink), align == 0 ? x : align == 1 ? x + (w - wide) / 2 : x + w - wide, y, h);
+            float drawX = MathF.Round(align == 0 ? x : align == 1 ? x + (w - wide) / 2 : x + w - wide);
+            FriendWords.DrawFitted(g, fitted, font, _h.A(ink), drawX, MathF.Round(y), MathF.Round(h));
         }
 
         static GraphicsPath Pill(float x, float y, float w, float h, float r) => Theme.RoundRect(x, y, w, h, r);
@@ -192,8 +265,18 @@ namespace OpenSmash.Launcher
 
         void Lifted(Graphics g, float x, float y, float w, float h, float r, float lift, bool card = true)
         {
-            for (int i = 2; i >= 1; i--) Fill(g, Color.FromArgb((int)((i == 2 ? 7 : 12) + (i == 2 ? 7 : 11) * lift), 0, 0, 0), x - i * _u, y + (i + 2 * lift) * _u, w + 2 * i * _u, h + i * _u, r + i * _u);
-            if (card) Fill(g, Look.Card, x, y, w, h, r);
+            int shBase = Look.Dark ? 22 : 7, shMid = Look.Dark ? 34 : 12;
+            for (int i = 2; i >= 1; i--) Fill(g, Color.FromArgb((int)((i == 2 ? shBase : shMid) + (i == 2 ? 10 : 16) * lift), 0, 0, 0), x - i * _u, y + (i + 2 * lift) * _u, w + 2 * i * _u, h + i * _u, r + i * _u);
+            if (card)
+            {
+                Fill(g, Look.Card, x, y, w, h, r);
+                if (Look.Dark)
+                {
+                    using var border = new Pen(_h.A(Color.FromArgb(95, 110, 126, 152)), Math.Max(1, 1.2f * _u));
+                    using var path = Pill(x, y, w, h, r);
+                    g.DrawPath(border, path);
+                }
+            }
         }
 
         // The marker itself: it glides to its new place and glows slowly.
@@ -246,34 +329,57 @@ namespace OpenSmash.Launcher
         readonly int[] _airPx = new int[AirW * AirH];
         double _airAt = -10;
         float _airR = 235, _airG = 235, _airB = 235, _airA = -1;
+        bool _airDark;
         internal int AirRebuilds { get; private set; }   // (tests & benchmarks: how often the frosted backdrop was recomputed)
         void Air(Graphics g, int w, int h)
         {
+            bool dark = Look.Dark;
             var (goal, want) = SelectedGameAccent();
-            float tr = Sway("air:r", goal.R, Look.Back.R, 90, 20), tg = Sway("air:g", goal.G, Look.Back.G, 90, 20), tb = Sway("air:b", goal.B, Look.Back.B, 90, 20), ta = Math.Clamp(Sway("air:a", want, 0, 90, 20), 0, 1);
+            // Smooth ~600ms ambient transition strictly behind the frosted cards & text; resets cleanly to default theme when leaving Games/Catalog
+            float tr = Sway("air:r", goal.R, Look.Back.R, 58, 15), tg = Sway("air:g", goal.G, Look.Back.G, 58, 15), tb = Sway("air:b", goal.B, Look.Back.B, 58, 15), ta = Math.Clamp(Sway("air:a", want, 0, 58, 15), 0, 1);
             double now = Still ? 0 : _clock.Elapsed.TotalSeconds;
-            bool sized = _airBig == null || _airBig.Width != w || _airBig.Height != h;
-            bool tinted = MathF.Abs(tr - _airR) + MathF.Abs(tg - _airG) + MathF.Abs(tb - _airB) > 1.2f || MathF.Abs(ta - _airA) > .012f;
+            bool sized = _airBig == null || _airBig.Width != w || _airBig.Height != h || _airDark != dark;
+            bool tinted = MathF.Abs(tr - _airR) + MathF.Abs(tg - _airG) + MathF.Abs(tb - _airB) > 1.0f || MathF.Abs(ta - _airA) > .010f;
             bool due = !Still && now - _airAt > (_moving ? 1.5 : .45);
-            if (sized || tinted && (Still || now - _airAt >= .04) || due)   // (drifts gently; freezes under reduced motion until tint or size changes)
+            if (sized || tinted && (Still || now - _airAt >= .033) || due)   // (drifts gently; freezes under reduced motion until tint or size changes)
             {
                 _airAt = now;
+                _airDark = dark;
                 (_airR, _airG, _airB, _airA) = (tr, tg, tb, ta);
                 AirRebuilds++;
                 _air ??= new Bitmap(AirW, AirH, PixelFormat.Format32bppPArgb);
                 float t = (float)(now % 100000);
                 static float Mix(float a, float b, float k) => a + (b - a) * k;
-                float baseR = Mix(Look.Back.R, tr, .20f * ta), baseG = Mix(Look.Back.G, tg, .20f * ta), baseB = Mix(Look.Back.B, tb, .20f * ta);
-                float hiR = (tr + 255f) * .5f, hiG = (tg + 255f) * .5f, hiB = (tb + 255f) * .5f;
-                float softR = tr * .88f + 28f, softG = tg * .88f + 28f, softB = tb * .88f + 28f;
-                float veilR = (tr + Look.Back.R) * .5f, veilG = (tg + Look.Back.G) * .5f, veilB = (tb + Look.Back.B) * .5f;
-                var lights = new (float X, float Y, float InvR2, float Red, float Green, float Blue)[]
+                float baseR, baseG, baseB;
+                (float X, float Y, float InvR2, float Red, float Green, float Blue)[] lights;
+                if (dark)
                 {
-                    (.14f + .07f * MathF.Sin(t * .13f), .30f + .10f * MathF.Cos(t * .11f), 1f / (.34f * .34f * .22f), Mix(214, tr, .56f * ta), Mix(236, tg, .56f * ta), Mix(246, tb, .56f * ta)),
-                    (.50f + .10f * MathF.Sin(t * .09f + 2), .08f + .09f * MathF.Cos(t * .12f + 1), 1f / (.30f * .30f * .22f), Mix(219, hiR, .50f * ta), Mix(243, hiG, .50f * ta), Mix(222, hiB, .50f * ta)),
-                    (.84f + .07f * MathF.Cos(t * .10f + 4), .74f + .10f * MathF.Sin(t * .14f + 3), 1f / (.38f * .38f * .22f), Mix(251, softR, .46f * ta), Mix(216, softG, .46f * ta), Mix(218, softB, .46f * ta)),
-                    (.30f + .10f * MathF.Cos(t * .08f + 5), .95f + .06f * MathF.Sin(t * .10f), 1f / (.28f * .28f * .22f), Mix(250, veilR, .42f * ta), Mix(240, veilG, .42f * ta), Mix(212, veilB, .42f * ta)),
-                };
+                    // Switch 2-style deep charcoal/slate ambient glow strictly behind the frosted cards
+                    float dr = tr * .42f, dg = tg * .42f, db = tb * .42f;
+                    float glowR = tr * .56f, glowG = tg * .56f, glowB = tb * .56f;
+                    baseR = Mix(Look.Back.R, dr, .38f * ta); baseG = Mix(Look.Back.G, dg, .38f * ta); baseB = Mix(Look.Back.B, db, .38f * ta);
+                    lights = new[]
+                    {
+                        (.14f + .07f * MathF.Sin(t * .13f), .30f + .10f * MathF.Cos(t * .11f), 1f / (.40f * .40f * .22f), Mix(34, glowR, .82f * ta), Mix(52, glowG, .82f * ta), Mix(74, glowB, .82f * ta)),
+                        (.52f + .10f * MathF.Sin(t * .09f + 2), .10f + .09f * MathF.Cos(t * .12f + 1), 1f / (.36f * .36f * .22f), Mix(30, glowR, .72f * ta), Mix(48, glowG, .72f * ta), Mix(64, glowB, .72f * ta)),
+                        (.84f + .07f * MathF.Cos(t * .10f + 4), .74f + .10f * MathF.Sin(t * .14f + 3), 1f / (.44f * .44f * .22f), Mix(48, dr, .78f * ta), Mix(38, dg, .78f * ta), Mix(58, db, .78f * ta)),
+                        (.30f + .10f * MathF.Cos(t * .08f + 5), .95f + .06f * MathF.Sin(t * .10f), 1f / (.34f * .34f * .22f), Mix(36, dr, .64f * ta), Mix(44, dg, .64f * ta), Mix(58, db, .64f * ta)),
+                    };
+                }
+                else
+                {
+                    baseR = Mix(Look.Back.R, tr, .38f * ta); baseG = Mix(Look.Back.G, tg, .38f * ta); baseB = Mix(Look.Back.B, tb, .38f * ta);
+                    float hiR = Mix(tr, 255f, .34f), hiG = Mix(tg, 255f, .34f), hiB = Mix(tb, 255f, .34f);
+                    float softR = tr * .92f + 16f, softG = tg * .92f + 16f, softB = tb * .92f + 16f;
+                    float veilR = Mix(tr, Look.Back.R, .32f), veilG = Mix(tg, Look.Back.G, .32f), veilB = Mix(tb, Look.Back.B, .32f);
+                    lights = new[]
+                    {
+                        (.14f + .07f * MathF.Sin(t * .13f), .30f + .10f * MathF.Cos(t * .11f), 1f / (.38f * .38f * .22f), Mix(214, tr, .76f * ta), Mix(236, tg, .76f * ta), Mix(246, tb, .76f * ta)),
+                        (.50f + .10f * MathF.Sin(t * .09f + 2), .08f + .09f * MathF.Cos(t * .12f + 1), 1f / (.34f * .34f * .22f), Mix(219, hiR, .68f * ta), Mix(243, hiG, .68f * ta), Mix(222, hiB, .68f * ta)),
+                        (.84f + .07f * MathF.Cos(t * .10f + 4), .74f + .10f * MathF.Sin(t * .14f + 3), 1f / (.42f * .42f * .22f), Mix(251, softR, .66f * ta), Mix(216, softG, .66f * ta), Mix(218, softB, .66f * ta)),
+                        (.30f + .10f * MathF.Cos(t * .08f + 5), .95f + .06f * MathF.Sin(t * .10f), 1f / (.32f * .32f * .22f), Mix(250, veilR, .58f * ta), Mix(240, veilG, .58f * ta), Mix(212, veilB, .58f * ta)),
+                    };
+                }
                 const float invW = 1f / AirW, invH = 1f / AirH, aspect = (float)AirH / AirW;
                 for (int y = 0; y < AirH; y++)
                 {
@@ -352,9 +458,10 @@ namespace OpenSmash.Launcher
             _spots.Clear(); _rounds.Clear(); _markerClip = null;
             var state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.InterpolationMode = _moving ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            g.TextContrast = 1;
             if (top > 0) g.SetClip(new RectangleF(0, top, W, H - top));
             Air(g, W, H);
 
@@ -413,17 +520,24 @@ namespace OpenSmash.Launcher
 
         void PaintMarkerOf(Graphics g, bool live) { if (live) PaintMarker(g, _card.Length > 0 ? "card:" : "mark:"); }
 
-        // what Friends has to say comes up from below, and goes when it is over
-        string _bubble = "";
+        // Toast notifications appear top-right cleanly under the header divider and auto-dismiss after 4 seconds
+        string _bubble = "", _lastNote = "";
+        double _noteAt = -100;
         void Bubble(Graphics g, string says)
         {
+            double now = _clock.Elapsed.TotalSeconds;
+            if (_note != _lastNote) { _lastNote = _note; _noteAt = _note.Length > 0 ? now : -100; }
+            if (_note.Length > 0 && now - _noteAt > 4.0) { _note = ""; _lastNote = ""; if (says == _bubble) says = ""; }
             if (says.Length > 0) _bubble = says;
-            float up = Sway("bubble", says.Length > 0 ? 1 : 0, 0, 260, 22);
+            float up = Sway("bubble", says.Length > 0 ? 1 : 0, 0, 260, 24);
             if (up < .01f || _bubble.Length == 0) return;
-            var font = F(24);
-            float w = Math.Min(1300 * _u, FriendWords.Width(g, UiLocale.Text(_bubble), font) + 80 * _u), h = 60 * _u, x = (_w - w) / 2, y = Y(900) - (h + 90 * _u) * up + 40 * _u * (1 - up);
-            Fill(g, Color.FromArgb((int)(235 * Math.Clamp(up, 0, 1)), Look.Ink), x, y, w, h, h / 2);
-            Words(g, _bubble, 24, Color.FromArgb((int)(255 * Math.Clamp(up, 0, 1)), Color.White), x + 36 * _u, y, w - 72 * _u, h);
+            var font = F(20);
+            float w = Math.Min(680 * _u, FriendWords.Width(g, UiLocale.Text(_bubble), font) + 56 * _u), h = 46 * _u;
+            float x = X(1548) - w, y = Y(146) - 18 * _u * (1 - up);
+            int alpha = (int)(236 * Math.Clamp(up, 0, 1));
+            Fill(g, Color.FromArgb(alpha, Look.ToastBg), x, y, w, h, h / 2);
+            if (Look.Dark) { using var tp = new Pen(_h.A(Color.FromArgb(alpha / 2, Look.Mark)), 1.2f * _u); using var tpath = Pill(x, y, w, h, h / 2); g.DrawPath(tp, tpath); }
+            Words(g, _bubble, 20, Color.FromArgb((int)(255 * Math.Clamp(up, 0, 1)), Color.White), x + 22 * _u, y, w - 44 * _u, h);
         }
 
         void Foot(Graphics g, FriendsView v, bool card)
@@ -439,14 +553,14 @@ namespace OpenSmash.Launcher
                 float d = 36 * _u;
                 x -= d + 12 * _u;
                 Fill(g, Look.Ink, x, Y(847), d, d, d / 2);
-                Words(g, key, 20, Color.White, x, Y(847), d, d);
+                Words(g, key, 20, Look.Dark ? Look.Back : Color.White, x, Y(847), d, d);
                 Place(id, x, Y(840), w + d + 12 * _u, 50 * _u, false);
                 x -= 50 * _u;
             }
             bool pad = _pad;
             Hint(pad ? "A" : "\u21b5", "OK", "fr:ok");
             Hint(pad ? "B" : "\u2190", !_gate && (card || _screen.Length > 0 || _tab != 0 || _guide > 0) ? "Back" : "Hide", "fr:leave");
-            if (!card && (_focus.StartsWith("fr:game:") || _focus.StartsWith("fr:tile"))) Hint("X", "Options", "fr:options");
+            if (!card && (_focus.StartsWith("fr:game:") || _focus.StartsWith("fr:tile") || _focus.StartsWith("fr:catopen:"))) Hint("X", "Options", "fr:options");
         }
         bool _pad;   // the last press came from a controller
 
@@ -623,7 +737,7 @@ namespace OpenSmash.Launcher
                 if (i > 0) using (var pen = new Pen(_h.A(Look.Line), Math.Max(1, 1.4f * _u))) g.DrawLine(pen, ax, ay - 7 * _u, ax + aw, ay - 7 * _u);
                 Scaled(g, ax, ay, aw, ah, Size(what, i, .02f), () =>
                 {
-                    if (Marked(what)) Fill(g, Color.White, ax, ay, aw, ah, 8 * _u);
+                    if (Marked(what)) Fill(g, Look.CardHighlight, ax, ay, aw, ah, 8 * _u);
                     Words(g, Plainly(label), 30, bad ? Look.Red : Look.Ink, ax, ay, aw, ah);
                 });
                 _rounds[what] = 8 * _u;
@@ -657,6 +771,11 @@ namespace OpenSmash.Launcher
             {
                 case ("messages", _):
                     Rowed(v.Friends.OrderByDescending(f => f.Unread > 0).ThenBy(f => f.Place), r => r.Unread > 0 ? "New message" : r.Place < 3 ? Mood.Line(r) : "Offline", "fr:chat");
+                    if (v.Friends.Count > 1)
+                    {
+                        all.Add(new("", "Group Chat", Kind: 3));
+                        all.Add(new("fr:groupchat", "New Group Chat", "Message multiple friends together in one thread", "Create", Glyph: "people", Ink: Look.Blue));
+                    }
                     return ("Messages", all, "No friends yet. Add one first.");
                 case ("add", _):
                     foreach (var r in v.Recent.Where(r => r.Ask.Length > 0 && r.Detail.StartsWith("wants to be your friend"))) all.Add(new("fr:approve:" + r.Ask, r.Name, "Wants to be your friend", "Approve", 0, r));
@@ -693,6 +812,7 @@ namespace OpenSmash.Launcher
                     if (v.UpdateTo.Length > 0 || v.Update.Length > 0) all.Add(new("fr:update", v.Update switch { "checking" => "Checking for Updates...", "loading" => "Loading " + v.UpdatePercent + "%", "installing" => "Installing...", _ => "Update Friends to " + v.UpdateTo }, "Your friends and settings stay", "New", Glyph: "down", Ink: Look.Red));
                     int news = _games.Count(o => o.Newer.Length > 0);
                     all.Add(new("fr:go:updates", "Updates", news > 0 ? "New versions are out" : "Friends and all your games", news > 0 ? news + " new" : "", Glyph: "down", Ink: Look.Green));
+                    all.Add(new("fr:theme", "Appearance", $"Day/Night frosted theme (currently {(Look.Dark ? "Dark" : "Light")})", Look.ModeLabel, Glyph: "star", Ink: Look.Mark));
                     all.Add(new("fr:sources", "Manage Sources", "Custom GitHub, RSS, and JSON game feeds", Glyph: "down", Ink: Look.Blue));
                     all.Add(new("fr:voice", "Mic & Sound", "Choose your microphone and speakers", Glyph: "mic", Ink: Color.FromArgb(0, 137, 220)));
                     all.Add(new("fr:tab:5", "Friends Settings", "Who sees you, sounds, voice chat, notices", Glyph: "people", Ink: Look.Green));

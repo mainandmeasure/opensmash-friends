@@ -22,6 +22,7 @@ namespace OpenSmash.FriendsCore
     public interface IFriendsShell : ITalkShell
     {
         void OpenChat(string friend);
+        void OpenGroupChat() { }
         void Asks(string slot, string id, string name, string code, string title, string text, string yes);   // someone wants to be added, or a friend has another address
         void Added(string friend, string code) { }   // they added this player, and are on this list now
         bool Walk(bool host, string says) => false;   // the game that runs goes from its menu into a friend's arena, or opens an own one; false: it is not at its menu, and goes there when it is
@@ -1165,6 +1166,7 @@ namespace OpenSmash.FriendsCore
                 case "sound": Data.Sound = !Data.Sound; Save(); Message = Data.Sound ? "Notifications play a sound (never during a match)." : "Notifications are silent."; break;
                 case "gamechat": Data.GameChat = !Data.GameChat; Save(); Message = Data.GameChat ? "Messages show over the game." : "During a match messages wait until it is over."; break;
                 case "chat": if (friend != null) _shell.OpenChat(friend.Name); break;
+                case "groupchat": _shell.OpenGroupChat(); break;
                 case "say": if (friend != null) await Talk.Say(friend.Name, c.Note); break;
                 case "call":
                     if (friend == null) break;

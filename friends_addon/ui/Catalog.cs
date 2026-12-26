@@ -48,6 +48,7 @@ namespace OpenSmash.Launcher
 
         Action<int>? _onCatalogUpdated;
         Action<DownloadProgressInfo>? _onDownloadProgress;
+        System.Windows.Forms.Timer? _catalogSyncTimer;
 
         void InitCatalog()
         {
@@ -64,17 +65,37 @@ namespace OpenSmash.Launcher
             };
             CatalogSync.CatalogUpdated += _onCatalogUpdated;
             CatalogSync.DownloadProgress += _onDownloadProgress;
+
+            // Instant local-first load from SQLite on startup so Catalog renders immediately with zero spinner
+            ReloadCatalogFromSqlite();
+
+            // Silent background sync on startup (after UI renders from SQLite) and every 30 minutes
+            bool allowBgSync = !string.Equals(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_UPDATE"), "off", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_STILL"), "1", StringComparison.OrdinalIgnoreCase);
+            if (allowBgSync)
+            {
+                _catalogSyncTimer = new System.Windows.Forms.Timer { Interval = 30 * 60 * 1000 };
+                _catalogSyncTimer.Tick += (_, _) => { if (!_disposed && !_catalogSyncing && !_link.View.Playing) TriggerCatalogSync(silent: true); };
+                _catalogSyncTimer.Start();
+                _ = Task.Delay(5000).ContinueWith(_ =>
+                {
+                    if (_disposed || _catalogSyncing || _link.View.Playing) return;
+                    try { if (_h.Window.IsHandleCreated && !_h.Window.IsDisposed) _h.Window.BeginInvoke(new Action(() => { if (!_disposed && !_catalogSyncing) TriggerCatalogSync(silent: true); })); }
+                    catch (InvalidOperationException) { }
+                }, TaskScheduler.Default);
+            }
         }
 
         void DisposeCatalogResources()
         {
+            if (_catalogSyncTimer != null) { _catalogSyncTimer.Stop(); _catalogSyncTimer.Dispose(); _catalogSyncTimer = null; }
             if (_onCatalogUpdated != null) CatalogSync.CatalogUpdated -= _onCatalogUpdated;
             if (_onDownloadProgress != null) CatalogSync.DownloadProgress -= _onDownloadProgress;
             _catalogDb?.Dispose();
             _catalogDb = null;
         }
 
-        /// <summary>Non-blocking read from local SQLite only.</summary>
+        /// <summary>Non-blocking read from local SQLite only (never triggers network I/O or clears visible cards).</summary>
         void ReloadCatalogFromSqlite()
         {
             if (_disposed) return;
@@ -89,6 +110,7 @@ namespace OpenSmash.Launcher
                 {
                     if (_disposed || _h.Window.IsDisposed) return;
                     (_catalogRows, _downloadHistory) = t.Result;
+                    _catalogCovers.Clear();
                     _catalogLoaded = true;
                     _h.Redraw();
                 }
@@ -97,24 +119,27 @@ namespace OpenSmash.Launcher
             }, TaskScheduler.Default);
         }
 
-        async void TriggerCatalogSync()
+        async void TriggerCatalogSync(bool silent = false)
         {
             if (_catalogSyncing) return;
             _catalogSyncing = true;
-            _note = "Checking custom feeds and updates...";
-            _h.Redraw();
+            if (!silent) { _note = "Checking custom feeds and updates..."; _h.Redraw(); }
             try
             {
                 var summary = await CatalogSync.SyncAllAsync(CatalogStore);
-                LookForGames(true);
-                ReloadCatalogFromSqlite();
-                _note = summary.Errors.Count > 0
-                    ? $"Checked {summary.SourcesChecked} feeds ({summary.ChangedCount} updated, {summary.Errors.Count} issues)"
-                    : summary.ChangedCount > 0
-                        ? $"Catalog updated ({summary.ChangedCount} new releases)"
-                        : "All feeds are up to date";
+                if (!silent) LookForGames(true);
+                // Only reload visible Catalog grid when changed_count > 0 (or on manual sync)
+                if (summary.ChangedCount > 0) ReloadCatalogFromSqlite();
+                if (!silent)
+                {
+                    _note = summary.Errors.Count > 0
+                        ? $"Checked {summary.SourcesChecked} feeds ({summary.ChangedCount} updated, {summary.Errors.Count} issues)"
+                        : summary.ChangedCount > 0
+                            ? $"Catalog updated ({summary.ChangedCount} new releases)"
+                            : "All feeds are up to date";
+                }
             }
-            catch (Exception ex) { _note = "Sync error: " + ex.Message; }
+            catch (Exception ex) { if (!silent) _note = "Sync error: " + ex.Message; }
             finally
             {
                 _catalogSyncing = false;
@@ -145,8 +170,8 @@ namespace OpenSmash.Launcher
 
             // Center: LB [ Library | Catalog | Downloads ] RB frosted pill strip
             float stripW = 540 * _u, stripH = 62 * _u, stripX = X(800) - stripW / 2, stripY = Y(40) + drop;
-            Fill(g, Color.FromArgb(182, 255, 255, 255), stripX, stripY, stripW, stripH, stripH / 2);
-            using (var border = new Pen(_h.A(Color.FromArgb(215, 255, 255, 255)), Math.Max(1, 1.5f * _u)))
+            Fill(g, Look.Glass, stripX, stripY, stripW, stripH, stripH / 2);
+            using (var border = new Pen(_h.A(Look.GlassBorder), Math.Max(1, 1.5f * _u)))
             using (var path = Pill(stripX, stripY, stripW, stripH, stripH / 2))
                 g.DrawPath(border, path);
 
@@ -154,7 +179,7 @@ namespace OpenSmash.Launcher
             float bW = 42 * _u, bH = 28 * _u, bY = stripY + (stripH - bH) / 2;
             foreach (var (lbl, bx) in new[] { ("LB", stripX - bW - 14 * _u), ("RB", stripX + stripW + 14 * _u) })
             {
-                Fill(g, Color.FromArgb(210, 255, 255, 255), bx, bY, bW, bH, 7 * _u);
+                Fill(g, Look.GlassStrong, bx, bY, bW, bH, 7 * _u);
                 using var bp = new Pen(_h.A(Color.FromArgb(120, Look.Ink)), Math.Max(1, 1.4f * _u));
                 using var bpath = Pill(bx, bY, bW, bH, 7 * _u);
                 g.DrawPath(bp, bpath);
@@ -169,8 +194,8 @@ namespace OpenSmash.Launcher
                 string hitId = "fr:gtab:" + id;
                 float tx = stripX + 6 * _u + i * tabW, ty = stripY + 5 * _u;
                 bool isOn = active == id;
-                if (isOn) Fill(g, Color.FromArgb(180, 128, 226, 246), tx, ty, tabW, tabH, tabH / 2);
-                Words(g, label, 25, isOn ? Look.Ink : Look.Soft, tx, ty, tabW, tabH, 1, isOn);
+                if (isOn) Fill(g, Look.TabActiveBg, tx, ty, tabW, tabH, tabH / 2);
+                Words(g, label, 25, isOn ? (Look.Dark ? Color.White : Look.Ink) : Look.Soft, tx, ty, tabW, tabH, 1, isOn);
                 _rounds[hitId] = tabH / 2;
                 Place(hitId, tx, ty, tabW, tabH, false);
             }
@@ -180,15 +205,15 @@ namespace OpenSmash.Launcher
             Words(g, DateTime.Now.ToString("t"), 28, Look.Ink, X(rightEdge - 140), Y(50) + drop, 140 * _u, 42 * _u, 2);
 
             float gearD = 54 * _u, gearX = X(rightEdge - 210), gearY = Y(44) + drop;
-            Fill(g, Color.FromArgb(190, 255, 255, 255), gearX, gearY, gearD, gearD, gearD / 2);
+            Fill(g, Look.Glass, gearX, gearY, gearD, gearD, gearD / 2);
             Glyph(g, "gear", gearX + gearD / 2, gearY + gearD / 2, 26 * _u, Look.Soft);
             _rounds["fr:sources"] = gearD / 2;
             Place("fr:sources", gearX, gearY, gearD, gearD, false);
 
             var activeDl = CatalogSync.SnapshotDownloads();
             float ringD = 58 * _u, ringX = X(rightEdge - 282), ringY = Y(42) + drop;
-            Fill(g, Color.FromArgb(198, 255, 255, 255), ringX, ringY, ringD, ringD, ringD / 2);
-            using (var track = new Pen(_h.A(Color.FromArgb(55, Look.Ink)), 4.5f * _u))
+            Fill(g, Look.GlassStrong, ringX, ringY, ringD, ringD, ringD / 2);
+            using (var track = new Pen(_h.A(Color.FromArgb(65, Look.Ink)), 4.5f * _u))
                 g.DrawEllipse(track, ringX + 3 * _u, ringY + 3 * _u, ringD - 6 * _u, ringD - 6 * _u);
             if (activeDl.Count > 0)
             {
@@ -196,14 +221,14 @@ namespace OpenSmash.Launcher
                 using var arc = new Pen(_h.A(Look.Mark), 5 * _u) { StartCap = LineCap.Round, EndCap = LineCap.Round };
                 g.DrawArc(arc, ringX + 3 * _u, ringY + 3 * _u, ringD - 6 * _u, ringD - 6 * _u, -90, Math.Max(12, avg * 3.6f));
                 float bd = 24 * _u;
-                Fill(g, Color.White, ringX + ringD - bd * .75f, ringY - 3 * _u, bd, bd, bd / 2);
+                Fill(g, Look.Card, ringX + ringD - bd * .75f, ringY - 3 * _u, bd, bd, bd / 2);
                 Words(g, activeDl.Count.ToString(), 15, Look.Ink, ringX + ringD - bd * .75f, ringY - 3 * _u, bd, bd);
             }
             Glyph(g, "down", ringX + ringD / 2, ringY + ringD / 2, 24 * _u, activeDl.Count > 0 ? Look.Blue : Look.Ink);
             _rounds["fr:gtab:downloads"] = ringD / 2;
             Place("fr:gtab:downloads", ringX, ringY, ringD, ringD, false);
 
-            using var line = new Pen(_h.A(Color.FromArgb(160, Look.Ink)), Math.Max(1, 1.5f * _u));
+            using var line = new Pen(_h.A(Color.FromArgb(Look.Dark ? 90 : 160, Look.Ink)), Math.Max(1, 1.5f * _u));
             g.DrawLine(line, X(50), Y(136), X(1550), Y(136));
         }
 
@@ -212,36 +237,44 @@ namespace OpenSmash.Launcher
         {
             var prog = CatalogSync.ProgressOf(game.Id) ?? CatalogSync.ProgressOf(FeedFetcher.NormalizeTitleKey(game.Name));
             if (prog == null) return;
-            Fill(g, Color.FromArgb(155, 220, 224, 230), x, y, size, size, round);
+            Fill(g, Look.Dark ? Color.FromArgb(180, 22, 26, 34) : Color.FromArgb(155, 220, 224, 230), x, y, size, size, round);
             float pad = size * .10f, bh = 10 * _u, by = y + size - pad - bh - 30 * _u, bw = size - 2 * pad;
-            Fill(g, Color.FromArgb(200, 255, 255, 255), x + pad, by, bw, bh, bh / 2);
+            Fill(g, Look.Dark ? Color.FromArgb(180, 74, 84, 100) : Color.FromArgb(200, 255, 255, 255), x + pad, by, bw, bh, bh / 2);
             Fill(g, Look.Mark, x + pad, by, Math.Max(bh, bw * (float)(Math.Clamp(prog.Percent, 0, 100) / 100.0)), bh, bh / 2);
             Words(g, $"{(prog.Stage.Contains("Recomp") ? "Setting up" : "Downloading")}... {(int)Math.Round(prog.Percent)}%", 18, Look.Ink, x + 8 * _u, by + bh + 6 * _u, size - 16 * _u, 24 * _u);
         }
 
-        // ---- Catalog screen (reads local SQLite only, non-blocking)
+        // ---- Catalog screen (instant local SQLite read, games-first box art grid)
 
         GameEntry CatalogCoverEntry(CatalogReleaseRow rel)
         {
+            string gameTitle = FeedFetcher.ResolveGameTitle(rel);
+            string gameKey = FeedFetcher.NormalizeTitleKey(gameTitle);
             if (!_catalogCovers.TryGetValue(rel.Id, out var entry))
             {
-                var matched = _games.FirstOrDefault(g => FeedFetcher.NormalizeTitleKey(g.Name) == rel.TitleKey);
-                string autoPath = CoverArt.CachedPath(FriendsPlace.Folder, rel.Title);
-                string cover = matched?.Cover.Length > 0 ? matched.Cover : autoPath;
+                var matched = _games.FirstOrDefault(g => FeedFetcher.NormalizeTitleKey(g.Name) == gameKey || FeedFetcher.NormalizeTitleKey(g.Name) == rel.TitleKey);
+                string localPersisted = !string.IsNullOrEmpty(rel.CoverUrl) && File.Exists(rel.CoverUrl) ? rel.CoverUrl : "";
+                string autoPath = localPersisted.Length > 0 ? localPersisted : CoverArt.CachedPath(FriendsPlace.Folder, gameTitle);
+                string cover = autoPath.Length > 0 ? autoPath : (matched != null && !matched.NeedsCover && matched.Cover.Length > 0 ? matched.Cover : "");
                 entry = new GameEntry
                 {
                     Id = "cat|" + rel.Id,
-                    Name = rel.Title,
+                    Name = gameTitle,
                     Kind = "Recomp",
                     Cover = cover,
-                    NeedsCover = cover.Length == 0 && CoverArt.SanitizeTitle(rel.Title).Length > 0,
+                    NeedsCover = cover.Length == 0 && CoverArt.SanitizeTitle(gameTitle).Length > 0,
                 };
                 _catalogCovers[rel.Id] = entry;
             }
             else if (entry.Cover.Length == 0)
             {
-                var matched = _games.FirstOrDefault(g => FeedFetcher.NormalizeTitleKey(g.Name) == rel.TitleKey);
-                if (matched?.Cover.Length > 0) { entry.Cover = matched.Cover; entry.NeedsCover = false; }
+                string autoPath = CoverArt.CachedPath(FriendsPlace.Folder, gameTitle);
+                if (autoPath.Length > 0) { entry.Cover = autoPath; entry.NeedsCover = false; }
+                else
+                {
+                    var matched = _games.FirstOrDefault(g => FeedFetcher.NormalizeTitleKey(g.Name) == gameKey && !g.NeedsCover && g.Cover.Length > 0);
+                    if (matched != null) { entry.Cover = matched.Cover; entry.NeedsCover = false; }
+                }
             }
             return entry;
         }
@@ -254,8 +287,8 @@ namespace OpenSmash.Launcher
             // Search bar + filter pills
             float tbY = Y(154), tbH = 48 * _u;
             float searchW = 470 * _u, searchX = X(82);
-            Fill(g, Color.FromArgb(205, 255, 255, 255), searchX, tbY, searchW, tbH, tbH / 2);
-            Words(g, _catalogSearch.Length > 0 ? "Search: " + _catalogSearch : "Search games, recomps, or sources...", 21, _catalogSearch.Length > 0 ? Look.Ink : Look.Soft, searchX + 24 * _u, tbY, searchW - 44 * _u, tbH, 0, false);
+            Fill(g, Look.GlassStrong, searchX, tbY, searchW, tbH, tbH / 2);
+            Words(g, _catalogSearch.Length > 0 ? "Search: " + _catalogSearch : "Search games...", 21, _catalogSearch.Length > 0 ? Look.Ink : Look.Soft, searchX + 24 * _u, tbY, searchW - 44 * _u, tbH, 0, false);
             _rounds["fr:catsearch"] = tbH / 2;
             Place("fr:catsearch", searchX, tbY, searchW, tbH);
 
@@ -266,7 +299,7 @@ namespace OpenSmash.Launcher
                 string hit = "fr:catflt:" + cid;
                 float cw = Math.Max(92 * _u, FriendWords.Width(g, cname, F(20)) + 36 * _u);
                 bool on = _catalogFilter == cid;
-                Fill(g, on ? Color.FromArgb(55, Look.Mark) : Color.FromArgb(190, 255, 255, 255), cx, tbY, cw, tbH, tbH / 2);
+                Fill(g, on ? Look.ChipActiveBg : Look.Glass, cx, tbY, cw, tbH, tbH / 2);
                 if (on)
                 {
                     using var pen = new Pen(_h.A(Look.Mark), 2.2f * _u);
@@ -281,19 +314,21 @@ namespace OpenSmash.Launcher
 
             // Right-side Sync Now button
             float syncW = 148 * _u, syncX = X(1518) - syncW;
-            Fill(g, Color.FromArgb(205, 255, 255, 255), syncX, tbY, syncW, tbH, tbH / 2);
+            Fill(g, Look.GlassStrong, syncX, tbY, syncW, tbH, tbH / 2);
             Words(g, _catalogSyncing ? "Syncing..." : "Sync Now", 20, Look.Blue, syncX, tbY, syncW, tbH);
             _rounds["fr:catsync"] = tbH / 2;
             Place("fr:catsync", syncX, tbY, syncW, tbH);
 
-            // Filter catalog rows
+            // Filter catalog rows (search matches both actual game title and underlying source/release)
             var installedKeys = new HashSet<string>(_games.Select(o => FeedFetcher.NormalizeTitleKey(o.Name)), StringComparer.OrdinalIgnoreCase);
             var filtered = _catalogRows.Where(r =>
             {
-                if (_catalogSearch.Length > 0 && !r.Title.Contains(_catalogSearch, StringComparison.OrdinalIgnoreCase) && !r.SourceName.Contains(_catalogSearch, StringComparison.OrdinalIgnoreCase))
+                string gameTitle = FeedFetcher.ResolveGameTitle(r);
+                string gameKey = FeedFetcher.NormalizeTitleKey(gameTitle);
+                if (_catalogSearch.Length > 0 && !gameTitle.Contains(_catalogSearch, StringComparison.OrdinalIgnoreCase) && !r.Title.Contains(_catalogSearch, StringComparison.OrdinalIgnoreCase) && !r.SourceName.Contains(_catalogSearch, StringComparison.OrdinalIgnoreCase))
                     return false;
-                bool inst = installedKeys.Contains(r.TitleKey);
-                var ig = inst ? _games.FirstOrDefault(o => FeedFetcher.NormalizeTitleKey(o.Name) == r.TitleKey) : null;
+                bool inst = installedKeys.Contains(gameKey) || installedKeys.Contains(r.TitleKey);
+                var ig = inst ? _games.FirstOrDefault(o => FeedFetcher.NormalizeTitleKey(o.Name) == gameKey || FeedFetcher.NormalizeTitleKey(o.Name) == r.TitleKey) : null;
                 bool upd = ig != null && !string.IsNullOrEmpty(r.Version) && r.Version != "Latest" && GameLibrary.IsNewer(r.Version, ig.Version);
                 return _catalogFilter switch
                 {
@@ -304,11 +339,11 @@ namespace OpenSmash.Launcher
                 };
             }).ToList();
 
-            Words(g, $"{filtered.Count} Projects Available", 19, Look.Soft, X(1100), Y(206), 418 * _u, 28 * _u, 2, false);
+            Words(g, $"{filtered.Count} Games Available", 19, Look.Soft, X(1100), Y(206), 418 * _u, 28 * _u, 2, false);
 
             if (filtered.Count == 0)
             {
-                Words(g, _catalogRows.Count == 0 ? "No releases cached yet. Press Sync Now or add feeds in Manage Sources." : "No matching projects.", 26, Look.Soft, X(160), Y(400), 1280 * _u, 50 * _u);
+                Words(g, _catalogRows.Count == 0 ? "No games cached yet. Press Sync Now or add feeds in Manage Sources." : "No matching games.", 26, Look.Soft, X(160), Y(400), 1280 * _u, 50 * _u);
                 return;
             }
 
@@ -346,8 +381,10 @@ namespace OpenSmash.Launcher
                 if (visible)
                 {
                     bool mark = Marked(id) && _card.Length == 0;
-                    bool inst = installedKeys.Contains(rel.TitleKey);
-                    var ig = inst ? _games.FirstOrDefault(o => FeedFetcher.NormalizeTitleKey(o.Name) == rel.TitleKey) : null;
+                    string gameTitle = FeedFetcher.ResolveGameTitle(rel);
+                    string gameKey = FeedFetcher.NormalizeTitleKey(gameTitle);
+                    bool inst = installedKeys.Contains(gameKey) || installedKeys.Contains(rel.TitleKey);
+                    var ig = inst ? _games.FirstOrDefault(o => FeedFetcher.NormalizeTitleKey(o.Name) == gameKey || FeedFetcher.NormalizeTitleKey(o.Name) == rel.TitleKey) : null;
                     bool upd = ig != null && !string.IsNullOrEmpty(rel.Version) && rel.Version != "Latest" && GameLibrary.IsNewer(rel.Version, ig.Version);
                     var covEntry = CatalogCoverEntry(rel);
 
@@ -359,7 +396,7 @@ namespace OpenSmash.Launcher
 
                         // Top-left status badge
                         string badge = upd ? "Update Ready" : inst ? "Installed" : "Easy Setup";
-                        Color bBg = upd || inst ? Color.FromArgb(232, 218, 250, 232) : Color.FromArgb(232, 232, 250, 255);
+                        Color bBg = upd || inst ? Look.BadgeGreenBg : Look.BadgeCyanBg;
                         Color bInk = upd || inst ? Look.Green : Look.Blue;
                         float bw = FriendWords.Width(g, badge, F(15)) + 20 * _u;
                         Fill(g, bBg, x + pad + 8 * _u, y + pad + 8 * _u, bw, 28 * _u, 14 * _u);
@@ -370,9 +407,10 @@ namespace OpenSmash.Launcher
                         Fill(g, Look.Blue, x + pad + artS - vd - 8 * _u, y + pad + 8 * _u, vd, vd, vd / 2);
                         Glyph(g, "check", x + pad + artS - vd / 2 - 8 * _u, y + pad + 8 * _u + vd / 2, 13 * _u, Color.White);
 
-                        // Title + source/version subtitle below cover
-                        Words(g, rel.Title, 20, mark ? Look.Blue : Look.Ink, x + pad + 2 * _u, y + pad + artS + 8 * _u, artS - 4 * _u, 28 * _u, 0);
-                        string sub = (rel.SourceKind == "github_releases" ? "GitHub" : rel.SourceKind) + (string.IsNullOrEmpty(rel.Version) ? "" : " \u2022 " + rel.Version);
+                        // Games-first card face: actual game title + clean version/status (recomp/repo details stay inside Details / Easy Setup)
+                        Words(g, gameTitle, 20, mark ? Look.Blue : Look.Ink, x + pad + 2 * _u, y + pad + artS + 8 * _u, artS - 4 * _u, 28 * _u, 0);
+                        string cleanVer = !string.IsNullOrEmpty(rel.Version) && rel.Version != "Latest" ? rel.Version : "";
+                        string sub = cleanVer.Length > 0 ? $"Native PC Port  \u2022  {cleanVer}" : "Native PC Port";
                         Words(g, sub, 16, Look.Soft, x + pad + 2 * _u, y + pad + artS + 38 * _u, artS - 4 * _u, 22 * _u, 0, false);
                     });
 
@@ -399,12 +437,12 @@ namespace OpenSmash.Launcher
             float btnY = Y(158), btnH = 44 * _u;
             float checkW = 210 * _u, pauseW = 148 * _u;
             float pauseX = X(1518) - pauseW, checkX = pauseX - checkW - 14 * _u;
-            Fill(g, Color.FromArgb(212, 255, 255, 255), checkX, btnY, checkW, btnH, 11 * _u);
+            Fill(g, Look.GlassStrong, checkX, btnY, checkW, btnH, 11 * _u);
             Words(g, _catalogSyncing ? "Checking..." : "Check for Updates", 19, Look.Ink, checkX, btnY, checkW, btnH);
             _rounds["fr:catsync"] = 11 * _u;
             Place("fr:catsync", checkX, btnY, checkW, btnH);
 
-            Fill(g, Color.FromArgb(212, 255, 255, 255), pauseX, btnY, pauseW, btnH, 11 * _u);
+            Fill(g, Look.GlassStrong, pauseX, btnY, pauseW, btnH, 11 * _u);
             Words(g, _downloadsPaused ? "Resume All" : "Pause All", 19, Look.Ink, pauseX, btnY, pauseW, btnH);
             _rounds["fr:dlpauseall"] = 11 * _u;
             Place("fr:dlpauseall", pauseX, btnY, pauseW, btnH);
@@ -445,7 +483,7 @@ namespace OpenSmash.Launcher
                     {
                         string ptxt = d.HashVerified ? "\u2713 Hash Verified" : "\u2713 Safe Update";
                         float pw = 158 * _u;
-                        Fill(g, Color.FromArgb(224, 248, 236), X(x0 + w - 280), yy + 14 * _u, pw, 28 * _u, 14 * _u);
+                        Fill(g, Look.BadgeGreenBg, X(x0 + w - 280), yy + 14 * _u, pw, 28 * _u, 14 * _u);
                         Words(g, ptxt, 16, Look.Green, X(x0 + w - 280), yy + 14 * _u, pw, 28 * _u);
                     }
 
@@ -457,11 +495,11 @@ namespace OpenSmash.Launcher
                     // Pause / Cancel circular buttons
                     string pid = "fr:dlpause:" + d.GameId, cid = "fr:dlcancel:" + d.GameId;
                     float bd = 38 * _u;
-                    Fill(g, Color.FromArgb(235, 240, 245), X(x0 + w - 104), yy + 32 * _u, bd, bd, bd / 2);
+                    Fill(g, Look.SurfaceAlt, X(x0 + w - 104), yy + 32 * _u, bd, bd, bd / 2);
                     Words(g, d.Paused ? "\u25b6" : "||", 16, Look.Ink, X(x0 + w - 104), yy + 32 * _u, bd, bd);
                     _rounds[pid] = bd / 2; Place(pid, X(x0 + w - 104), yy + 32 * _u, bd, bd);
 
-                    Fill(g, Color.FromArgb(235, 240, 245), X(x0 + w - 54), yy + 32 * _u, bd, bd, bd / 2);
+                    Fill(g, Look.SurfaceAlt, X(x0 + w - 54), yy + 32 * _u, bd, bd, bd / 2);
                     Words(g, "\u2715", 16, Look.Ink, X(x0 + w - 54), yy + 32 * _u, bd, bd);
                     _rounds[cid] = bd / 2; Place(cid, X(x0 + w - 54), yy + 32 * _u, bd, bd);
 
@@ -559,25 +597,28 @@ namespace OpenSmash.Launcher
             g.TranslateTransform(X(800), y + h / 2); g.ScaleTransform(pop, pop); g.TranslateTransform(-X(800), -y - h / 2);
 
             Lifted(g, x, y, w, h, 24 * _u, 1);
-            // Header with vertical cyan accent bar
+            // Header with vertical cyan accent bar (shows actual game title; underlying recomp/repo details below cover)
+            string gameTitle = FeedFetcher.ResolveGameTitle(rel);
+            string repoSlug = FeedFetcher.RepoSlugFromUrl(rel.SourceUrl) ?? rel.SourceName;
             Fill(g, Look.Mark, x + 34 * _u, y + 30 * _u, 6 * _u, 36 * _u, 3 * _u);
-            Words(g, "Easy Setup  \u2022  " + rel.Title, 32, Look.Ink, x + 54 * _u, y + 26 * _u, w - 120 * _u, 44 * _u, 0);
+            Words(g, "Easy Setup  \u2022  " + gameTitle, 32, Look.Ink, x + 54 * _u, y + 26 * _u, w - 120 * _u, 44 * _u, 0);
             Words(g, "\u2715", 26, Look.Soft, x + w - 66 * _u, y + 26 * _u, 40 * _u, 40 * _u);
             _rounds["fr:leave"] = 20 * _u;
             Place("fr:leave", x + w - 66 * _u, y + 26 * _u, 40 * _u, 40 * _u, false);
 
-            // Left column: cover art + badges + version + description
+            // Left column: cover art + badges + underlying recomp project/repo source + description
             float lx = x + 36 * _u, ly = y + 96 * _u, covS = 310 * _u;
             Cover(g, _setupGame, lx, ly, covS, 16 * _u);
             Words(g, "\u2713 Verified Recomp   \u26a1 Easy Setup", 19, Look.Blue, lx, ly + covS + 14 * _u, covS, 28 * _u, 0);
-            Words(g, $"Release: {rel.Version ?? "Latest"}  \u2022  64-bit Native PC Port", 17, Look.Soft, lx, ly + covS + 44 * _u, covS, 24 * _u, 0, false);
-            Words(g, "Bring your own legal dump; no game files included.", 17, Look.Soft, lx, ly + covS + 72 * _u, covS, 44 * _u, 0, false);
+            Words(g, $"Source: {repoSlug}", 17, Look.Ink, lx, ly + covS + 44 * _u, covS, 24 * _u, 0, false);
+            Words(g, $"Build: {rel.Title} ({rel.Version ?? "Latest"})", 16, Look.Soft, lx, ly + covS + 70 * _u, covS, 24 * _u, 0, false);
+            Words(g, "Bring your own legal dump; no game files included.", 16, Look.Soft, lx, ly + covS + 98 * _u, covS, 38 * _u, 0, false);
 
             // Right column: ROM picker + hash pill + destination + switches + progress + buttons
             float rx = x + 382 * _u, rw = w - 418 * _u;
             Words(g, "Select Game File (ROM / Dump)", 21, Look.Ink, rx, ly, rw, 28 * _u, 0);
             float inY = ly + 34 * _u, inH = 44 * _u, brW = 132 * _u;
-            Fill(g, Color.FromArgb(245, 247, 250), rx, inY, rw - brW - 12 * _u, inH, 10 * _u);
+            Fill(g, Look.InputBg, rx, inY, rw - brW - 12 * _u, inH, 10 * _u);
             using (var pen = new Pen(_h.A(Look.Line), 1.4f * _u)) using (var p = Pill(rx, inY, rw - brW - 12 * _u, inH, 10 * _u)) g.DrawPath(pen, p);
             Words(g, _setupRomPath.Length > 0 ? _setupRomPath : "Choose a legal .xci / .nsp / ROM dump...", 18, _setupRomPath.Length > 0 ? Look.Ink : Look.Soft, rx + 12 * _u, inY, rw - brW - 32 * _u, inH, 0, false);
 
@@ -589,14 +630,14 @@ namespace OpenSmash.Launcher
             // Hash verification pill
             float pillY = inY + 54 * _u;
             string hashTxt = _setupRomVerifying ? "Computing SHA-256..." : _setupRomSha.Length > 0 ? $"\u2713 Hash Verified \u2022 SHA-256 {_setupRomSha[..12]}..." : "SHA-256 will be verified automatically before setup";
-            Fill(g, _setupRomSha.Length > 0 ? Color.FromArgb(224, 248, 236) : Color.FromArgb(236, 240, 245), rx, pillY, rw, 34 * _u, 10 * _u);
+            Fill(g, _setupRomSha.Length > 0 ? Look.BadgeGreenBg : Look.SurfaceAlt, rx, pillY, rw, 34 * _u, 10 * _u);
             Words(g, hashTxt, 17, _setupRomSha.Length > 0 ? Look.Green : Look.Soft, rx + 14 * _u, pillY, rw - 28 * _u, 34 * _u, 0);
 
             // Destination
             float dstY = pillY + 48 * _u;
             Words(g, "Setup Destination", 20, Look.Ink, rx, dstY, rw - 120 * _u, 26 * _u, 0);
             Words(g, "Installed to: " + _setupDest, 18, Look.Soft, rx, dstY + 28 * _u, rw - 130 * _u, 26 * _u, 0, false);
-            Fill(g, Color.FromArgb(236, 240, 245), rx + rw - 116 * _u, dstY + 12 * _u, 116 * _u, 36 * _u, 9 * _u);
+            Fill(g, Look.SurfaceAlt, rx + rw - 116 * _u, dstY + 12 * _u, 116 * _u, 36 * _u, 9 * _u);
             Words(g, "Change...", 17, Look.Ink, rx + rw - 116 * _u, dstY + 12 * _u, 116 * _u, 36 * _u);
             _rounds["fr:setupdest"] = 9 * _u;
             Place("fr:setupdest", rx + rw - 116 * _u, dstY + 12 * _u, 116 * _u, 36 * _u);
@@ -625,7 +666,7 @@ namespace OpenSmash.Launcher
             _rounds["fr:setupgo"] = 12 * _u;
             Place("fr:setupgo", rx, actY, halfW, actH);
 
-            Fill(g, Color.FromArgb(236, 240, 245), rx + halfW + 16 * _u, actY, halfW, actH, 12 * _u);
+            Fill(g, Look.SurfaceAlt, rx + halfW + 16 * _u, actY, halfW, actH, 12 * _u);
             Words(g, "Cancel", 22, Look.Ink, rx + halfW + 16 * _u, actY, halfW, actH);
             _rounds["fr:leave"] = 12 * _u;
             Place("fr:leave", rx + halfW + 16 * _u, actY, halfW, actH);
@@ -651,11 +692,11 @@ namespace OpenSmash.Launcher
                 string next = id[8..];
                 _card = ""; _slide = 0; _screen = next;
                 if (next == "games") LookForGames();
-                else ReloadCatalogFromSqlite();
+                else if (!_catalogLoaded) ReloadCatalogFromSqlite();
                 return true;
             }
             if (id == "fr:sources") { OpenManageSources(); return true; }
-            if (id == "fr:catsync") { TriggerCatalogSync(); return true; }
+            if (id == "fr:catsync") { TriggerCatalogSync(silent: false); return true; }
             if (id.StartsWith("fr:catflt:")) { _catalogFilter = id[10..]; _slide = 0; return true; }
             if (id == "fr:catsearch")
             {
@@ -785,14 +826,14 @@ namespace OpenSmash.Launcher
 
         string? PromptText(string title, string prompt, string initial)
         {
-            using var f = new Form { Text = title, Width = 440, Height = 165, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MaximizeBox = false, MinimizeBox = false };
-            var lbl = new Label { Left = 16, Top = 14, Width = 396, Text = prompt };
-            var tb = new TextBox { Left = 16, Top = 42, Width = 396, Text = initial };
-            var ok = new Button { Text = "OK", Left = 246, Top = 82, Width = 78, DialogResult = DialogResult.OK };
-            var cancel = new Button { Text = "Cancel", Left = 334, Top = 82, Width = 78, DialogResult = DialogResult.Cancel };
-            f.Controls.AddRange(new Control[] { lbl, tb, ok, cancel });
-            f.AcceptButton = ok; f.CancelButton = cancel;
-            return f.ShowDialog(_h.Window) == DialogResult.OK ? tb.Text : null;
+            using var sheet = new Sheet(title, 420, _h.Window.DeviceDpi / 96f);
+            sheet.Words(prompt, 14, Modern.MutedInk);
+            var tb = new TextBox { Text = initial };
+            sheet.Field(tb);
+            string? result = null;
+            sheet.Row(("OK", true, () => { result = tb.Text; sheet.DialogResult = DialogResult.OK; }), ("Cancel", false, () => sheet.DialogResult = DialogResult.Cancel));
+            sheet.StartPosition = FormStartPosition.CenterParent;
+            return sheet.ShowDialog(_h.Window) == DialogResult.OK ? result : null;
         }
     }
 }

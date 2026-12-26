@@ -40,7 +40,17 @@ namespace OpenSmash.Launcher
 
     internal static class Modern
     {
-        public static readonly Color Field = Color.FromArgb(255, 27, 27, 31), Raised = Color.FromArgb(255, 38, 38, 43), Edge = Color.FromArgb(255, 56, 56, 62);
+        // Dynamic Day/Night frosted-glass + cyan palette synchronized with Look.Dark (Auto / Light / Dark)
+        public static Color Surface => Look.Dark ? Color.FromArgb(255, 30, 35, 44) : Color.FromArgb(255, 245, 247, 250);
+        public static Color Field => Look.Dark ? Color.FromArgb(255, 42, 48, 60) : Color.FromArgb(255, 255, 255, 255);
+        public static Color Raised => Look.Dark ? Color.FromArgb(255, 52, 60, 74) : Color.FromArgb(255, 234, 240, 247);
+        public static Color Edge => Look.Dark ? Color.FromArgb(255, 74, 84, 102) : Color.FromArgb(255, 210, 218, 228);
+        public static Color Ink => Look.Dark ? Color.FromArgb(255, 240, 244, 250) : Color.FromArgb(255, 30, 36, 46);
+        public static Color MutedInk => Look.Dark ? Color.FromArgb(255, 156, 166, 182) : Color.FromArgb(255, 98, 108, 124);
+        public static Color Cyan => Look.Dark ? Color.FromArgb(255, 0, 214, 245) : Color.FromArgb(255, 0, 195, 227);
+        public static Color CyanHover => Look.Dark ? Color.FromArgb(255, 34, 224, 250) : Color.FromArgb(255, 0, 174, 206);
+        public static Color Green => Look.Dark ? Color.FromArgb(255, 52, 220, 140) : Color.FromArgb(255, 34, 208, 122);
+        public static Color SwitchOff => Look.Dark ? Color.FromArgb(255, 74, 84, 100) : Color.FromArgb(255, 202, 209, 218);
         public static Color Mix(Color a, Color b, float t) => Theme.Mix(a, b, Math.Clamp(t, 0, 1));
 
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window, int what, ref int value, int size);
@@ -49,14 +59,15 @@ namespace OpenSmash.Launcher
         /// <summary>round corners and a shadow, both Windows' own; on Windows 10 the corners stay square</summary>
         public static void Round(Form form)
         {
-            int round = 2, edge = ColorTranslator.ToWin32(Edge);
+            int dark = Look.Dark ? 1 : 0, round = 2, edge = ColorTranslator.ToWin32(Edge);
+            DwmSetWindowAttribute(form.Handle, 20, ref dark, 4);
             DwmSetWindowAttribute(form.Handle, 33, ref round, 4);
             DwmSetWindowAttribute(form.Handle, 34, ref edge, 4);
             var e = new Edges { B = 1 };
             DwmExtendFrameIntoClientArea(form.Handle, ref e);
         }
 
-        public static void Smooth(Graphics g) { g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; }
+        public static void Smooth(Graphics g) { g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.TextContrast = 1; }
         public static void Fill(Graphics g, RectangleF r, float round, Color c) { if (r.Width < 1 || r.Height < 1) return; using var p = Theme.RoundRect(r.X, r.Y, r.Width, r.Height, Math.Min(round, Math.Min(r.Width, r.Height) / 2)); using var b = new SolidBrush(c); g.FillPath(b, p); }
         public static void Line(Graphics g, RectangleF r, float round, Color c, float wide = 1) { using var p = Theme.RoundRect(r.X, r.Y, r.Width, r.Height, Math.Min(round, r.Height / 2)); using var b = new Pen(c, wide); g.DrawPath(b, p); }
 
@@ -84,7 +95,7 @@ namespace OpenSmash.Launcher
             float s = owner is Control c ? c.DeviceDpi / 96f : Theme.MonitorScale(Screen.FromPoint(Cursor.Position));
             using var sheet = new Sheet(title, 420, s);
             int said = -1;
-            sheet.Words(text, 15, Theme.Text);
+            sheet.Words(text, 15, Modern.Ink);
             var box = tick.Length > 0 ? new SwitchBox((int)(420 * s), s) { Text = tick } : null;
             if (box != null) sheet.Add(box);
             sheet.Row(buttons.Select((b, i) => (b, i == 0, (Action)(() => { said = i; sheet.DialogResult = DialogResult.OK; }))).ToArray());
@@ -118,9 +129,9 @@ namespace OpenSmash.Launcher
             protected override void OnPaint(PaintEventArgs e)
             {
                 Modern.Smooth(e.Graphics);
-                Modern.Fill(e.Graphics, new RectangleF(0, 0, Width, Height), Height, Modern.Mix(Color.FromArgb(0, Theme.Accent), Theme.Accent, _hot.Now));
+                Modern.Fill(e.Graphics, new RectangleF(0, 0, Width, Height), Height, Modern.Mix(Color.FromArgb(0, Modern.Raised), Modern.Raised, _hot.Now));
                 float d = Width * .34f;
-                using var pen = new Pen(Modern.Mix(Theme.Muted, Color.White, _hot.Now), Math.Max(1.5f, Width / 18f)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                using var pen = new Pen(Modern.Mix(Modern.MutedInk, Modern.Ink, _hot.Now), Math.Max(1.5f, Width / 18f)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
                 e.Graphics.DrawLine(pen, d, d, Width - d, Height - d); e.Graphics.DrawLine(pen, Width - d, d, d, Height - d);
             }
             protected override void Dispose(bool disposing) { if (disposing) _hot.Dispose(); base.Dispose(disposing); }
@@ -133,7 +144,7 @@ namespace OpenSmash.Launcher
             FormBorderStyle = FormBorderStyle.None;
             MaximizeBox = MinimizeBox = ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            BackColor = Theme.Bg2; ForeColor = Theme.Text;
+            BackColor = Modern.Surface; ForeColor = Modern.Ink;
             AutoScaleMode = AutoScaleMode.None;
             KeyPreview = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
@@ -179,17 +190,19 @@ namespace OpenSmash.Launcher
         {
             var g = e.Graphics;
             Modern.Smooth(g);
-            var all = new RectangleF(0, 0, ClientSize.Width, Math.Max(2, 150 * S));
-            using (var light = new LinearGradientBrush(all, Modern.Mix(Theme.Bg2, Theme.Accent, .16f), Theme.Bg2, LinearGradientMode.Vertical)) g.FillRectangle(light, 0, 0, all.Width, all.Height - 1);
-            Modern.Fill(g, new RectangleF(24 * S, 21 * S, 4 * S, 20 * S), 2 * S, Theme.Accent);
+            var all = new RectangleF(0, 0, ClientSize.Width, Math.Max(2, 130 * S));
+            using (var light = new LinearGradientBrush(all, Modern.Mix(Modern.Surface, Modern.Cyan, .10f), Modern.Surface, LinearGradientMode.Vertical)) g.FillRectangle(light, 0, 0, all.Width, all.Height - 1);
+            Modern.Fill(g, new RectangleF(24 * S, 20 * S, 4 * S, 22 * S), 2 * S, Modern.Cyan);
             using var f = Theme.Body(18 * S, true);
-            FriendWords.Label(g, UiLocale.Text(_title), f, Theme.Text, 38 * S, 14 * S, 34 * S, ClientSize.Width - 100 * S);
+            FriendWords.Label(g, UiLocale.Text(_title), f, Modern.Ink, 38 * S, 14 * S, 34 * S, ClientSize.Width - 100 * S);
+            using var border = new Pen(Modern.Edge, 1f);
+            g.DrawRectangle(border, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
         }
 
         // ---- its rows
 
-        public Label Title(string text) => Add<Label>(new Said { Text = text, ForeColor = Theme.Muted, Font = Theme.Body(13 * S, true), AutoSize = true, MaximumSize = new Size(Wide, 0), Margin = new Padding(0, (int)(12 * S), 0, (int)(6 * S)), BackColor = Color.Transparent });
-        public Label Words(string text, float px, Color color) => Add<Label>(new Said { Text = text, ForeColor = color, Font = Theme.Body(px * S), AutoSize = true, MaximumSize = new Size(Wide, 0), Margin = new Padding(0, (int)(4 * S), 0, 0), BackColor = Color.Transparent });
+        public Label Title(string text) => Add<Label>(new Said { Text = text, ForeColor = Modern.MutedInk, Font = Theme.Body(12.5f * S, true), AutoSize = true, MaximumSize = new Size(Wide, 0), Margin = new Padding(0, (int)(12 * S), 0, (int)(6 * S)), BackColor = Color.Transparent });
+        public Label Words(string text, float px, Color color) => Add<Label>(new Said { Text = text, ForeColor = color == Theme.Text ? Modern.Ink : color == Theme.Muted || color == Theme.Dim ? Modern.MutedInk : color, Font = Theme.Body(px * S), AutoSize = true, MaximumSize = new Size(Wide, 0), Margin = new Padding(0, (int)(4 * S), 0, 0), BackColor = Color.Transparent });
         public T Add<T>(T c) where T : Control { Rows.Controls.Add(c); return c; }
         public PillButton Pill(string name, string text, bool primary, Action does, int gap = 10)
         {
@@ -215,7 +228,7 @@ namespace OpenSmash.Launcher
         /// <summary>a text box in a round field that lights up while it has the keyboard</summary>
         public void Field(TextBox box, int lines = 1)
         {
-            box.BorderStyle = BorderStyle.None; box.BackColor = Modern.Field; box.ForeColor = Theme.Text; box.Font = Theme.Body(16 * S);
+            box.BorderStyle = BorderStyle.None; box.BackColor = Modern.Field; box.ForeColor = Modern.Ink; box.Font = Theme.Body(16 * S);
             if (lines > 1) { box.Multiline = true; box.AcceptsReturn = true; box.WordWrap = true; }
             Add(new FieldPanel(box, Wide, lines > 1 ? (int)((lines * 23 + 20) * S) : (int)(42 * S), S));
         }
@@ -243,7 +256,7 @@ namespace OpenSmash.Launcher
             Modern.Smooth(e.Graphics);
             var r = new RectangleF(.5f, .5f, Width - 1.5f, Height - 1.5f);
             Modern.Fill(e.Graphics, r, 10 * _s, Modern.Field);
-            Modern.Line(e.Graphics, r, 10 * _s, Modern.Mix(Modern.Edge, Theme.Accent, _lit.Now), 1 + _lit.Now * .6f * _s);
+            Modern.Line(e.Graphics, r, 10 * _s, Modern.Mix(Modern.Edge, Modern.Cyan, _lit.Now), 1 + _lit.Now * .8f * _s);
         }
         protected override void Dispose(bool disposing) { if (disposing) _lit.Dispose(); base.Dispose(disposing); }
     }
@@ -256,7 +269,7 @@ namespace OpenSmash.Launcher
         public PillButton()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
-            FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; BackColor = Color.Transparent; ForeColor = Theme.Text; Cursor = Cursors.Hand; UseVisualStyleBackColor = false;
+            FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; BackColor = Color.Transparent; ForeColor = Modern.Ink; Cursor = Cursors.Hand; UseVisualStyleBackColor = false;
             _hot = new Glide(() => _over || Focused && ShowFocusCues ? 1 : 0, Invalidate); _down = new Glide(() => _press ? 1 : 0, Invalidate, .45f);
         }
         protected override void OnMouseEnter(EventArgs e) { _over = true; _hot.Go(); base.OnMouseEnter(e); }
@@ -272,15 +285,16 @@ namespace OpenSmash.Launcher
             Modern.Smooth(g);
             float s = Height / 40f, in_ = _down.Now * 1.6f * s;
             var r = new RectangleF(.5f + in_, .5f + in_, Width - 1.5f - 2 * in_, Height - 1.5f - 2 * in_);
-            Color low = Primary ? Theme.Accent : Modern.Field, high = Primary ? Modern.Mix(Theme.Accent, Color.White, .14f) : Modern.Raised;
-            if (!Enabled) { low = Modern.Field; high = low; }
+            Color low = Primary ? Modern.Cyan : Modern.Field, high = Primary ? Modern.CyanHover : Modern.Raised;
+            if (!Enabled) { low = Modern.Raised; high = low; }
             Modern.Fill(g, r, 11 * s, Modern.Mix(low, high, _hot.Now));
-            if (!Primary) Modern.Line(g, r, 11 * s, Modern.Mix(Modern.Edge, Theme.Muted, _hot.Now * .6f));
+            if (!Primary) Modern.Line(g, r, 11 * s, Modern.Mix(Modern.Edge, Modern.Cyan, _hot.Now * .7f), 1.1f * s);
             else if (Focused && ShowFocusCues) Modern.Line(g, r, 11 * s, Color.White, 1.5f * s);
             float room = Width - 20 * s, px = Font.Size;
             var f = Font; Font? smaller = null;
             while (px > 9 && g.MeasureString(Text, smaller ?? f).Width > room) { smaller?.Dispose(); smaller = Theme.Body(px -= .5f, f.Bold); }
-            Theme.DrawText(g, Text, smaller ?? f, Enabled ? Theme.Text : Theme.Dim, 6 * s, 0, Width - 12 * s, Height, StringAlignment.Center);
+            Color fg = !Enabled ? Modern.MutedInk : Primary ? Color.White : Modern.Ink;
+            Theme.DrawText(g, Text, smaller ?? f, fg, 6 * s, 0, Width - 12 * s, Height, StringAlignment.Center);
             smaller?.Dispose();
         }
         protected override void Dispose(bool disposing) { if (disposing) { _hot.Dispose(); _down.Dispose(); } base.Dispose(disposing); }
@@ -293,7 +307,7 @@ namespace OpenSmash.Launcher
         public SwitchBox(int wide, float s)
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
-            AutoSize = false; Size = new Size(wide, (int)(36 * s)); BackColor = Color.Transparent; ForeColor = Theme.Text; Cursor = Cursors.Hand; Margin = new Padding(0, (int)(4 * s), 0, 0); Font = Theme.Body(14 * s);
+            AutoSize = false; Size = new Size(wide, (int)(36 * s)); BackColor = Color.Transparent; ForeColor = Modern.Ink; Cursor = Cursors.Hand; Margin = new Padding(0, (int)(4 * s), 0, 0); Font = Theme.Body(14 * s);
             _on = new Glide(() => Checked ? 1 : 0, Invalidate);
             CheckedChanged += (_, _) => { if (IsHandleCreated) _on.Go(); else _on.Jump(); };
         }
@@ -302,10 +316,10 @@ namespace OpenSmash.Launcher
             var g = e.Graphics;
             OnPaintBackground(e);
             Modern.Smooth(g);
-            float s = Height / 36f, w = 40 * s, h = 22 * s, x = Width - w - s, y = (Height - h) / 2;
-            Modern.Fill(g, new RectangleF(x, y, w, h), h, Modern.Mix(Modern.Edge, Theme.Ready, _on.Now));
-            if (Focused && ShowFocusCues) Modern.Line(g, new RectangleF(x - 2, y - 2, w + 4, h + 4), h, Theme.Text);
-            using (var b = new SolidBrush(Modern.Mix(Theme.Text, Color.FromArgb(255, 12, 30, 20), _on.Now))) g.FillEllipse(b, x + 3 * s + (w - h) * _on.Now, y + 3 * s, h - 6 * s, h - 6 * s);
+            float s = Height / 36f, w = 42 * s, h = 23 * s, x = Width - w - s, y = (Height - h) / 2;
+            Modern.Fill(g, new RectangleF(x, y, w, h), h, Modern.Mix(Modern.SwitchOff, Modern.Green, _on.Now));
+            if (Focused && ShowFocusCues) Modern.Line(g, new RectangleF(x - 2, y - 2, w + 4, h + 4), h, Modern.Cyan, 1.5f * s);
+            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, x + 3 * s + (w - h) * _on.Now, y + 3 * s, h - 6 * s, h - 6 * s);
             Theme.DrawText(g, Text, Font, ForeColor, 0, 0, x - 8 * s, Height);
         }
         protected override void Dispose(bool disposing) { if (disposing) _on.Dispose(); base.Dispose(disposing); }
@@ -319,7 +333,7 @@ namespace OpenSmash.Launcher
         public SlideBar()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            AutoSize = false; TickStyle = TickStyle.None; BackColor = Theme.Bg2; Cursor = Cursors.Hand;
+            AutoSize = false; TickStyle = TickStyle.None; BackColor = Modern.Surface; Cursor = Cursors.Hand;
             _hot = new Glide(() => _over || Focused ? 1 : 0, Invalidate);
             ValueChanged += (_, _) => Invalidate();
         }
@@ -344,9 +358,10 @@ namespace OpenSmash.Launcher
             Modern.Smooth(g);
             float h = Height, line = h * .2f, x = Edge + (Width - 2 * Edge) * (Value - Minimum) / Math.Max(1, Maximum - Minimum), r = h * (.3f + .06f * _hot.Now);
             Modern.Fill(g, new RectangleF(Edge - r / 2, (h - line) / 2, Width - 2 * Edge + r, line), line, Modern.Edge);
-            Modern.Fill(g, new RectangleF(Edge - r / 2, (h - line) / 2, x - Edge + r / 2, line), line, Theme.Accent);
-            using (var glow = new SolidBrush(Color.FromArgb((int)(60 * _hot.Now), Theme.Accent))) g.FillEllipse(glow, x - h * .48f, h * .02f, h * .96f, h * .96f);
-            using var b = new SolidBrush(Theme.Text); g.FillEllipse(b, x - r, h / 2 - r, 2 * r, 2 * r);
+            Modern.Fill(g, new RectangleF(Edge - r / 2, (h - line) / 2, x - Edge + r / 2, line), line, Modern.Cyan);
+            using (var glow = new SolidBrush(Color.FromArgb((int)(70 * _hot.Now), Modern.Cyan))) g.FillEllipse(glow, x - h * .48f, h * .02f, h * .96f, h * .96f);
+            using (var ring = new SolidBrush(Color.White)) g.FillEllipse(ring, x - r - 1.5f, h / 2 - r - 1.5f, 2 * r + 3, 2 * r + 3);
+            using var b = new SolidBrush(Modern.Cyan); g.FillEllipse(b, x - r * .78f, h / 2 - r * .78f, 1.56f * r, 1.56f * r);
         }
         protected override void Dispose(bool disposing) { if (disposing) _hot.Dispose(); base.Dispose(disposing); }
     }
@@ -359,7 +374,7 @@ namespace OpenSmash.Launcher
         {
             _s = s;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
-            DropDownStyle = ComboBoxStyle.DropDownList; DrawMode = DrawMode.OwnerDrawFixed; FlatStyle = FlatStyle.Flat; Font = Theme.Body(15 * s); BackColor = Modern.Field; ForeColor = Theme.Text; Cursor = Cursors.Hand;
+            DropDownStyle = ComboBoxStyle.DropDownList; DrawMode = DrawMode.OwnerDrawFixed; FlatStyle = FlatStyle.Flat; Font = Theme.Body(15 * s); BackColor = Modern.Field; ForeColor = Modern.Ink; Cursor = Cursors.Hand;
             Width = wide; ItemHeight = (int)(34 * s); Margin = Padding.Empty; MaxDropDownItems = 10;
             _hot = new Glide(() => _over || Focused || DroppedDown ? 1 : 0, Invalidate);
             SelectedIndexChanged += (_, _) => Invalidate();
@@ -372,20 +387,20 @@ namespace OpenSmash.Launcher
         protected override void OnDrawItem(DrawItemEventArgs e)
         {
             bool on = (e.State & DrawItemState.Selected) != 0;
-            using (var b = new SolidBrush(on ? Modern.Mix(Modern.Field, Theme.Accent, .55f) : Modern.Field)) e.Graphics.FillRectangle(b, e.Bounds);
+            using (var b = new SolidBrush(on ? Modern.Mix(Modern.Field, Modern.Cyan, .24f) : Modern.Field)) e.Graphics.FillRectangle(b, e.Bounds);
             e.Graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            if (e.Index >= 0) Theme.DrawText(e.Graphics, Items[e.Index]?.ToString() ?? "", Font, Theme.Text, e.Bounds.X + 12 * _s, e.Bounds.Y, e.Bounds.Width - 20 * _s, e.Bounds.Height);
+            if (e.Index >= 0) Theme.DrawText(e.Graphics, Items[e.Index]?.ToString() ?? "", Font, Modern.Ink, e.Bounds.X + 12 * _s, e.Bounds.Y, e.Bounds.Width - 20 * _s, e.Bounds.Height);
         }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Parent is { } p && p.BackColor.A == 255 ? p.BackColor : Theme.Bg2);
+            g.Clear(Parent is { } p && p.BackColor.A == 255 ? p.BackColor : Modern.Surface);
             Modern.Smooth(g);
             var r = new RectangleF(.5f, .5f, Width - 1.5f, Height - 1.5f);
-            Modern.Fill(g, r, 10 * _s, Modern.Mix(Modern.Field, Modern.Raised, _hot.Now)); Modern.Line(g, r, 10 * _s, Modern.Mix(Modern.Edge, Theme.Muted, _hot.Now * .5f));
-            Theme.DrawText(g, SelectedItem?.ToString() ?? "", Font, Theme.Text, 13 * _s, 0, Width - 48 * _s, Height);
+            Modern.Fill(g, r, 10 * _s, Modern.Mix(Modern.Field, Modern.Raised, _hot.Now * .4f)); Modern.Line(g, r, 10 * _s, Modern.Mix(Modern.Edge, Modern.Cyan, _hot.Now * .7f));
+            Theme.DrawText(g, SelectedItem?.ToString() ?? "", Font, Modern.Ink, 13 * _s, 0, Width - 48 * _s, Height);
             float x = Width - 24 * _s, y = Height / 2f - 2 * _s;
-            using var pen = new Pen(Theme.Muted, 1.8f * _s) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            using var pen = new Pen(Modern.MutedInk, 1.8f * _s) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
             g.DrawLines(pen, new[] { new PointF(x - 5 * _s, y), new PointF(x, y + 5 * _s), new PointF(x + 5 * _s, y) });
         }
         protected override void Dispose(bool disposing) { if (disposing) _hot.Dispose(); base.Dispose(disposing); }
@@ -398,7 +413,7 @@ namespace OpenSmash.Launcher
         public MenuLook(float s) { _s = s; RoundedEdges = false; }
         public static void Dress(ContextMenuStrip menu, float s)
         {
-            menu.ShowImageMargin = false; menu.Renderer = new MenuLook(s); menu.BackColor = Modern.Field; menu.ForeColor = Theme.Text; menu.Padding = new Padding((int)(6 * s));
+            menu.ShowImageMargin = false; menu.Renderer = new MenuLook(s); menu.BackColor = Modern.Field; menu.ForeColor = Modern.Ink; menu.Padding = new Padding((int)(6 * s));
             menu.HandleCreated += (_, _) => { int round = 2; _ = Dwm(menu.Handle, 33, ref round, 4); };
         }
         [DllImport("dwmapi.dll", EntryPoint = "DwmSetWindowAttribute")] static extern int Dwm(IntPtr window, int what, ref int value, int size);
@@ -409,9 +424,9 @@ namespace OpenSmash.Launcher
             if (!e.Item.Selected || !e.Item.Enabled) return;
             Modern.Smooth(e.Graphics);
             bool bad = e.Item.Tag is "bad";
-            Modern.Fill(e.Graphics, new RectangleF(2 * _s, _s, e.Item.Width - 4 * _s, e.Item.Height - 2 * _s), 7 * _s, bad ? Theme.Accent2 : Modern.Mix(Modern.Raised, Theme.Accent, .5f));
+            Modern.Fill(e.Graphics, new RectangleF(2 * _s, _s, e.Item.Width - 4 * _s, e.Item.Height - 2 * _s), 7 * _s, bad ? (Look.Dark ? Color.FromArgb(255, 76, 32, 38) : Color.FromArgb(255, 253, 232, 232)) : Modern.Mix(Modern.Field, Modern.Cyan, .18f));
         }
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) { e.Graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; e.TextColor = e.Item is ToolStripLabel ? e.Item.ForeColor : e.Item.Tag is "bad" && !e.Item.Selected ? Theme.Bad : Theme.Text; base.OnRenderItemText(e); }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) { e.Graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; e.TextColor = e.Item is ToolStripLabel ? Modern.MutedInk : e.Item.Tag is "bad" ? Theme.Bad : Modern.Ink; base.OnRenderItemText(e); }
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e) { using var p = new Pen(Modern.Edge); int y = e.Item.Height / 2; e.Graphics.DrawLine(p, 8 * _s, y, e.Item.Width - 8 * _s, y); }
     }
 }

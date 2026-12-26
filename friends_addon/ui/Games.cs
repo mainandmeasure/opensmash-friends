@@ -199,20 +199,32 @@ namespace OpenSmash.Launcher
             finally { bmp.UnlockBits(data); }
             if (ac == 0) return Look.Back;
             float cr = (float)(ws > 0 ? wr / ws : ar / ac), cg = (float)(ws > 0 ? wg / ws : ag / ac), cb = (float)(ws > 0 ? wb / ws : ab / ac);
-            // Lift into a bright, airy frosted-glass tone so dark Ink text stays high-contrast.
+            // Preserve richer saturation so the ambient frosted backdrop noticeably echoes the selected game's artwork
             return Color.FromArgb(
-                Math.Clamp((int)MathF.Round(cr + (248f - cr) * .48f), 175, 252),
-                Math.Clamp((int)MathF.Round(cg + (248f - cg) * .48f), 175, 252),
-                Math.Clamp((int)MathF.Round(cb + (248f - cb) * .48f), 175, 252));
+                Math.Clamp((int)MathF.Round(cr + (246f - cr) * .22f), 110, 250),
+                Math.Clamp((int)MathF.Round(cg + (246f - cg) * .22f), 110, 250),
+                Math.Clamp((int)MathF.Round(cb + (246f - cb) * .22f), 110, 250));
         }
 
         static Color SoftenAccent(Color c) => Color.FromArgb(
-            Math.Clamp((int)MathF.Round(c.R + (248f - c.R) * .54f), 180, 252),
-            Math.Clamp((int)MathF.Round(c.G + (248f - c.G) * .54f), 180, 252),
-            Math.Clamp((int)MathF.Round(c.B + (248f - c.B) * .54f), 180, 252));
+            Math.Clamp((int)MathF.Round(c.R + (246f - c.R) * .28f), 120, 250),
+            Math.Clamp((int)MathF.Round(c.G + (246f - c.G) * .28f), 120, 250),
+            Math.Clamp((int)MathF.Round(c.B + (246f - c.B) * .28f), 120, 250));
 
         (Color Accent, float Strength) SelectedGameAccent()
         {
+            if (_screen == "catalog" && _catalogRows.Count > 0)
+            {
+                CatalogReleaseRow? rel = _setupRelease;
+                if (rel == null && _focus.StartsWith("fr:catopen:") && long.TryParse(_focus.AsSpan(11), out long cid))
+                    rel = _catalogRows.FirstOrDefault(r => r.Id == cid);
+                if (rel != null)
+                {
+                    var cov = CatalogCoverEntry(rel);
+                    if (cov.Cover.Length > 0 && _coverAccents.TryGetValue(cov.Cover, out var cc)) return (cc, 1f);
+                    return (SoftenAccent(FallbackTint(rel.Title).Top), .85f);
+                }
+            }
             if (_screen != "games" || _games.Count == 0) return (Look.Back, 0f);
             GameEntry? g = null;
             if (_card.StartsWith("game:")) g = _games.FirstOrDefault(o => "game:" + o.Id == _card);
@@ -227,7 +239,7 @@ namespace OpenSmash.Launcher
             }
             g ??= _games[0];
             if (g.Cover.Length > 0 && _coverAccents.TryGetValue(g.Cover, out var cached)) return (cached, 1f);
-            return (SoftenAccent(FallbackTint(g.Name).Top), .75f);
+            return (SoftenAccent(FallbackTint(g.Name).Top), .85f);
         }
 
         static (Bitmap? Image, bool Icon) Load(string file, int px) => LoadCore(file, px, rounded: false, computeAccent: false).Result;
@@ -386,8 +398,21 @@ namespace OpenSmash.Launcher
                     }
                     _coverRetryAfter.Remove(key);
                     if (Library.OwnCover(gameId)) { foreach (var o in _games) if (o.Id == gameId) o.NeedsCover = false; return; }
+                    string normTitle = FeedFetcher.NormalizeTitleKey(title);
                     foreach (var o in _games)
-                        if (o.Id == gameId && o.NeedsCover) { o.Cover = found; o.NeedsCover = false; }
+                        if ((o.Id == gameId || FeedFetcher.NormalizeTitleKey(o.Name) == normTitle) && o.NeedsCover) { o.Cover = found; o.NeedsCover = false; }
+                    foreach (var c in _catalogCovers.Values)
+                        if ((c.Id == gameId || FeedFetcher.NormalizeTitleKey(c.Name) == normTitle) && c.NeedsCover) { c.Cover = found; c.NeedsCover = false; }
+                    if (gameId.StartsWith("cat|") && long.TryParse(gameId.AsSpan(4), out long relId))
+                    {
+                        var row = _catalogRows.FirstOrDefault(r => r.Id == relId);
+                        if (row != null) row.CoverUrl = found;
+                        _ = Task.Run(() => { try { CatalogStore.UpdateCoverPath(relId, found); } catch { } });
+                    }
+                    else if (normTitle.Length > 0)
+                    {
+                        _ = Task.Run(() => { try { CatalogStore.UpdateCoverPathByTitleKey(normTitle, found); } catch { } });
+                    }
                     _h.Redraw();
                 }
                 try { if (!_disposed && _h.Window.IsHandleCreated && !_h.Window.IsDisposed) _h.Window.BeginInvoke(new Action(Apply)); }
@@ -480,7 +505,9 @@ namespace OpenSmash.Launcher
             bool lightBack = isIcon || (img != null && !isOpaque);
             if (seen < .99f || isIcon || img == null)
             {
-                using (var b = new LinearGradientBrush(new RectangleF(x, y - 1, size, size + 2), _h.A(lightBack ? Color.FromArgb(250, 250, 251) : tint.Top), _h.A(lightBack ? Color.FromArgb(226, 229, 233) : tint.Bottom), LinearGradientMode.Vertical)) g.FillPath(b, shape);
+                Color cTop = lightBack ? (Look.Dark ? Color.FromArgb(52, 60, 74) : Color.FromArgb(250, 250, 251)) : tint.Top;
+                Color cBot = lightBack ? (Look.Dark ? Color.FromArgb(36, 42, 54) : Color.FromArgb(226, 229, 233)) : tint.Bottom;
+                using (var b = new LinearGradientBrush(new RectangleF(x, y - 1, size, size + 2), _h.A(cTop), _h.A(cBot), LinearGradientMode.Vertical)) g.FillPath(b, shape);
                 if (img == null)
                 {
                     float ty = y + size * .5f, line = size * .15f;
@@ -642,7 +669,7 @@ namespace OpenSmash.Launcher
         void GameClick(string id)
         {
             if (id == "fr:gamescan") { _coverRetryAfter.Clear(); LookForGames(true); return; }
-            if (id == "fr:gamemore") { _screen = "catalog"; _slide = 0; ReloadCatalogFromSqlite(); return; }
+            if (id == "fr:gamemore") { _screen = "catalog"; _slide = 0; if (!_catalogLoaded) ReloadCatalogFromSqlite(); return; }
             if (id == "fr:gameadd")
             {
                 using var ask = new OpenFileDialog { Title = "Add a game", Filter = "Games|*.exe;*.lnk;*.xci;*.nsp", DereferenceLinks = false };

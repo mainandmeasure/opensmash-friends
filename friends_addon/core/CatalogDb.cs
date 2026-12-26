@@ -271,19 +271,51 @@ namespace OpenSmash.FriendsCore
             }
         }
 
+        public static readonly (string GameTitle, string Repo, string Note)[] DefaultCatalogSources =
+        {
+            ("Super Smash Bros. Ultimate", "OpenSmash-Ultimate/OpenSmash-Ultimate", "Native PC recompilation. Needs your own Switch copy."),
+            ("Mario Kart World", "adriadam10/mkw-recomp", "Native PC recompilation. Needs your own Switch 2 copy."),
+            ("Kirby Air Riders", "Duck912/kar-ns2-recomp", "Native PC recompilation. Needs your own Switch 2 copy."),
+            ("Mario Tennis Fever", "InfinityMP/mtf-recompiled", "Native PC recompilation. Needs your own Switch 2 copy."),
+            ("Donkey Kong Bananza", "Lucas-blip-png/dkb-pc-recomp", "Native PC recompilation. Needs your own Switch 2 copy."),
+            ("The Legend of Zelda: Ocarina of Time", "HarbourMasters/Shipwright", "Ship of Harkinian native PC port. Needs your own N64 copy."),
+            ("The Legend of Zelda: Majora's Mask", "Zelda64Recomp/Zelda64Recomp", "Zelda 64 Recompiled native PC port. Needs your own N64 copy."),
+            ("Star Fox 64", "HarbourMasters/Starship", "Starship native PC port. Needs your own N64 copy."),
+            ("Mario Kart 64", "HarbourMasters/SpaghettiKart", "SpaghettiKart native PC port. Needs your own N64 copy."),
+            ("Super Mario 64", "HarbourMasters/Ghostship", "Ghostship native PC port. Needs your own N64 copy."),
+            ("Banjo-Kazooie", "BanjoRecomp/BanjoRecomp", "Banjo Recompiled native PC port. Needs your own N64 copy."),
+            ("Banjo-Tooie", "Vidanox/BanjoTooieRecompiled", "Banjo-Tooie Recompiled native PC port. Needs your own N64 copy."),
+            ("Sonic Unleashed", "hedge-dev/UnleashedRecomp", "Unleashed Recompiled native PC port. Needs your own Xbox 360 copy."),
+            ("Kirby Air Ride", "sonsegajp/Kirby-Air-Ride-Recompiled", "Kirby Air Ride Recompiled native PC port. Needs your own GameCube copy."),
+            ("Jak and Daxter: The Precursor Legacy", "open-goal/jak-project", "OpenGOAL native PC port. Needs your own PS2 copy."),
+            ("Grand Theft Auto: Vice City Stories", "gothamor/gta-vcs-recomp", "Native PC recompilation. Needs your own PSP copy."),
+            ("Super Smash Bros.", "n64hub/super-smash-bros-recomp", "Native PC recompilation. Needs your own N64 copy."),
+            ("Mystical Ninja Starring Goemon", "klorfmorf/Goemon64Recomp", "Goemon 64 Recompiled native PC port. Needs your own N64 copy."),
+            ("Dinosaur Planet", "DinosaurPlanetRecomp/dino-recomp", "Dinosaur Planet Recompiled native PC port. Needs your own N64 copy."),
+            ("Super Mario 64 Co-op DX", "coop-deluxe/sm64coopdx", "Multiplayer native PC port. Needs your own N64 copy."),
+        };
+
         public void SeedDefaultsIfEmpty()
         {
             lock (_gate)
             {
                 if (_disposed) return;
-                long count = QueryScalarLong("SELECT COUNT(*) FROM custom_source");
-                if (count > 0) return;
+
+                // Repair legacy broken Kirby Air Riders URL (gooner-team/kar-recomp -> 404) & raw codename source names in existing DBs
+                RepairLegacySourcesLocked();
+
+                var existingUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                nint urlStmt = Prepare("SELECT url FROM custom_source");
+                try { while (sqlite3_step(urlStmt) == SQLITE_ROW) if (ColStr(urlStmt, 0) is { Length: > 0 } u) existingUrls.Add(u); }
+                finally { sqlite3_finalize(urlStmt); }
 
                 string now = DateTime.UtcNow.ToString("O");
-                foreach (var (name, repo, why) in GameLibrary.More)
+                foreach (var (name, repo, note) in DefaultCatalogSources)
                 {
                     string apiUrl = $"https://api.github.com/repos/{repo}/releases";
+                    if (existingUrls.Contains(apiUrl)) continue;
                     var src = AddSourceLocked(name, apiUrl, "github_releases", true);
+                    existingUrls.Add(apiUrl);
                     UpsertGameReleaseLocked(src.Id, new CatalogReleaseInput
                     {
                         SourcePostId = "seed:" + repo.ToLowerInvariant(),
@@ -296,9 +328,78 @@ namespace OpenSmash.FriendsCore
                         PublishedAt = now,
                         ModifiedAt = now,
                         CoverUrl = null,
-                        RawJson = $"{{\"repo\":\"{repo}\",\"why\":\"{why.Replace("\"", "\\\"")}\",\"seeded\":true}}"
+                        RawJson = $"{{\"repo\":\"{repo}\",\"why\":\"{note.Replace("\"", "\\\"")}\",\"seeded\":true}}"
                     });
                 }
+            }
+        }
+
+        void RepairLegacySourcesLocked()
+        {
+            // 1. Replace broken 404 gooner-team/kar-recomp source with working Duck912/kar-ns2-recomp
+            const string brokenKirby = "https://api.github.com/repos/gooner-team/kar-recomp/releases";
+            const string fixedKirby = "https://api.github.com/repos/Duck912/kar-ns2-recomp/releases";
+            long brokenId = 0, fixedId = 0;
+            nint find = Prepare("SELECT id, url FROM custom_source WHERE url IN (?1, ?2)");
+            try
+            {
+                Bind(find, 1, brokenKirby);
+                Bind(find, 2, fixedKirby);
+                while (sqlite3_step(find) == SQLITE_ROW)
+                {
+                    long id = ColLong(find, 0);
+                    string u = ColStr(find, 1) ?? "";
+                    if (u.Equals(brokenKirby, StringComparison.OrdinalIgnoreCase)) brokenId = id;
+                    else if (u.Equals(fixedKirby, StringComparison.OrdinalIgnoreCase)) fixedId = id;
+                }
+            }
+            finally { sqlite3_finalize(find); }
+
+            if (brokenId > 0)
+            {
+                if (fixedId > 0)
+                {
+                    nint del = Prepare("DELETE FROM custom_source WHERE id = ?1");
+                    try { Bind(del, 1, brokenId); sqlite3_step(del); } finally { sqlite3_finalize(del); }
+                }
+                else
+                {
+                    nint upd = Prepare("UPDATE custom_source SET name = 'Kirby Air Riders', url = ?1, updated_at = ?2 WHERE id = ?3");
+                    try { Bind(upd, 1, fixedKirby); Bind(upd, 2, DateTime.UtcNow.ToString("O")); Bind(upd, 3, brokenId); sqlite3_step(upd); } finally { sqlite3_finalize(upd); }
+                    nint clr = Prepare("UPDATE sync_state SET last_error = NULL, etag = NULL WHERE source_id = ?1");
+                    try { Bind(clr, 1, brokenId); sqlite3_step(clr); } finally { sqlite3_finalize(clr); }
+                }
+            }
+
+            // 2. Normalize legacy raw recomp codenames to real game titles on default sources
+            foreach (var (oldName, newName) in new[] { ("Ship of Harkinian", "The Legend of Zelda: Ocarina of Time"), ("Starship", "Star Fox 64"), ("SpaghettiKart", "Mario Kart 64") })
+            {
+                nint ren = Prepare("UPDATE custom_source SET name = ?1 WHERE name = ?2");
+                try { Bind(ren, 1, newName); Bind(ren, 2, oldName); sqlite3_step(ren); } finally { sqlite3_finalize(ren); }
+            }
+        }
+
+        public void UpdateCoverPath(long releaseId, string localCoverPath)
+        {
+            if (string.IsNullOrWhiteSpace(localCoverPath)) return;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                nint stmt = Prepare("UPDATE game_release SET cover_url = ?1 WHERE id = ?2");
+                try { Bind(stmt, 1, localCoverPath); Bind(stmt, 2, releaseId); sqlite3_step(stmt); }
+                finally { sqlite3_finalize(stmt); }
+            }
+        }
+
+        public void UpdateCoverPathByTitleKey(string titleKey, string localCoverPath)
+        {
+            if (string.IsNullOrWhiteSpace(titleKey) || string.IsNullOrWhiteSpace(localCoverPath)) return;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                nint stmt = Prepare("UPDATE game_release SET cover_url = ?1 WHERE title_key = ?2");
+                try { Bind(stmt, 1, localCoverPath); Bind(stmt, 2, titleKey); sqlite3_step(stmt); }
+                finally { sqlite3_finalize(stmt); }
             }
         }
 
@@ -614,7 +715,7 @@ namespace OpenSmash.FriendsCore
             {
                 if (_disposed) return new();
                 var list = new List<CatalogReleaseRow>();
-                // Deduplicate by title_key showing newest row per game from enabled sources
+                // Group releases so each GitHub repo / project appears as ONE clean card with its newest release
                 nint stmt = Prepare(@"
                     SELECT r.id, r.source_id, s.name, s.kind, r.source_post_id, r.source_url,
                            r.title, r.title_key, r.version, r.download_url, r.sha256,
@@ -622,19 +723,13 @@ namespace OpenSmash.FriendsCore
                     FROM game_release r
                     JOIN custom_source s ON s.id = r.source_id
                     WHERE s.enabled = 1
-                      AND r.id IN (
-                          SELECT MAX(r2.id)
-                          FROM game_release r2
-                          JOIN custom_source s2 ON s2.id = r2.source_id
-                          WHERE s2.enabled = 1
-                          GROUP BY r2.title_key
-                      )
-                    ORDER BY r.id ASC");
+                    ORDER BY COALESCE(r.published_at, r.modified_at, r.first_seen_at) DESC, r.id DESC");
+                var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 try
                 {
                     while (sqlite3_step(stmt) == SQLITE_ROW)
                     {
-                        list.Add(new CatalogReleaseRow
+                        var row = new CatalogReleaseRow
                         {
                             Id = ColLong(stmt, 0),
                             SourceId = ColLong(stmt, 1),
@@ -652,7 +747,14 @@ namespace OpenSmash.FriendsCore
                             CoverUrl = ColStr(stmt, 13),
                             RawJson = ColStr(stmt, 14) ?? "{}",
                             FirstSeenAt = ColStr(stmt, 15) ?? "",
-                        });
+                        };
+                        // For github_releases sources (one repo per source), collapse all tags under one project card;
+                        // for multi-game feeds (rss/json_feed), keep every distinct game entry without capping.
+                        string groupKey = row.SourceKind == "github_releases"
+                            ? "gh:" + row.SourceId
+                            : "tk:" + (row.TitleKey.Length > 0 ? row.TitleKey : row.Id.ToString());
+                        if (!seenKeys.Add(groupKey)) continue;
+                        list.Add(row);
                     }
                 }
                 finally { sqlite3_finalize(stmt); }

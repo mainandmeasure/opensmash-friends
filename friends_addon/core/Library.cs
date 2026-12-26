@@ -139,7 +139,7 @@ namespace OpenSmash.FriendsCore
         /// <summary>GET MORE: recompiled games whose makers publish them on GitHub. None holds a game: each asks for the player's own copy</summary>
         public static readonly (string Name, string Repo, string Why)[] More =
         {
-            ("Mario Kart World", "adriadam10/mkw-recomp", "Needs your own copy of the Switch 2 game"), ("Kirby Air Riders", "gooner-team/kar-recomp", "Needs your own copy of the Switch 2 game"),
+            ("Mario Kart World", "adriadam10/mkw-recomp", "Needs your own copy of the Switch 2 game"), ("Kirby Air Riders", "Duck912/kar-ns2-recomp", "Needs your own copy of the Switch 2 game"),
             ("Mario Tennis Fever", "InfinityMP/mtf-recompiled", "Needs your own copy of the Switch 2 game"), ("The Legend of Zelda: Ocarina of Time", "Sacrappy/HeyListen", "Needs your own copy of the Switch 2 game"),
             ("The Legend of Zelda: Majora's Mask", "Zelda64Recomp/Zelda64Recomp", "Needs your own copy of the N64 game"), ("Ship of Harkinian", "HarbourMasters/Shipwright", "Ocarina of Time. Needs your own N64 copy"),
             ("Starship", "HarbourMasters/Starship", "Star Fox 64. Needs your own N64 copy"), ("SpaghettiKart", "HarbourMasters/SpaghettiKart", "Mario Kart 64. Needs your own N64 copy"),
@@ -395,7 +395,7 @@ namespace OpenSmash.FriendsCore
                     foreach (string data in emulators)
                         foreach (string end in new[] { ".jpeg", ".jpg", ".png" })
                             if (System.IO.File.Exists(Path.Combine(data, "cache", "game_list", known + end))) return Path.Combine(data, "cache", "game_list", known + end);
-                foreach (string place in new[] { g.Folder, Path.Combine(g.Folder, "steam-art"), Path.Combine(g.Folder, "Artwork"), Path.Combine(Path.GetDirectoryName(g.Folder) ?? g.Folder, "Artwork") }.Concat(_arts.Select(a => Path.Combine(a, "Artwork"))))
+                foreach (string place in new[] { g.Folder, Path.Combine(g.Folder, "Artwork"), Path.Combine(Path.GetDirectoryName(g.Folder) ?? g.Folder, "Artwork") }.Concat(_arts.Select(a => Path.Combine(a, "Artwork"))))
                 {
                     if (!Directory.Exists(place)) continue;
                     var pictures = Directory.EnumerateFiles(place).Take(3000).Where(f => Path.GetExtension(f).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg").ToList();
@@ -413,10 +413,17 @@ namespace OpenSmash.FriendsCore
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
             // Preserve dedicated local .ico covers (such as Smash-Ultimate.ico) without fetching online.
             if (g.Cover.Length > 0 && Path.GetExtension(g.Cover).Equals(".ico", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(g.Cover)) return g.Cover;
-            // Offline-ready local cache of previously fetched covers (never overrides custom or local art above).
+            // Offline-ready local cache of previously fetched official box art (replaces generic steam-art placeholders like MKW's checkered flag).
             if (CoverArt.CachedPath(_folder, g.Name) is { Length: > 0 } cached) return cached;
             g.NeedsCover = CoverArt.SanitizeTitle(g.Name).Length > 0;
             if (g.Kind.StartsWith("Switch")) return "";
+            // Temporary fallback to local steam-art while official box art downloads (keeping NeedsCover = true)
+            string steamArt = Path.Combine(g.Folder, "steam-art");
+            if (Directory.Exists(steamArt))
+            {
+                string? fallback = Directory.EnumerateFiles(steamArt).FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).ToLowerInvariant() is "cover" or "boxart" or "library_600x900" or "portrait");
+                if (fallback != null) return fallback;
+            }
             return g.Cover.Length > 0 ? g.Cover : g.File;
         }
         readonly List<string> _arts = new();   // folders beside the emulators' games that have a folder Artwork

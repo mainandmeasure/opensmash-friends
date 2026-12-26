@@ -328,12 +328,15 @@ namespace OpenSmash.Launcher
             int width = Wide;
             _view.Size = new Size(width, width);
             _view.Margin = new Padding(0);
-            _view.BackColor = Theme.Bg;
+            _view.BackColor = Modern.Raised;
             _view.Paint += (_, e) =>
             {
                 if (_image != null) { Render(e.Graphics, width); return; }
+                Modern.Smooth(e.Graphics);
+                Modern.Fill(e.Graphics, new RectangleF(width * 0.08f, width * 0.08f, width * 0.84f, width * 0.84f), width * 0.14f, Modern.Field);
+                Modern.Line(e.Graphics, new RectangleF(width * 0.08f, width * 0.08f, width * 0.84f, width * 0.84f), width * 0.14f, Modern.Edge, 1.5f);
                 using var letter = Theme.Body(width * 0.4f, true);
-                Avatar.Draw(e.Graphics, now, name, root, width * 0.1f, width * 0.1f, width * 0.8f, true, Theme.Line, letter, c => c);
+                Avatar.Draw(e.Graphics, now, name, root, width * 0.12f, width * 0.12f, width * 0.76f, true, Modern.Edge, letter, c => c);
             };
             _view.MouseDown += (_, e) => { _from = e.Location; _view.Focus(); };
             _view.MouseMove += (_, e) =>

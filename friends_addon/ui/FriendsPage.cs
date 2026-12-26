@@ -63,10 +63,13 @@ namespace OpenSmash.Launcher
             _h = host; _link = link; _press = Click; _motion = new Beat(host.Window, Moved);
             BufferedGraphicsManager.Current.MaximumBuffer = new Size(3840, 2160);   // (kept from picture to picture, not made anew)
             RefreshMotionPreference();
+            Look.RefreshSystemTheme();
             InitCatalog();
             Microsoft.Win32.UserPreferenceChangedEventHandler onPref = (_, _) =>
             {
                 RefreshMotionPreference();
+                Look.RefreshSystemTheme();
+                _airA = -1;
                 try { if (!host.Window.IsDisposed && host.Window.IsHandleCreated) host.Window.BeginInvoke(new Action(() => { if (!host.Window.IsDisposed) _h.Redraw(); })); }
                 catch (InvalidOperationException) { }
             };
@@ -189,6 +192,10 @@ namespace OpenSmash.Launcher
             {
                 _card = "game:" + id[(id.IndexOf(':', 8) + 1)..]; Tap("select"); _h.Redraw(); return true;
             }
+            if (id.StartsWith("fr:catopen:"))
+            {
+                return Click(id);
+            }
             var drawn = id.Split(Mark);   // (also on the words at a row's right end)
             if (!id.StartsWith("fr:") || drawn.Length != 3 || Rows().FirstOrDefault(r => Who(r) == drawn[1] && r.Code == drawn[2]) is not { } row) return false;
             if (_tab == 0 && _screen is "" or "messages") (_screen, _slide) = ("", 0);
@@ -206,6 +213,14 @@ namespace OpenSmash.Launcher
             _pad = _h.FromPad;
             if (e.KeyCode is Keys.Escape or Keys.Back) Leave();
             else if (e.KeyCode is Keys.Up or Keys.Down or Keys.Left or Keys.Right) { _steer = true; Go(e.KeyCode); }
+            else if ((e.KeyCode is Keys.OemOpenBrackets or Keys.OemCloseBrackets || (_pad && e.KeyCode is Keys.PageUp or Keys.PageDown)) && _card.Length == 0 && _screen is "games" or "catalog" or "downloads")
+            {
+                var tabs = new[] { "games", "catalog", "downloads" };
+                int idx = Array.IndexOf(tabs, _screen);
+                bool prev = e.KeyCode is Keys.OemOpenBrackets or Keys.PageUp;
+                string next = tabs[(idx + (prev ? tabs.Length - 1 : 1)) % tabs.Length];
+                Click("fr:gtab:" + next);
+            }
             else if (e.KeyCode is Keys.PageUp or Keys.PageDown or Keys.Home or Keys.End)
             {
                 if (_spots.Count == 0) return;
@@ -215,13 +230,6 @@ namespace OpenSmash.Launcher
                 Tap("move");
                 _h.Redraw();
                 _h.Window.Update();
-            }
-            else if (e.KeyCode is Keys.OemOpenBrackets or Keys.OemCloseBrackets && _card.Length == 0 && _screen is "games" or "catalog" or "downloads")
-            {
-                var tabs = new[] { "games", "catalog", "downloads" };
-                int idx = Array.IndexOf(tabs, _screen);
-                string next = tabs[(idx + (e.KeyCode == Keys.OemOpenBrackets ? tabs.Length - 1 : 1)) % tabs.Length];
-                Click("fr:gtab:" + next);
             }
             else if (e.KeyCode is Keys.Apps or Keys.Delete or Keys.X) Menu(_focus, Cursor.Position);
             else if (e.KeyCode is Keys.Enter or Keys.Space) Click("fr:ok");
@@ -365,6 +373,10 @@ namespace OpenSmash.Launcher
             else if (id.Split(':') is [_, "host" or "rehost" or "vis" or "again", var shown]) Send(id.Split(':')[1] is "vis" ? "visibility" : id.Split(':')[1], note: shown);
             else switch (id)
             {
+                case "fr:theme":
+                    Look.CycleMode();
+                    _airA = -1;
+                    break;
                 case "fr:back": Leave(); break;
                 case "fr:guidesteam": if (_link.View.SteamAsked) goto case "fr:steamfind"; _noSteam = !_noSteam; break;
                 case "fr:add":
@@ -432,7 +444,7 @@ namespace OpenSmash.Launcher
                 case "fr:report": case "fr:chat": case "fr:call": if (row != null) Send(id[3..], name); break;
                 case "fr:decline": if (row != null) _link.Send(new FriendsCommand { Op = "refuse", Name = name, Code = row.Code, Id = row.Ask }); break;
                 case "fr:join": case "fr:invite": case "fr:forget": case "fr:unblock": if (row != null) Send(id[3..], name, code: code.Length > 0 ? code : FriendsCommand.NoCode); break;
-                case "fr:soundtest": case "fr:kartnotes": case "fr:onlinenotes": case "fr:tellgame": case "fr:funny": case "fr:openlobby": case "fr:logs": case "fr:voice": case "fr:reportcopy": case "fr:bugform": case "fr:mine": case "fr:online": case "fr:tray": case "fr:clip": case "fr:paste": case "fr:test": case "fr:discord": case "fr:import": case "fr:ports": case "fr:sound": case "fr:gamechat":
+                case "fr:soundtest": case "fr:kartnotes": case "fr:onlinenotes": case "fr:tellgame": case "fr:funny": case "fr:openlobby": case "fr:logs": case "fr:voice": case "fr:reportcopy": case "fr:bugform": case "fr:mine": case "fr:online": case "fr:tray": case "fr:clip": case "fr:paste": case "fr:test": case "fr:discord": case "fr:import": case "fr:ports": case "fr:sound": case "fr:gamechat": case "fr:groupchat":
                     Send(id[3..]); break;
             }
             _h.Redraw();

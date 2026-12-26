@@ -159,7 +159,7 @@ namespace OpenSmash.Launcher
                 {
                     float at = i / (float)Lights;
                     bool on = _level > at + .001f;
-                    Color c = !on ? Modern.Field : !speaking ? Theme.Dim : at > .85f ? Theme.Accent : at > .7f ? Theme.Warn : Theme.Ready;
+                    Color c = !on ? Modern.Edge : !speaking ? Modern.Mix(Modern.Cyan, Color.White, .35f) : at > .85f ? Theme.Accent : at > .7f ? Theme.Warn : Modern.Cyan;
                     Modern.Fill(e.Graphics, new RectangleF(i * step, 0, step - 3 * S, high), 2 * S, c);
                 }
             };

@@ -732,17 +732,59 @@ namespace OpenSmash.Launcher
         List<string> Reachable() => _engine.View().Friends.Where(f => f.Up).Select(f => f.Name).ToList();
         GameChat Over => _gameChat ??= new GameChat(Reachable, Say, f => (Face(f), View.Root), _engine.Data.ChatLook, _engine.SetChatLook);
 
-        public void OpenChat(string friend)
+        public void OpenChat(string friend) => OpenChatWith(new[] { friend });
+
+        public void OpenGroupChat()
         {
             if (Quiet) return;
-            if (!_chats.TryGetValue(friend, out var w))
+            var picked = PickFriendsForChat(Array.Empty<string>(), "New group chat", "START GROUP CHAT");
+            if (picked is { Count: > 0 }) OpenChatWith(picked);
+        }
+
+        List<string>? PickFriendsForChat(IReadOnlyList<string> exclude, string title = "Add people to chat", string action = "ADD TO CHAT")
+        {
+            var available = View.Friends.Where(f => !exclude.Contains(f.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+            if (available.Count == 0) { Modern.Tell(null, "All of your friends are already in this chat."); return null; }
+            float s = Theme.MonitorScale(Screen.FromPoint(Cursor.Position));
+            using var sheet = new Sheet(title, 400, s);
+            sheet.StartPosition = FormStartPosition.CenterScreen;
+            sheet.Words("Choose one or more friends to include in this conversation.", 13, Modern.MutedInk);
+            var picks = new List<(string Name, SwitchBox Box)>();
+            foreach (var f in available)
             {
-                _chats[friend] = w = new ChatWindow(friend, _engine.Talk, _icon, f => View.Friends.FirstOrDefault(x => x.Name == f) is { } row ? Mood.Line(row) : "", Say, Call, Mute, Cursor.Position) { Face = f => View.Friends.FirstOrDefault(x => x.Name == f) is { } row ? (row.Picture, View.Root, row.Place) : ("", View.Root, 3) };
-                w.FormClosed += (s, e) => { _chats.Remove(w.Friend); w.Dispose(); };
+                var sw = sheet.Add(new SwitchBox((int)(400 * s), s) { Text = f.Name + (f.Place < 3 ? "  \u2022  Online" : "  \u2022  Offline") });
+                picks.Add((f.Name, sw));
+            }
+            List<string>? chosen = null;
+            sheet.Row((action, true, () =>
+            {
+                chosen = picks.Where(p => p.Box.Checked).Select(p => p.Name).ToList();
+                if (chosen.Count == 0) { Modern.Tell(sheet, "Pick at least one friend."); return; }
+                sheet.DialogResult = DialogResult.OK;
+            }), ("CANCEL", false, () => sheet.DialogResult = DialogResult.Cancel));
+            return sheet.ShowDialog() == DialogResult.OK ? chosen : null;
+        }
+
+        void OpenChatWith(IReadOnlyList<string> members)
+        {
+            if (Quiet || members.Count == 0) return;
+            string key = members.Count == 1 ? members[0] : "group:" + string.Join('|', members.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+            if (!_chats.TryGetValue(key, out var w))
+            {
+                _chats[key] = w = new ChatWindow(
+                    members[0], _engine.Talk, _icon,
+                    f => View.Friends.FirstOrDefault(x => x.Name == f) is { } row ? Mood.Line(row) : "",
+                    Say, Call, Mute, Cursor.Position,
+                    existing => PickFriendsForChat(existing),
+                    members)
+                {
+                    Face = f => View.Friends.FirstOrDefault(x => x.Name == f) is { } row ? (row.Picture, View.Root, row.Place) : ("", View.Root, 3)
+                };
+                w.FormClosed += (s, e) => { _chats.Remove(key); w.Dispose(); };
                 w.Show();
             }
             w.TakeKeys();
-            EndCard("chat " + friend);
+            foreach (var m in members) EndCard("chat " + m);
         }
 
         bool? Mute()

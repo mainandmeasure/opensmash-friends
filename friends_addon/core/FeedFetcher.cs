@@ -117,6 +117,37 @@ namespace OpenSmash.FriendsCore
             return m.Success ? m.Groups[1].Value : null;
         }
 
+        static bool IsSafeHttpUrl(string? url, bool allowLoopbackHttp = false)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return false;
+            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return false;
+            if (uri.Scheme == Uri.UriSchemeHttps && !string.IsNullOrEmpty(uri.Host)) return true;
+            return allowLoopbackHttp && uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback;
+        }
+
+        /// <summary>True only for absolute HTTPS URLs with a non-empty host (safe for shell open).</summary>
+        public static bool IsSafeHttpsUrl(string? url) => IsSafeHttpUrl(url, allowLoopbackHttp: false);
+
+        /// <summary>True for absolute HTTPS URLs (or loopback HTTP during tests).</summary>
+        public static bool IsSafeDownloadUrl(string? url, bool allowLoopbackHttp = false) => IsSafeHttpUrl(url, allowLoopbackHttp);
+
+        static readonly HashSet<string> ReservedWinNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+            "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"
+        };
+
+        /// <summary>Produces a guaranteed non-empty, safe single-segment child folder name for Easy Setup.</summary>
+        public static string SafeFolderSlug(string? titleKey, long releaseId)
+        {
+            string raw = NormalizeTitleKey(titleKey ?? "");
+            string clean = Regex.Replace(raw, @"[^a-z0-9-]+", "-").Trim('-');
+            if (clean.Length > 48) clean = clean[..48].TrimEnd('-');
+            if (clean.Length == 0 || ReservedWinNames.Contains(clean))
+                clean = $"game-{Math.Abs(releaseId)}";
+            return clean;
+        }
+
         public static async Task<FeedFetchOutcome> FetchSourceAsync(string url, string kind, string? etag, CancellationToken ct)
         {
             if (!CatalogDb.IsValidKind(kind)) throw new ArgumentException("Unsupported feed kind: " + kind);
@@ -313,7 +344,9 @@ namespace OpenSmash.FriendsCore
                     ? NormalizeTitleKey(repoFallback)
                     : rawKey;
                 if (bareTagTitle && !string.IsNullOrEmpty(repoFallback)) title = repoFallback;
-                string htmlUrl = el.TryGetProperty("html_url", out var urlProp) ? urlProp.GetString() ?? sourceUrl : sourceUrl;
+                string htmlUrl = el.TryGetProperty("html_url", out var urlProp) ? urlProp.GetString() ?? "" : "";
+                if (!IsSafeHttpUrl(htmlUrl, allowLoopbackHttp: true)) htmlUrl = IsSafeHttpUrl(sourceUrl, allowLoopbackHttp: true) ? sourceUrl : "";
+                if (htmlUrl.Length == 0) continue;
                 string? body = el.TryGetProperty("body", out var bodyProp) ? bodyProp.GetString() : null;
                 string? publishedAt = el.TryGetProperty("published_at", out var pubProp) ? pubProp.GetString() : null;
                 string? updatedAt = el.TryGetProperty("updated_at", out var updProp) ? updProp.GetString() : null;
@@ -337,7 +370,7 @@ namespace OpenSmash.FriendsCore
                     });
                     if (string.IsNullOrEmpty(chosen.Url)) chosen = assets.FirstOrDefault(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
                     if (string.IsNullOrEmpty(chosen.Url) && assets.Count > 0) chosen = assets[0];
-                    if (!string.IsNullOrEmpty(chosen.Url))
+                    if (!string.IsNullOrEmpty(chosen.Url) && IsSafeHttpUrl(chosen.Url, allowLoopbackHttp: true))
                     {
                         downloadUrl = chosen.Url;
                         assetDigest = chosen.Digest;
@@ -345,7 +378,7 @@ namespace OpenSmash.FriendsCore
 
                     var imgAsset = assets.FirstOrDefault(a => HasImageExt(a.Name) && (a.Name.Contains("cover", StringComparison.OrdinalIgnoreCase) || a.Name.Contains("boxart", StringComparison.OrdinalIgnoreCase)));
                     if (string.IsNullOrEmpty(imgAsset.Url)) imgAsset = assets.FirstOrDefault(a => HasImageExt(a.Name));
-                    if (!string.IsNullOrEmpty(imgAsset.Url)) coverUrl = imgAsset.Url;
+                    if (!string.IsNullOrEmpty(imgAsset.Url) && IsSafeHttpUrl(imgAsset.Url, allowLoopbackHttp: true)) coverUrl = imgAsset.Url;
                 }
 
                 coverUrl ??= ExtractMarkdownImage(body);
@@ -421,10 +454,15 @@ namespace OpenSmash.FriendsCore
                     cover_url = coverUrl
                 });
 
+                string safeSourceUrl = IsSafeHttpUrl(link, allowLoopbackHttp: true) ? link : (IsSafeHttpUrl(sourceUrl, allowLoopbackHttp: true) ? sourceUrl : "");
+                if (safeSourceUrl.Length == 0) continue;
+                if (!IsSafeHttpUrl(downloadUrl, allowLoopbackHttp: true)) downloadUrl = null;
+                if (!IsSafeHttpUrl(coverUrl, allowLoopbackHttp: true)) coverUrl = null;
+
                 result.Add(new CatalogReleaseInput
                 {
                     SourcePostId = postId,
-                    SourceUrl = link.Length > 0 ? link : sourceUrl,
+                    SourceUrl = safeSourceUrl,
                     Title = title,
                     TitleKey = NormalizeTitleKey(title),
                     Version = version,
@@ -479,10 +517,15 @@ namespace OpenSmash.FriendsCore
                 string? summary = item.TryGetProperty("summary", out var sumProp) ? sumProp.GetString() : null;
                 string? sha256 = ExtractSha256Hint(shaField) ?? ExtractSha256Hint(contentText) ?? ExtractSha256Hint(summary);
 
+                string safeUrl = IsSafeHttpUrl(url, allowLoopbackHttp: true) ? url : (IsSafeHttpUrl(sourceUrl, allowLoopbackHttp: true) ? sourceUrl : "");
+                if (safeUrl.Length == 0) continue;
+                if (!IsSafeHttpUrl(downloadUrl, allowLoopbackHttp: true)) downloadUrl = null;
+                if (!IsSafeHttpUrl(img, allowLoopbackHttp: true)) img = null;
+
                 result.Add(new CatalogReleaseInput
                 {
                     SourcePostId = postId,
-                    SourceUrl = url,
+                    SourceUrl = safeUrl,
                     Title = title,
                     TitleKey = NormalizeTitleKey(title),
                     Version = ver,

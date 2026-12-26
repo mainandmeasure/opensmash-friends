@@ -17,15 +17,18 @@ namespace OpenSmash.Launcher
         string _number = "";   // of the call that the buttons were drawn for
         readonly Func<bool?> _mute;   // turns the microphone off or on, and says which it is now
         readonly Func<IReadOnlyList<string>, List<string>?>? _addPeople;
+        readonly Action<IReadOnlyList<string>>? _openGroup;
         readonly List<string> _members = new();
+        readonly List<(string Peer, ChatLine Line)> _timelineCache = new();
         public bool IsGroup => _members.Count > 1;
+        public IReadOnlyList<string> Members => _members;
         public string DisplayTitle => _members.Count <= 1 ? Friend : _members.Count == 2 ? $"{_members[0]} & {_members[1]}" : $"{_members[0]}, {_members[1]} +{_members.Count - 2}";
         readonly Paper _paper = new();
         readonly Typing _typing = new();
         /// <summary>something is written that was not sent yet</summary>
         public bool Writing => _typing.Text.Length > 0;
         readonly List<(string Id, RectangleF R)> _hits = new();
-        readonly List<(RectangleF R, bool Mine)> _faces = new();   // (drawn after the rest: by another part of Windows)
+        readonly List<(RectangleF R, bool Mine, string Who)> _faces = new();   // (drawn after the rest: by another part of Windows)
         readonly float _s;
         string _hover = "", _down = "";
         bool _picker, _muted;
@@ -33,14 +36,23 @@ namespace OpenSmash.Launcher
         public string Friend { get; private set; }
         /// <summary>a friend's picture, the folder of the fighters' icons, and where they are (0 in a game to 3 offline)</summary>
         public Func<string, (string Picture, string Root, int Place)> Face { get; set; } = _ => ("", "", 1);
-        public void Rename(string name) { if (_members.Count > 0 && _members[0].Equals(Friend, StringComparison.OrdinalIgnoreCase)) _members[0] = name; Friend = name; Text = DisplayTitle + " - OpenSmash chat"; AccessibleName = "Chat with " + DisplayTitle; Invalidate(); }
+        public void Rename(string oldName, string newName)
+        {
+            if (Friend.Equals(oldName, StringComparison.OrdinalIgnoreCase)) Friend = newName;
+            for (int i = 0; i < _members.Count; i++)
+                if (_members[i].Equals(oldName, StringComparison.OrdinalIgnoreCase)) _members[i] = newName;
+            Text = DisplayTitle + " - OpenSmash chat";
+            AccessibleName = "Chat with " + DisplayTitle;
+            Invalidate();
+        }
+        public void Rename(string name) => Rename(Friend, name);
 
         static readonly string[] Quick = { "👋", "GG", "One more?", "Nice!", "😂" };
         static Point? _last;   // (where the player left the last one)
 
-        public ChatWindow(string friend, Talk talk, Icon icon, Func<string, string> state, Action<string, string> say, Action<string, string, string> call, Func<bool?> mute, Point? near, Func<IReadOnlyList<string>, List<string>?>? addPeople = null, IEnumerable<string>? initialMembers = null)
+        public ChatWindow(string friend, Talk talk, Icon icon, Func<string, string> state, Action<string, string> say, Action<string, string, string> call, Func<bool?> mute, Point? near, Func<IReadOnlyList<string>, List<string>?>? addPeople = null, IEnumerable<string>? initialMembers = null, Action<IReadOnlyList<string>>? openGroup = null)
         {
-            Friend = friend; _talk = talk; _state = state; _say = say; _call = call; _mute = mute; _addPeople = addPeople;
+            Friend = friend; _talk = talk; _state = state; _say = say; _call = call; _mute = mute; _addPeople = addPeople; _openGroup = openGroup;
             if (initialMembers != null)
             {
                 foreach (var m in initialMembers) if (!string.IsNullOrWhiteSpace(m) && !_members.Contains(m, StringComparer.OrdinalIgnoreCase)) _members.Add(m);
@@ -176,12 +188,12 @@ namespace OpenSmash.Launcher
             nint dc = g.GetHdc();
             try { _paper.Begin(dc, ClientSize); Draw(); _paper.End(); }
             finally { g.ReleaseHdc(dc); }
-            var (picture, root, place) = Face(Friend);
-            foreach (var (r, head) in _faces)
+            foreach (var (r, head, who) in _faces)
             {
+                var (picture, root, place) = Face(who);
                 using var letter = Theme.Body(r.Width * .5f, true);
                 if (!head) g.SetClip(_list);
-                Avatar.Draw(g, picture, Friend, root, r.X, r.Y, r.Width, place < 3 || !head, head ? Mood.Of(place) : Modern.Edge, letter, c => c);
+                Avatar.Draw(g, picture, who, root, r.X, r.Y, r.Width, place < 3 || !head, head ? Mood.Of(place) : Modern.Edge, letter, c => c);
                 g.ResetClip();
             }
         }
@@ -268,7 +280,7 @@ namespace OpenSmash.Launcher
             _paper.Fill(new RectangleF(0, head, W, 1), Modern.Edge);
             var face = new RectangleF(pad, 14 * s, 46 * s, 46 * s);
             if (place < 2) _paper.Fill(new RectangleF(face.X - 4 * s, face.Y - 4 * s, 54 * s, 54 * s), Thin(Modern.Green, .24f), 27 * s);
-            _faces.Add((face, true));
+            _faces.Add((face, true, Friend));
             float tx = face.Right + 14 * s, tw = W - tx - 98 * s;
             _paper.Text(DisplayTitle, 18 * s, true, Modern.Ink, new RectangleF(tx, 13 * s, tw, 28 * s));
             bool mine = Mine;
@@ -334,18 +346,50 @@ namespace OpenSmash.Launcher
             _hits.Add(("send", go));
         }
 
+        List<(string Peer, ChatLine Line)> BuildTimeline()
+        {
+            _timelineCache.Clear();
+            if (!IsGroup)
+            {
+                foreach (var m in _talk.Chat(Friend)) _timelineCache.Add((Friend, m));
+                return _timelineCache;
+            }
+            var merged = new List<(string Peer, ChatLine Line)>();
+            foreach (var member in _members)
+                foreach (var m in _talk.Chat(member))
+                    merged.Add((member, m));
+            merged.Sort((a, b) =>
+            {
+                int cmp = a.Line.At.CompareTo(b.Line.At);
+                return cmp != 0 ? cmp : a.Line.Born.CompareTo(b.Line.Born);
+            });
+            // Deduplicate identical broadcast outgoing copies sent within 2 seconds across group members
+            foreach (var item in merged)
+            {
+                if (item.Line.Mine && _timelineCache.Count > 0)
+                {
+                    var prev = _timelineCache[^1];
+                    if (prev.Line.Mine && prev.Line.Text == item.Line.Text && Math.Abs((item.Line.At - prev.Line.At).TotalSeconds) <= 2.0 && !item.Line.State.StartsWith("not"))
+                        continue;
+                }
+                _timelineCache.Add(item);
+            }
+            return _timelineCache;
+        }
+
         void Messages(RectangleF area, float pad)
         {
             float s = _s, W = area.Width, head = area.Y, bottom = area.Bottom;
             _list = area;
             _paper.Clip(area);
-            var chat = _talk.Chat(Friend);
+            var chat = BuildTimeline();
             float y = bottom + _scroll, side = 28 * s, wide = W * .70f;
             long now = Environment.TickCount64;
-            if (_talk.Writes(Friend))
+            string? typingWho = _members.FirstOrDefault(m => _talk.Writes(m));
+            if (typingWho != null)
             {
                 y -= 34 * s;
-                _faces.Add((new RectangleF(pad, y + 2 * s, side, side), false));
+                _faces.Add((new RectangleF(pad, y + 2 * s, side, side), false, typingWho));
                 _paper.Fill(new RectangleF(pad + side + 8 * s, y, 58 * s, 32 * s), Modern.Raised, 16 * s);
                 for (int i = 0; i < 3; i++)
                 {
@@ -361,34 +405,40 @@ namespace OpenSmash.Launcher
                 {
                     float glow = Still ? .5f : Wave(4);
                     _paper.Fill(new RectangleF((W - big) / 2 - 10 * s, mid - 10 * s, big + 20 * s, big + 20 * s), Thin(Modern.Cyan, .10f + .08f * glow), 42 * s);
-                    _faces.Add((new RectangleF((W - big) / 2, mid, big, big), false));
+                    _faces.Add((new RectangleF((W - big) / 2, mid, big, big), false, Friend));
                     _paper.Text("Say hi to " + DisplayTitle, 17 * s, true, Modern.Ink, new RectangleF(pad, mid + big + 18 * s, W - 2 * pad, 26 * s), 2);
                     _paper.Text("Messages go straight to their PC and are not saved.", 12.5f * s, false, Modern.MutedInk, new RectangleF(pad, mid + big + 46 * s, W - 2 * pad, 40 * s), 2, true);
                 }
             }
             for (int i = chat.Count - 1; i >= 0; i--)
             {
-                var m = chat[i];
-                // (several in a row from the same one stand close together, with one picture and one time)
-                bool lastOf = i == chat.Count - 1 || chat[i + 1].Mine != m.Mine || (chat[i + 1].At - m.At).TotalMinutes > 5, firstOf = i == 0 || chat[i - 1].Mine != m.Mine || (m.At - chat[i - 1].At).TotalMinutes > 5;
+                var (peer, m) = chat[i];
+                // (several in a row from the same sender stand close together, with one picture and one time)
+                bool sameNext = i < chat.Count - 1 && chat[i + 1].Line.Mine == m.Mine && (m.Mine || chat[i + 1].Peer == peer) && (chat[i + 1].Line.At - m.At).TotalMinutes <= 5;
+                bool samePrev = i > 0 && chat[i - 1].Line.Mine == m.Mine && (m.Mine || chat[i - 1].Peer == peer) && (m.At - chat[i - 1].Line.At).TotalMinutes <= 5;
+                bool lastOf = !sameNext, firstOf = !samePrev;
                 bool bad = m.State.StartsWith("not"), big = OnlyEmoji(m.Text);
+                bool showSender = IsGroup && !m.Mine && firstOf;
                 float px = (big ? 38 : 15) * s, t = Still ? 1 : (now - m.Born) / (float)Slide, come = Ease(t);
                 var size = _paper.Text(m.Text, px, false, Modern.Ink, new RectangleF(0, 0, wide - 28 * s, 4000), wrap: true, draw: false);
-                float bw = Math.Min(wide, size.Width + 28 * s), bhigh = size.Height + (big ? 4 : 16) * s, all = bhigh + (firstOf ? 10 : 3) * s;
+                float bw = Math.Min(wide, size.Width + 28 * s), bhigh = size.Height + (big ? 4 : 16) * s, all = bhigh + (firstOf ? 10 : 3) * s + (showSender ? 16 * s : 0);
                 bool under = lastOf || m.State.Length > 0;
                 if (under) all += 19 * s;
                 float top = y - all * come;   // (the older ones move up as it comes)
-                float at = top + (firstOf ? 10 : 3) * s, x = (m.Mine ? W - pad - bw : pad + side + 8 * s) + (m.Mine ? 1 : -1) * 26 * s * (1 - come);
+                float at = top + (firstOf ? 10 : 3) * s + (showSender ? 16 * s : 0), x = (m.Mine ? W - pad - bw : pad + side + 8 * s) + (m.Mine ? 1 : -1) * 26 * s * (1 - come);
                 if (at < area.Bottom && top + all > head)
                 {
+                    if (showSender)
+                        _paper.Text(peer, 11 * s, true, Thin(Modern.MutedInk, come), new RectangleF(pad + side + 12 * s, at - 16 * s, wide, 15 * s));
                     if (under)
                     {
                         string id = "again:" + i;
                         var word = new RectangleF(pad + side + 12 * s, at + bhigh + 2 * s, W - 2 * pad - side - 16 * s, 16 * s);
-                        _paper.Text(bad ? "Not delivered. Click to send it again" : m.State == "sending" ? "sending" + new string('.', Still ? 3 : 1 + (int)(now / 300 % 3)) : m.At.ToString("HH:mm") + (m.Mine ? "  ✓" : ""), 11 * s, false, Thin(bad ? Mix(Theme.Bad, Color.White, Warm(id)) : Modern.MutedInk, come), word, m.Mine ? 1 : 0);
+                        string statusLabel = bad ? $"Not delivered to {peer}. Click to retry" : m.State == "sending" ? "sending" + new string('.', Still ? 3 : 1 + (int)(now / 300 % 3)) : m.At.ToString("HH:mm") + (m.Mine ? "  ✓" : "");
+                        _paper.Text(statusLabel, 11 * s, false, Thin(bad ? Mix(Theme.Bad, Color.White, Warm(id)) : Modern.MutedInk, come), word, m.Mine ? 1 : 0);
                         if (bad) { var hit = RectangleF.Intersect(new RectangleF(x, at, bw, bhigh + 19 * s), area); _hits.Add((id, hit)); }
                     }
-                    if (!m.Mine && lastOf) _faces.Add((new RectangleF(pad, at + bhigh - side, side, side), false));
+                    if (!m.Mine && lastOf) _faces.Add((new RectangleF(pad, at + bhigh - side, side, side), false, peer));
                     float cx = m.Mine ? x + bw : x, cy = at + bhigh;
                     if (come < 1) _paper.Grow(big ? Math.Max(.05f, Pop(t)) : .86f + .14f * come, cx, cy);
                     if (!big)
@@ -488,11 +538,12 @@ namespace OpenSmash.Launcher
             if (id == "addperson" && _addPeople != null)
             {
                 var added = _addPeople(_members);
-                if (added != null)
+                if (added is { Count: > 0 })
                 {
-                    foreach (var a in added) if (!string.IsNullOrWhiteSpace(a) && !_members.Contains(a, StringComparer.OrdinalIgnoreCase)) _members.Add(a);
-                    Text = DisplayTitle + " - OpenSmash chat";
-                    AccessibleName = "Chat with " + DisplayTitle;
+                    // Open a separate group chat window under its own group key so the 1:1 DM stays strictly isolated
+                    var next = new List<string>(_members);
+                    foreach (var a in added) if (!string.IsNullOrWhiteSpace(a) && !next.Contains(a, StringComparer.OrdinalIgnoreCase)) next.Add(a);
+                    if (_openGroup != null) _openGroup(next);
                 }
             }
             else if (id == "pick") { _picker = !_picker; }
@@ -504,7 +555,17 @@ namespace OpenSmash.Launcher
             else if (id.StartsWith("offer:")) { if (int.Parse(id[6..]) < _typing.Offer.Count) _typing.Take(int.Parse(id[6..])); }
             else if (id.StartsWith("emoji:")) _typing.Add(Emoji.All[int.Parse(id[6..])].Sign);
             else if (id.StartsWith("quick:")) { _goal = 0; SendToAll(Quick[int.Parse(id[6..])]); }
-            else if (id.StartsWith("again:") && int.Parse(id[6..]) is var i && i < _talk.Chat(Friend).Count && _talk.Chat(Friend)[i] is { } line && line.State.StartsWith("not")) { _talk.Drop(Friend, line); _goal = 0; SendToAll(line.Text); }
+            else if (id.StartsWith("again:") && int.TryParse(id.AsSpan(6), out int idx) && idx >= 0 && idx < _timelineCache.Count)
+            {
+                // Retry ONLY to the original failed recipient, never broadcasting a failed 1:1 message to other members
+                var (origPeer, origLine) = _timelineCache[idx];
+                if (origLine.State.StartsWith("not"))
+                {
+                    _talk.Drop(origPeer, origLine);
+                    _goal = 0;
+                    _say(origPeer, origLine.Text);
+                }
+            }
             Go();
         }
 

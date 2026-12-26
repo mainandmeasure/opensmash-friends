@@ -489,6 +489,82 @@ static class GamesTests
                     Check(seedDb.ListCatalog().First(r => r.Id == seededCatalog[0].Id).CoverUrl == @"C:\cache\cover.jpg",
                         "CatalogDb persists local cover path in SQLite for instant offline loads");
                 }
+
+                // QA R1 fixes: safe URL validation, safe folder slug, two-phase ZIP rollback, unique backups, source edit reset, deleted-default persistence
+                Check(FeedFetcher.IsSafeHttpsUrl("https://github.com/org/repo/releases")
+                    && !FeedFetcher.IsSafeHttpsUrl("http://example.com/file.zip")
+                    && !FeedFetcher.IsSafeHttpsUrl("file:///C:/Windows/System32/calc.exe")
+                    && !FeedFetcher.IsSafeHttpsUrl(@"C:\Windows\System32\calc.exe"),
+                    "FeedFetcher.IsSafeHttpsUrl accepts only absolute HTTPS URLs");
+                Check(FeedFetcher.SafeFolderSlug("!!!", 42) == "game-42"
+                    && FeedFetcher.SafeFolderSlug("CON", 7) == "game-7"
+                    && FeedFetcher.SafeFolderSlug("日本語", 9) == "game-9"
+                    && FeedFetcher.SafeFolderSlug("Mario Kart World", 1) == "mario-kart-world",
+                    "FeedFetcher.SafeFolderSlug always yields a safe non-empty child directory name");
+
+                // Two-phase ZIP extraction: valid entry followed by traversal leaves existing live file untouched
+                string liveDir = Path.Combine(box, "livegame");
+                Directory.CreateDirectory(Path.Combine(liveDir, "bin"));
+                Directory.CreateDirectory(Path.Combine(liveDir, "saves"));
+                File.WriteAllText(Path.Combine(liveDir, "bin", "game.exe"), "original-good-exe");
+                File.WriteAllText(Path.Combine(liveDir, "saves", "slot1.sav"), "my-precious-save");
+                string partialEvilZip = Path.Combine(box, "partial-evil.zip");
+                using (var z = System.IO.Compression.ZipFile.Open(partialEvilZip, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    using (var sw = new StreamWriter(z.CreateEntry("bin/game.exe").Open())) sw.Write("corrupted-overwrite");
+                    using (var sw = new StreamWriter(z.CreateEntry("../../escape.txt").Open())) sw.Write("evil");
+                }
+                bool partialBlocked = false;
+                try { CatalogSync.ExtractZipSafe(partialEvilZip, liveDir); } catch (InvalidDataException) { partialBlocked = true; }
+                Check(partialBlocked && File.ReadAllText(Path.Combine(liveDir, "bin", "game.exe")) == "original-good-exe",
+                    "CatalogSync.ExtractZipSafe never partially overwrites live files when a later ZIP entry fails validation");
+
+                // Back-to-back backups within same second never collide or overwrite each other
+                string? bk1 = CatalogSync.BackupUserSaves(liveDir);
+                string? bk2 = CatalogSync.BackupUserSaves(liveDir);
+                Check(bk1 != null && bk2 != null && !string.Equals(bk1, bk2, StringComparison.OrdinalIgnoreCase)
+                    && File.ReadAllText(Path.Combine(bk1, "saves", "slot1.sav")) == "my-precious-save"
+                    && File.ReadAllText(Path.Combine(bk2, "saves", "slot1.sav")) == "my-precious-save",
+                    "CatalogSync.BackupUserSaves creates unique non-overwriting backup directories");
+
+                // UpdateSource clears stale releases & etag when URL changes; UpsertGameRelease updates on sha256/download_url change; deleted default stays deleted
+                var delTarget = seedDb.ListSources().First();
+                int countBeforeDel = seedDb.ListSources().Count;
+                seedDb.DeleteSource(delTarget.Id);
+                seedDb.SeedDefaultsIfEmpty();
+                Check(seedDb.ListSources().Count == countBeforeDel - 1, "CatalogDb does not resurrect user-deleted default sources on restart");
+
+                var editSrc = seedDb.ListSources().First();
+                seedDb.RecordSyncOk(editSrc.Id, "\"etag-old\"", "cursor-old");
+                seedDb.UpsertGameRelease(editSrc.Id, new CatalogReleaseInput
+                {
+                    SourcePostId = "p-upd",
+                    SourceUrl = "https://github.com/a/b/releases/tag/v1",
+                    Title = "Game X",
+                    TitleKey = "game-x",
+                    Version = "v1.0.0",
+                    DownloadUrl = "https://github.com/a/b/releases/download/v1/old.zip",
+                    Sha256 = new string('a', 64),
+                    ModifiedAt = "2026-01-01T00:00:00Z",
+                    RawJson = "{}"
+                });
+                int shaChanged = seedDb.UpsertGameRelease(editSrc.Id, new CatalogReleaseInput
+                {
+                    SourcePostId = "p-upd",
+                    SourceUrl = "https://github.com/a/b/releases/tag/v1",
+                    Title = "Game X",
+                    TitleKey = "game-x",
+                    Version = "v1.0.0",
+                    DownloadUrl = "https://github.com/a/b/releases/download/v1/new.zip",
+                    Sha256 = new string('b', 64),
+                    ModifiedAt = "2026-01-01T00:00:00Z",
+                    RawJson = "{}"
+                });
+                Check(shaChanged == 1, "CatalogDb.UpsertGameRelease updates when download_url or sha256 changes");
+                seedDb.UpdateSource(editSrc.Id, editSrc.Name, "https://api.github.com/repos/other/repo/releases", "github_releases", true);
+                var stAfterEdit = seedDb.GetSyncState(editSrc.Id);
+                Check(stAfterEdit != null && stAfterEdit.Etag == null && stAfterEdit.Cursor == null && !seedDb.ListCatalog().Any(r => r.SourceId == editSrc.Id),
+                    "CatalogDb.UpdateSource clears stale releases and sync_state when source URL changes");
             }
         }
         finally { try { Directory.Delete(box, true); } catch (IOException) { } }

@@ -20,6 +20,7 @@ namespace OpenSmash.Launcher
 {
     sealed partial class FriendsPage
     {
+        readonly object _catalogDbGate = new();
         CatalogDb? _catalogDb;
         List<CatalogReleaseRow> _catalogRows = new();
         List<DownloadHistoryRow> _downloadHistory = new();
@@ -35,13 +36,15 @@ namespace OpenSmash.Launcher
         string _setupRomPath = "", _setupRomSha = "", _setupDest = "";
         bool _setupRomVerifying, _setupController = true, _setupHdPack = true, _setupMinimize = true;
 
-        CatalogDb CatalogStore
+        CatalogDb? TryGetCatalogStore()
         {
-            get
+            lock (_catalogDbGate)
             {
+                if (_disposed) return null;
                 if (_catalogDb != null) return _catalogDb;
-                _catalogDb = CatalogDb.OpenInFolder(FriendsPlace.Folder);
-                _catalogDb.SeedDefaultsIfEmpty();
+                var db = CatalogDb.OpenInFolder(FriendsPlace.Folder);
+                db.SeedDefaultsIfEmpty();
+                _catalogDb = db;
                 return _catalogDb;
             }
         }
@@ -91,8 +94,11 @@ namespace OpenSmash.Launcher
             if (_catalogSyncTimer != null) { _catalogSyncTimer.Stop(); _catalogSyncTimer.Dispose(); _catalogSyncTimer = null; }
             if (_onCatalogUpdated != null) CatalogSync.CatalogUpdated -= _onCatalogUpdated;
             if (_onDownloadProgress != null) CatalogSync.DownloadProgress -= _onDownloadProgress;
-            _catalogDb?.Dispose();
-            _catalogDb = null;
+            lock (_catalogDbGate)
+            {
+                _catalogDb?.Dispose();
+                _catalogDb = null;
+            }
         }
 
         /// <summary>Non-blocking read from local SQLite only (never triggers network I/O or clears visible cards).</summary>
@@ -101,15 +107,15 @@ namespace OpenSmash.Launcher
             if (_disposed) return;
             Task.Run(() =>
             {
-                var db = CatalogStore;
-                return (db.ListCatalog(), db.ListDownloadHistory());
+                var db = TryGetCatalogStore();
+                return db == null ? ((List<CatalogReleaseRow>, List<DownloadHistoryRow>)?)null : (db.ListCatalog(), db.ListDownloadHistory());
             }).ContinueWith(t =>
             {
-                if (_disposed || !t.IsCompletedSuccessfully) return;
+                if (_disposed || !t.IsCompletedSuccessfully || t.Result == null) return;
                 void Apply()
                 {
                     if (_disposed || _h.Window.IsDisposed) return;
-                    (_catalogRows, _downloadHistory) = t.Result;
+                    (_catalogRows, _downloadHistory) = t.Result.Value;
                     _catalogCovers.Clear();
                     _catalogLoaded = true;
                     _h.Redraw();
@@ -122,13 +128,15 @@ namespace OpenSmash.Launcher
         async void TriggerCatalogSync(bool silent = false)
         {
             if (_catalogSyncing) return;
+            var db = TryGetCatalogStore();
+            if (db == null) return;
             _catalogSyncing = true;
             if (!silent) { _note = "Checking custom feeds and updates..."; _h.Redraw(); }
             try
             {
-                var summary = await CatalogSync.SyncAllAsync(CatalogStore);
+                var summary = await CatalogSync.SyncAllAsync(db);
                 if (!silent) LookForGames(true);
-                // Only reload visible Catalog grid when changed_count > 0 (or on manual sync)
+                // Only reload visible Catalog grid when changed_count > 0
                 if (summary.ChangedCount > 0) ReloadCatalogFromSqlite();
                 if (!silent)
                 {
@@ -149,7 +157,9 @@ namespace OpenSmash.Launcher
 
         void OpenManageSources()
         {
-            using var form = new SourcesForm(CatalogStore, _h.Window.DeviceDpi / 96f);
+            var db = TryGetCatalogStore();
+            if (db == null) return;
+            using var form = new SourcesForm(db, _h.Window.DeviceDpi / 96f);
             form.ShowDialog(_h.Window);
             if (form.Changed) ReloadCatalogFromSqlite();
             _h.Redraw();
@@ -402,10 +412,13 @@ namespace OpenSmash.Launcher
                         Fill(g, bBg, x + pad + 8 * _u, y + pad + 8 * _u, bw, 28 * _u, 14 * _u);
                         Words(g, badge, 15, bInk, x + pad + 8 * _u, y + pad + 8 * _u, bw, 28 * _u);
 
-                        // Top-right blue verified badge
-                        float vd = 26 * _u;
-                        Fill(g, Look.Blue, x + pad + artS - vd - 8 * _u, y + pad + 8 * _u, vd, vd, vd / 2);
-                        Glyph(g, "check", x + pad + artS - vd / 2 - 8 * _u, y + pad + 8 * _u + vd / 2, 13 * _u, Color.White);
+                        // Top-right blue verified badge ONLY when release provides an actual SHA-256 digest
+                        if (!string.IsNullOrEmpty(rel.Sha256))
+                        {
+                            float vd = 26 * _u;
+                            Fill(g, Look.Blue, x + pad + artS - vd - 8 * _u, y + pad + 8 * _u, vd, vd, vd / 2);
+                            Glyph(g, "check", x + pad + artS - vd / 2 - 8 * _u, y + pad + 8 * _u + vd / 2, 13 * _u, Color.White);
+                        }
 
                         // Games-first card face: actual game title + clean version/status (recomp/repo details stay inside Details / Easy Setup)
                         Words(g, gameTitle, 20, mark ? Look.Blue : Look.Ink, x + pad + 2 * _u, y + pad + artS + 8 * _u, artS - 4 * _u, 28 * _u, 0);
@@ -530,7 +543,7 @@ namespace OpenSmash.Launcher
                         Lifted(g, X(x0), yy, w * _u, cardH, 14 * _u, 0);
                         Cover(g, ug, X(x0 + 14), yy + 12 * _u, 64 * _u, 10 * _u);
                         Words(g, ug.Name, 22, Look.Ink, X(x0 + 96), yy + 14 * _u, 700 * _u, 30 * _u, 0);
-                        Words(g, $"Update {ug.Version} \u2192 {ug.Newer}  \u2022  Safe Update Verified", 18, Look.Soft, X(x0 + 96), yy + 46 * _u, 760 * _u, 24 * _u, 0, false);
+                        Words(g, $"Update {ug.Version} \u2192 {ug.Newer}  \u2022  Staged Safe Update", 18, Look.Soft, X(x0 + 96), yy + 46 * _u, 760 * _u, 24 * _u, 0, false);
 
                         string uid = "fr:dlapply:" + ug.Id;
                         float ubW = 134 * _u, ubH = 42 * _u, ubX = X(x0 + w - 154), ubY = yy + 23 * _u;
@@ -576,7 +589,9 @@ namespace OpenSmash.Launcher
             _setupRomPath = "";
             _setupRomSha = "";
             _setupRomVerifying = false;
-            _setupDest = Path.Combine(Path.GetDirectoryName(_h.Root) ?? _h.Root, rel.TitleKey);
+            string parentDir = Path.GetDirectoryName(_h.Root) ?? _h.Root;
+            string slug = FeedFetcher.SafeFolderSlug(string.IsNullOrEmpty(rel.TitleKey) ? FeedFetcher.ResolveGameTitle(rel) : rel.TitleKey, rel.Id);
+            _setupDest = Path.Combine(parentDir, slug);
             _card = "setup:" + rel.Id;
         }
 
@@ -609,7 +624,8 @@ namespace OpenSmash.Launcher
             // Left column: cover art + badges + underlying recomp project/repo source + description
             float lx = x + 36 * _u, ly = y + 96 * _u, covS = 310 * _u;
             Cover(g, _setupGame, lx, ly, covS, 16 * _u);
-            Words(g, "\u2713 Verified Recomp   \u26a1 Easy Setup", 19, Look.Blue, lx, ly + covS + 14 * _u, covS, 28 * _u, 0);
+            string leftBadge = !string.IsNullOrEmpty(rel.Sha256) ? "\u2713 Checksum Provided   \u26a1 Easy Setup" : "\u26a1 Easy Setup  \u2022  GitHub Source";
+            Words(g, leftBadge, 18, Look.Blue, lx, ly + covS + 14 * _u, covS, 28 * _u, 0);
             Words(g, $"Source: {repoSlug}", 17, Look.Ink, lx, ly + covS + 44 * _u, covS, 24 * _u, 0, false);
             Words(g, $"Build: {rel.Title} ({rel.Version ?? "Latest"})", 16, Look.Soft, lx, ly + covS + 70 * _u, covS, 24 * _u, 0, false);
             Words(g, "Bring your own legal dump; no game files included.", 16, Look.Soft, lx, ly + covS + 98 * _u, covS, 38 * _u, 0, false);
@@ -627,11 +643,11 @@ namespace OpenSmash.Launcher
             _rounds["fr:setuprom"] = 10 * _u;
             Place("fr:setuprom", rx + rw - brW, inY, brW, inH);
 
-            // Hash verification pill
+            // Local SHA-256 digest pill (honest: reports computed digest without falsely claiming verification against an unknown reference)
             float pillY = inY + 54 * _u;
-            string hashTxt = _setupRomVerifying ? "Computing SHA-256..." : _setupRomSha.Length > 0 ? $"\u2713 Hash Verified \u2022 SHA-256 {_setupRomSha[..12]}..." : "SHA-256 will be verified automatically before setup";
-            Fill(g, _setupRomSha.Length > 0 ? Look.BadgeGreenBg : Look.SurfaceAlt, rx, pillY, rw, 34 * _u, 10 * _u);
-            Words(g, hashTxt, 17, _setupRomSha.Length > 0 ? Look.Green : Look.Soft, rx + 14 * _u, pillY, rw - 28 * _u, 34 * _u, 0);
+            string hashTxt = _setupRomVerifying ? "Computing local SHA-256..." : _setupRomSha.Length > 0 ? $"SHA-256 computed \u2022 {_setupRomSha[..12]}... (saved to setup options)" : "Select a dump to compute its local SHA-256 digest";
+            Fill(g, _setupRomSha.Length > 0 ? Look.BadgeCyanBg : Look.SurfaceAlt, rx, pillY, rw, 34 * _u, 10 * _u);
+            Words(g, hashTxt, 17, _setupRomSha.Length > 0 ? Look.Blue : Look.Soft, rx + 14 * _u, pillY, rw - 28 * _u, 34 * _u, 0);
 
             // Destination
             float dstY = pillY + 48 * _u;
@@ -774,6 +790,21 @@ namespace OpenSmash.Launcher
             return false;
         }
 
+        static void OpenSafeHttpsUrl(string? url, ref string note, string okNote)
+        {
+            if (!FeedFetcher.IsSafeHttpsUrl(url))
+            {
+                note = "Blocked unsafe or non-HTTPS release URL.";
+                return;
+            }
+            try
+            {
+                Process.Start(new ProcessStartInfo(url!) { UseShellExecute = true })?.Dispose();
+                if (okNote.Length > 0) note = okNote;
+            }
+            catch (System.ComponentModel.Win32Exception) { note = "Could not open release page."; }
+        }
+
         async void StartSafeUpdateForGame(GameEntry game)
         {
             if (game.Id == "smash")
@@ -782,45 +813,76 @@ namespace OpenSmash.Launcher
                 else _note = _link.View.KeepWhy.Length > 0 ? _link.View.KeepWhy : "Waiting for verification with Friends";
                 return;
             }
-            string tkey = FeedFetcher.NormalizeTitleKey(game.Name);
-            var rel = _catalogRows.FirstOrDefault(r => r.TitleKey == tkey && !string.IsNullOrEmpty(r.DownloadUrl));
-            if (rel?.DownloadUrl is { Length: > 0 } dlUrl && dlUrl.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            string repo = Updates.RepoOf(game);
+            if (repo.Length == 0)
+            {
+                _note = $"No verified source repository configured for {game.Name}.";
+                return;
+            }
+            // Bind automatic executable replacement strictly to the game's verified GitHub repo AND a provided SHA-256 digest
+            var rel = _catalogRows.FirstOrDefault(r =>
+                r.SourceKind == "github_releases"
+                && string.Equals(FeedFetcher.RepoSlugFromUrl(r.SourceUrl), repo, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrEmpty(r.Sha256)
+                && FeedFetcher.IsSafeHttpsUrl(r.DownloadUrl)
+                && r.DownloadUrl!.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
+            if (rel?.DownloadUrl is { Length: > 0 } dlUrl)
             {
                 try
                 {
-                    await CatalogSync.ApplyGameUpdateAsync(CatalogStore, game.Id, game.Name, game.Cover, dlUrl, rel.Sha256, game.Folder);
-                    _note = $"{game.Name} updated safely (saves backed up to .backups).";
+                    await CatalogSync.ApplyGameUpdateAsync(TryGetCatalogStore(), game.Id, game.Name, game.Cover, dlUrl, rel.Sha256, game.Folder);
+                    _note = $"{game.Name} updated & hash verified (saves backed up to .backups).";
                     LookForGames(true);
                 }
                 catch (Exception ex) { _note = $"Update failed for {game.Name}: {ex.Message}"; }
             }
             else
             {
-                string repo = Updates.RepoOf(game);
-                if (repo.Length > 0)
-                {
-                    try { Process.Start(new ProcessStartInfo("https://github.com/" + repo + "/releases/latest") { UseShellExecute = true })?.Dispose(); }
-                    catch (System.ComponentModel.Win32Exception) { _note = "Your browser did not open"; }
-                }
+                OpenSafeHttpsUrl("https://github.com/" + repo + "/releases/latest", ref _note, $"Opened verified release page for {game.Name}.");
             }
         }
 
         async void StartEasySetupDownload(CatalogReleaseRow rel)
         {
-            if (!string.IsNullOrEmpty(rel.DownloadUrl) && rel.DownloadUrl.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            string gameTitle = FeedFetcher.ResolveGameTitle(rel);
+            string parentDir = Path.GetFullPath(Path.GetDirectoryName(_h.Root) ?? _h.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string dest = string.IsNullOrWhiteSpace(_setupDest) ? "" : Path.GetFullPath(_setupDest).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string slug = FeedFetcher.SafeFolderSlug(string.IsNullOrEmpty(rel.TitleKey) ? gameTitle : rel.TitleKey, rel.Id);
+            if (dest.Length == 0 || string.Equals(dest, parentDir, StringComparison.OrdinalIgnoreCase) || string.Equals(dest, Path.GetPathRoot(dest)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                dest = Path.Combine(parentDir, slug);
+
+            string romPath = _setupRomPath, romSha = _setupRomSha;
+            bool ctrl = _setupController, hdPack = _setupHdPack;
+
+            if (FeedFetcher.IsSafeHttpsUrl(rel.DownloadUrl) && rel.DownloadUrl!.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
                 try
                 {
-                    await CatalogSync.ApplyGameUpdateAsync(CatalogStore, rel.TitleKey, rel.Title, _setupGame?.Cover ?? "", rel.DownloadUrl, rel.Sha256, _setupDest);
-                    _note = $"{rel.Title} installed & verified.";
+                    await CatalogSync.ApplyGameUpdateAsync(TryGetCatalogStore(), slug, gameTitle, _setupGame?.Cover ?? "", rel.DownloadUrl, rel.Sha256, dest);
+                    // Persist user's Easy Setup configuration & ROM reference into the installed child folder
+                    string cfgPath = Path.Combine(dest, "osf-setup.json");
+                    string cfgJson = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        game = gameTitle,
+                        source_url = rel.SourceUrl,
+                        version = rel.Version,
+                        rom_path = romPath,
+                        rom_sha256 = romSha,
+                        controller_support = ctrl,
+                        hd_asset_pack = hdPack,
+                        configured_at = DateTime.UtcNow.ToString("O")
+                    }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+                    await Task.Run(() => File.WriteAllText(cfgPath, cfgJson));
+                    _note = !string.IsNullOrEmpty(rel.Sha256)
+                        ? $"{gameTitle} installed & hash verified."
+                        : $"{gameTitle} installed (no upstream SHA-256 published).";
                     LookForGames(true);
                 }
                 catch (Exception ex) { _note = $"Setup failed: {ex.Message}"; }
             }
-            else if (!string.IsNullOrEmpty(rel.SourceUrl))
+            else
             {
-                try { Process.Start(new ProcessStartInfo(rel.SourceUrl) { UseShellExecute = true })?.Dispose(); _note = "Opened release page. Run Sync Now after installing."; }
-                catch (System.ComponentModel.Win32Exception) { _note = "Could not open release page."; }
+                OpenSafeHttpsUrl(rel.SourceUrl, ref _note, "Opened release page. Run Sync Now after installing.");
             }
         }
 

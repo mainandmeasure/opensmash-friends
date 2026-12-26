@@ -407,11 +407,11 @@ namespace OpenSmash.Launcher
                     {
                         var row = _catalogRows.FirstOrDefault(r => r.Id == relId);
                         if (row != null) row.CoverUrl = found;
-                        _ = Task.Run(() => { try { CatalogStore.UpdateCoverPath(relId, found); } catch { } });
+                        _ = Task.Run(() => { try { TryGetCatalogStore()?.UpdateCoverPath(relId, found); } catch { } });
                     }
                     else if (normTitle.Length > 0)
                     {
-                        _ = Task.Run(() => { try { CatalogStore.UpdateCoverPathByTitleKey(normTitle, found); } catch { } });
+                        _ = Task.Run(() => { try { TryGetCatalogStore()?.UpdateCoverPathByTitleKey(normTitle, found); } catch { } });
                     }
                     _h.Redraw();
                 }

@@ -39,7 +39,7 @@ namespace OpenSmash.FriendsCore
 
     public static class CatalogSync
     {
-        static readonly HttpClient DownloadHttp = new(new HttpClientHandler { AllowAutoRedirect = true, UseCookies = false })
+        static readonly HttpClient DownloadHttp = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         {
             Timeout = TimeSpan.FromMinutes(5)
         };
@@ -48,6 +48,7 @@ namespace OpenSmash.FriendsCore
         public static event Action<DownloadProgressInfo>? DownloadProgress;
 
         static readonly ConcurrentDictionary<string, DownloadProgressInfo> ActiveTasks = new(StringComparer.OrdinalIgnoreCase);
+        static readonly ConcurrentDictionary<string, DownloadProgressInfo> ActiveByDir = new(StringComparer.OrdinalIgnoreCase);
 
         public static IReadOnlyList<DownloadProgressInfo> SnapshotDownloads() =>
             ActiveTasks.Values.Where(d => !d.Done && d.Error.Length == 0).OrderBy(d => d.Title).ToList();
@@ -143,25 +144,53 @@ namespace OpenSmash.FriendsCore
         static readonly HashSet<string> SaveDirs = new(StringComparer.OrdinalIgnoreCase) { "saves", "save", "userdata", "profiles" };
         static readonly HashSet<string> SaveExts = new(StringComparer.OrdinalIgnoreCase) { ".sav", ".srm", ".eep", ".fla", ".dat" };
 
-        /// <summary>Backs up existing user saves from gameDir into &lt;gameDir&gt;\.backups\&lt;timestamp&gt;\ before extraction.</summary>
+        static bool IsReparsePoint(string path) =>
+            (File.Exists(path) || Directory.Exists(path)) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+
+        static bool HasReparsePointUnder(string rootDir, string targetPath)
+        {
+            string fullRoot = Path.GetFullPath(rootDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (IsReparsePoint(fullRoot)) return true;
+            string? cur = Path.GetFullPath(targetPath);
+            while (!string.IsNullOrEmpty(cur) && cur.Length >= fullRoot.Length)
+            {
+                if (IsReparsePoint(cur)) return true;
+                if (string.Equals(cur, fullRoot, StringComparison.OrdinalIgnoreCase)) break;
+                cur = Path.GetDirectoryName(cur);
+            }
+            return false;
+        }
+
+        static bool IsProtectedUserPath(string relPath)
+        {
+            string[] segs = relPath.Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            if (segs.Length == 0) return false;
+            if (segs[0].Equals(".backups", StringComparison.OrdinalIgnoreCase) || SaveDirs.Contains(segs[0])) return true;
+            return SaveExts.Contains(Path.GetExtension(segs[^1]));
+        }
+
+        /// <summary>Backs up existing user saves from gameDir into &lt;gameDir&gt;\.backups\&lt;unique-stamp&gt;\ before extraction. Skips reparse points.</summary>
         public static string? BackupUserSaves(string gameDir)
         {
-            if (!Directory.Exists(gameDir)) return null;
+            if (!Directory.Exists(gameDir) || IsReparsePoint(gameDir)) return null;
             var targets = new List<string>();
             foreach (string d in Directory.EnumerateDirectories(gameDir))
             {
+                if (IsReparsePoint(d)) continue;
                 string name = Path.GetFileName(d);
                 if (name.Equals(".backups", StringComparison.OrdinalIgnoreCase)) continue;
                 if (SaveDirs.Contains(name)) targets.Add(d);
             }
             foreach (string f in Directory.EnumerateFiles(gameDir))
             {
+                if (IsReparsePoint(f)) continue;
                 if (SaveExts.Contains(Path.GetExtension(f))) targets.Add(f);
             }
             if (targets.Count == 0) return null;
 
-            string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
+            string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff") + "-" + Guid.NewGuid().ToString("N")[..6];
             string backupDir = Path.Combine(gameDir, ".backups", stamp);
+            if (Directory.Exists(backupDir)) throw new IOException("Backup directory already exists: " + backupDir);
             Directory.CreateDirectory(backupDir);
             foreach (string src in targets)
             {
@@ -173,43 +202,129 @@ namespace OpenSmash.FriendsCore
 
         static void CopyRecursive(string src, string dest)
         {
+            if (IsReparsePoint(src)) return;   // never traverse symlinks or directory junctions
             if (Directory.Exists(src))
             {
                 Directory.CreateDirectory(dest);
                 foreach (string d in Directory.EnumerateDirectories(src)) CopyRecursive(d, Path.Combine(dest, Path.GetFileName(d)));
-                foreach (string f in Directory.EnumerateFiles(src)) File.Copy(f, Path.Combine(dest, Path.GetFileName(f)), true);
+                foreach (string f in Directory.EnumerateFiles(src))
+                {
+                    if (IsReparsePoint(f)) continue;
+                    File.Copy(f, Path.Combine(dest, Path.GetFileName(f)), overwrite: false);
+                }
             }
             else
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                File.Copy(src, dest, true);
+                File.Copy(src, dest, overwrite: false);
             }
         }
 
-        /// <summary>Safely extracts a ZIP archive into targetDir, blocking zip-slip traversal and symlink entries.</summary>
-        public static void ExtractZipSafe(string archivePath, string targetDir)
+        /// <summary>
+        /// Two-phase safe ZIP extraction: validates and extracts the ENTIRE archive into an isolated staging dir first,
+        /// blocks zip-slip traversal, symlinks, reparse points in targetDir, and overwrites of user save/backup paths,
+        /// then publishes into targetDir with rollback on error or cancellation.
+        /// </summary>
+        public static void ExtractZipSafe(string archivePath, string targetDir, CancellationToken ct = default)
         {
+            if (Directory.Exists(targetDir) && IsReparsePoint(targetDir))
+                throw new InvalidDataException("Refused reparse-point destination directory: " + targetDir);
             Directory.CreateDirectory(targetDir);
-            string fullRoot = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-            using var zip = ZipFile.OpenRead(archivePath);
-            foreach (var entry in zip.Entries)
-            {
-                if (entry.FullName.Length == 0) continue;
-                if ((entry.ExternalAttributes >> 16 & 0xF000) == 0xA000)
-                    throw new InvalidDataException("Refused symlink entry in archive: " + entry.FullName);
-                string destPath = Path.GetFullPath(Path.Combine(fullRoot, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
-                if (!destPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("Refused path traversal entry in archive: " + entry.FullName);
 
-                if (entry.FullName.EndsWith("/") || entry.FullName.EndsWith("\\"))
+            string stageExtract = Path.Combine(Path.GetTempPath(), "osf-extract-" + Guid.NewGuid().ToString("N")[..10]);
+            string stageRollback = Path.Combine(Path.GetTempPath(), "osf-rollback-" + Guid.NewGuid().ToString("N")[..10]);
+            var stagedFiles = new List<(string RelPath, string StagedFile)>();
+            var replacedBackups = new List<(string DestFile, string BackupFile)>();
+            var createdFiles = new List<string>();
+
+            try
+            {
+                Directory.CreateDirectory(stageExtract);
+                string stageRoot = Path.GetFullPath(stageExtract).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string targetRoot = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+                // Phase 1: Validate & extract every entry into isolated stageExtract (zero writes to targetDir yet)
+                using (var zip = ZipFile.OpenRead(archivePath))
                 {
-                    Directory.CreateDirectory(destPath);
+                    foreach (var entry in zip.Entries)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (entry.FullName.Length == 0) continue;
+                        if ((entry.ExternalAttributes >> 16 & 0xF000) == 0xA000)
+                            throw new InvalidDataException("Refused symlink entry in archive: " + entry.FullName);
+
+                        string rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                        string stagedPath = Path.GetFullPath(Path.Combine(stageRoot, rel));
+                        if (!stagedPath.StartsWith(stageRoot, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Refused path traversal entry in archive: " + entry.FullName);
+
+                        string targetPath = Path.GetFullPath(Path.Combine(targetRoot, rel));
+                        if (!targetPath.StartsWith(targetRoot, StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("Refused path traversal entry in archive: " + entry.FullName);
+
+                        if (IsProtectedUserPath(entry.FullName)) continue;   // protect user saves & .backups
+
+                        if (entry.FullName.EndsWith("/") || entry.FullName.EndsWith("\\"))
+                        {
+                            Directory.CreateDirectory(stagedPath);
+                        }
+                        else
+                        {
+                            Directory.CreateDirectory(Path.GetDirectoryName(stagedPath)!);
+                            entry.ExtractToFile(stagedPath, overwrite: true);
+                            stagedFiles.Add((rel, stagedPath));
+                        }
+                    }
                 }
-                else
+
+                // Pre-flight reparse-point check across all destination paths before mutating targetDir
+                foreach (var (rel, _) in stagedFiles)
                 {
+                    ct.ThrowIfCancellationRequested();
+                    string destPath = Path.GetFullPath(Path.Combine(targetRoot, rel));
+                    if (HasReparsePointUnder(targetDir, destPath))
+                        throw new InvalidDataException("Refused reparse-point target path: " + rel);
+                }
+
+                // Phase 2: Publish staged files into targetDir with rollback tracking
+                Directory.CreateDirectory(stageRollback);
+                int idx = 0;
+                foreach (var (rel, stagedFile) in stagedFiles)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string destPath = Path.GetFullPath(Path.Combine(targetRoot, rel));
                     Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
-                    entry.ExtractToFile(destPath, overwrite: true);
+                    if (File.Exists(destPath))
+                    {
+                        string rbFile = Path.Combine(stageRollback, $"{idx++}.bak");
+                        File.Copy(destPath, rbFile, overwrite: true);
+                        replacedBackups.Add((destPath, rbFile));
+                    }
+                    else
+                    {
+                        createdFiles.Add(destPath);
+                    }
+                    File.Copy(stagedFile, destPath, overwrite: true);
                 }
+            }
+            catch
+            {
+                // Roll back partial publication so targetDir is left clean
+                foreach (string created in createdFiles)
+                {
+                    try { if (File.Exists(created)) File.Delete(created); } catch { }
+                }
+                for (int i = replacedBackups.Count - 1; i >= 0; i--)
+                {
+                    var (destFile, backupFile) = replacedBackups[i];
+                    try { if (File.Exists(backupFile)) File.Copy(backupFile, destFile, overwrite: true); } catch { }
+                }
+                throw;
+            }
+            finally
+            {
+                try { if (Directory.Exists(stageExtract)) Directory.Delete(stageExtract, true); } catch { }
+                try { if (Directory.Exists(stageRollback)) Directory.Delete(stageRollback, true); } catch { }
             }
         }
 
@@ -219,9 +334,34 @@ namespace OpenSmash.FriendsCore
         static string FormatEta(long secs) =>
             secs >= 60 ? $"{secs / 60}m {secs % 60}s remaining" : $"{Math.Max(0, secs)}s remaining";
 
+        static async Task<HttpResponseMessage> SendValidatedDownloadAsync(string startUrl, CancellationToken ct)
+        {
+            string current = startUrl;
+            for (int hop = 0; hop <= 5; hop++)
+            {
+                if (!FeedFetcher.IsSafeDownloadUrl(current, allowLoopbackHttp: false))
+                    throw new InvalidOperationException("Download URL must use HTTPS.");
+                using var req = new HttpRequestMessage(HttpMethod.Get, current);
+                req.Headers.UserAgent.ParseAdd(FeedFetcher.UserAgent);
+                var resp = await DownloadHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                int code = (int)resp.StatusCode;
+                if (code is >= 301 and <= 308 && resp.Headers.Location is { } loc)
+                {
+                    Uri next = loc.IsAbsoluteUri ? loc : new Uri(new Uri(current), loc);
+                    resp.Dispose();
+                    current = next.AbsoluteUri;
+                    continue;
+                }
+                resp.EnsureSuccessStatusCode();
+                return resp;
+            }
+            throw new HttpRequestException("Too many redirects while downloading update.");
+        }
+
         /// <summary>
         /// Stages download to temp dir, verifies SHA-256 when provided, backs up saves to .backups,
-        /// extracts safely into gameDir, records history in SQLite, and emits throttled DownloadProgress events.
+        /// extracts safely into gameDir (with two-phase rollback & reparse-point checks), records history in SQLite,
+        /// and emits throttled DownloadProgress events. Enforces one concurrent operation per game and per destination folder.
         /// </summary>
         public static async Task<string?> ApplyGameUpdateAsync(
             CatalogDb? db,
@@ -233,6 +373,14 @@ namespace OpenSmash.FriendsCore
             string gameDir,
             CancellationToken externalCt = default)
         {
+            if (!FeedFetcher.IsSafeDownloadUrl(downloadUrl, allowLoopbackHttp: false))
+                throw new InvalidOperationException("Download URL must use HTTPS.");
+            if (string.IsNullOrWhiteSpace(gameDir))
+                throw new ArgumentException("Destination directory is required.", nameof(gameDir));
+            string canonicalDir = Path.GetFullPath(gameDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (string.Equals(canonicalDir, Path.GetPathRoot(canonicalDir)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Refused to install directly into drive root.");
+
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
             var state = new DownloadProgressInfo
             {
@@ -243,10 +391,16 @@ namespace OpenSmash.FriendsCore
                 Speed = "0 KB/s",
                 Eta = "Starting...",
                 Stage = "Downloading Native PC Executable",
-                SafeUpdate = true,
+                SafeUpdate = !string.IsNullOrWhiteSpace(expectedSha256),
                 Cts = cts
             };
-            ActiveTasks[gameId] = state;
+            if (!ActiveTasks.TryAdd(gameId, state))
+                throw new InvalidOperationException($"An update or setup for {title} is already in progress.");
+            if (!ActiveByDir.TryAdd(canonicalDir, state))
+            {
+                ActiveTasks.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(gameId, state));
+                throw new InvalidOperationException($"Another installation is already writing to {canonicalDir}.");
+            }
             DownloadProgress?.Invoke(state);
 
             string stageDir = Path.Combine(Path.GetTempPath(), "osf-stage-" + Guid.NewGuid().ToString("N")[..10]);
@@ -254,10 +408,7 @@ namespace OpenSmash.FriendsCore
             try
             {
                 Directory.CreateDirectory(stageDir);
-                using var req = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
-                req.Headers.UserAgent.ParseAdd(FeedFetcher.UserAgent);
-                using var resp = await DownloadHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false);
-                resp.EnsureSuccessStatusCode();
+                using var resp = await SendValidatedDownloadAsync(downloadUrl, cts.Token).ConfigureAwait(false);
 
                 long total = resp.Content.Headers.ContentLength ?? 0;
                 long downloaded = 0;
@@ -305,21 +456,23 @@ namespace OpenSmash.FriendsCore
 
                 string? backup = await Task.Run(() =>
                 {
-                    string? bk = BackupUserSaves(gameDir);
-                    ExtractZipSafe(stagedArchive, gameDir);
+                    cts.Token.ThrowIfCancellationRequested();
+                    string? bk = BackupUserSaves(canonicalDir);
+                    ExtractZipSafe(stagedArchive, canonicalDir, cts.Token);
                     return bk;
                 }, cts.Token).ConfigureAwait(false);
 
                 state.Percent = 100;
-                state.Stage = "Installed & Verified";
+                state.Stage = state.HashVerified ? "Installed & Hash Verified" : "Installed";
                 state.Eta = "Done";
                 state.Done = true;
                 DownloadProgress?.Invoke(state);
-                ActiveTasks.TryRemove(gameId, out _);
+                ActiveTasks.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(gameId, state));
+                ActiveByDir.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(canonicalDir, state));
 
                 if (db != null)
                 {
-                    await Task.Run(() => db.AddDownloadHistory(gameId, title, state.HashVerified ? "Installed & Verified" : "Installed"), CancellationToken.None).ConfigureAwait(false);
+                    await Task.Run(() => db.AddDownloadHistory(gameId, title, state.HashVerified ? "Installed & Hash Verified" : "Installed"), CancellationToken.None).ConfigureAwait(false);
                     CatalogUpdated?.Invoke(1);
                 }
                 return backup;
@@ -329,7 +482,8 @@ namespace OpenSmash.FriendsCore
                 state.Error = ex.Message;
                 state.Done = true;
                 DownloadProgress?.Invoke(state);
-                ActiveTasks.TryRemove(gameId, out _);
+                ActiveTasks.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(gameId, state));
+                ActiveByDir.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(canonicalDir, state));
                 throw;
             }
             finally

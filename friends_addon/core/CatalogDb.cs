@@ -150,7 +150,12 @@ namespace OpenSmash.FriendsCore
                 throw new InvalidOperationException(msg);
             }
             sqlite3_busy_timeout(_db, 5000);
-            InitSchema();
+            try { InitSchema(); }
+            catch
+            {
+                if (_db != 0) { sqlite3_close_v2(_db); _db = 0; }
+                throw;
+            }
         }
 
         public static CatalogDb OpenInFolder(string folder) => new(Path.Combine(folder, "catalog.sqlite3"));
@@ -267,8 +272,27 @@ namespace OpenSmash.FriendsCore
                         status          TEXT NOT NULL,
                         completed_at    TEXT NOT NULL
                     );
+
+                    CREATE TABLE IF NOT EXISTS catalog_meta (
+                        key             TEXT PRIMARY KEY,
+                        value           TEXT NOT NULL
+                    );
                 ");
             }
+        }
+
+        string? GetMetaLocked(string key)
+        {
+            nint stmt = Prepare("SELECT value FROM catalog_meta WHERE key = ?1");
+            try { Bind(stmt, 1, key); return sqlite3_step(stmt) == SQLITE_ROW ? ColStr(stmt, 0) : null; }
+            finally { sqlite3_finalize(stmt); }
+        }
+
+        void SetMetaLocked(string key, string value)
+        {
+            nint stmt = Prepare("INSERT INTO catalog_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value");
+            try { Bind(stmt, 1, key); Bind(stmt, 2, value); sqlite3_step(stmt); }
+            finally { sqlite3_finalize(stmt); }
         }
 
         public static readonly (string GameTitle, string Repo, string Note)[] DefaultCatalogSources =
@@ -304,6 +328,9 @@ namespace OpenSmash.FriendsCore
                 // Repair legacy broken Kirby Air Riders URL (gooner-team/kar-recomp -> 404) & raw codename source names in existing DBs
                 RepairLegacySourcesLocked();
 
+                // Seed defaults only on initial database creation or one-time v2 catalog expansion so user-deleted defaults stay deleted
+                if (GetMetaLocked("defaults_seeded_v2") == "1") return;
+
                 var existingUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 nint urlStmt = Prepare("SELECT url FROM custom_source");
                 try { while (sqlite3_step(urlStmt) == SQLITE_ROW) if (ColStr(urlStmt, 0) is { Length: > 0 } u) existingUrls.Add(u); }
@@ -331,6 +358,7 @@ namespace OpenSmash.FriendsCore
                         RawJson = $"{{\"repo\":\"{repo}\",\"why\":\"{note.Replace("\"", "\\\"")}\",\"seeded\":true}}"
                     });
                 }
+                SetMetaLocked("defaults_seeded_v2", "1");
             }
         }
 
@@ -498,20 +526,44 @@ namespace OpenSmash.FriendsCore
             lock (_gate)
             {
                 if (_disposed) return null;
+                var prev = GetSourceLocked(id);
+                if (prev == null) return null;
+                string cleanUrl = url.Trim();
+                bool identityChanged = !string.Equals(prev.Url, cleanUrl, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(prev.Kind, kind, StringComparison.OrdinalIgnoreCase);
+
                 string now = DateTime.UtcNow.ToString("O");
-                nint stmt = Prepare("UPDATE custom_source SET name = ?1, url = ?2, kind = ?3, enabled = ?4, updated_at = ?5 WHERE id = ?6");
+                Exec("BEGIN IMMEDIATE;");
                 try
                 {
-                    Bind(stmt, 1, name.Trim());
-                    Bind(stmt, 2, url.Trim());
-                    Bind(stmt, 3, kind);
-                    Bind(stmt, 4, enabled ? 1 : 0);
-                    Bind(stmt, 5, now);
-                    Bind(stmt, 6, id);
-                    int rc = sqlite3_step(stmt);
-                    if (rc != SQLITE_DONE) throw new InvalidOperationException($"UpdateSource failed ({rc}): {ErrMsg()}");
+                    nint stmt = Prepare("UPDATE custom_source SET name = ?1, url = ?2, kind = ?3, enabled = ?4, updated_at = ?5 WHERE id = ?6");
+                    try
+                    {
+                        Bind(stmt, 1, name.Trim());
+                        Bind(stmt, 2, cleanUrl);
+                        Bind(stmt, 3, kind);
+                        Bind(stmt, 4, enabled ? 1 : 0);
+                        Bind(stmt, 5, now);
+                        Bind(stmt, 6, id);
+                        int rc = sqlite3_step(stmt);
+                        if (rc != SQLITE_DONE) throw new InvalidOperationException($"UpdateSource failed ({rc}): {ErrMsg()}");
+                    }
+                    finally { sqlite3_finalize(stmt); }
+
+                    if (identityChanged)
+                    {
+                        nint delRel = Prepare("DELETE FROM game_release WHERE source_id = ?1");
+                        try { Bind(delRel, 1, id); sqlite3_step(delRel); } finally { sqlite3_finalize(delRel); }
+                        nint rstSync = Prepare("UPDATE sync_state SET last_ok_at = NULL, last_error = NULL, etag = NULL, cursor = NULL WHERE source_id = ?1");
+                        try { Bind(rstSync, 1, id); sqlite3_step(rstSync); } finally { sqlite3_finalize(rstSync); }
+                    }
+                    Exec("COMMIT;");
                 }
-                finally { sqlite3_finalize(stmt); }
+                catch
+                {
+                    try { Exec("ROLLBACK;"); } catch { }
+                    throw;
+                }
                 return GetSourceLocked(id);
             }
         }
@@ -647,7 +699,11 @@ namespace OpenSmash.FriendsCore
                     cover_url    = COALESCE(excluded.cover_url, game_release.cover_url),
                     raw_json     = excluded.raw_json
                 WHERE COALESCE(game_release.modified_at, '') != COALESCE(excluded.modified_at, '')
-                   OR COALESCE(game_release.version, '') != COALESCE(excluded.version, '')");
+                   OR COALESCE(game_release.version, '') != COALESCE(excluded.version, '')
+                   OR COALESCE(game_release.download_url, '') != COALESCE(excluded.download_url, '')
+                   OR COALESCE(game_release.sha256, '') != COALESCE(excluded.sha256, '')
+                   OR COALESCE(game_release.source_url, '') != COALESCE(excluded.source_url, '')
+                   OR COALESCE(game_release.title, '') != COALESCE(excluded.title, '')");
             try
             {
                 Bind(stmt, 1, sourceId);

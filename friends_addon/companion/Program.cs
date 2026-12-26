@@ -765,10 +765,13 @@ namespace OpenSmash.Launcher
             return sheet.ShowDialog() == DialogResult.OK ? chosen : null;
         }
 
+        static string ChatKey(IReadOnlyList<string> members) =>
+            members.Count == 1 ? members[0] : "group:" + string.Join('|', members.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+
         void OpenChatWith(IReadOnlyList<string> members)
         {
             if (Quiet || members.Count == 0) return;
-            string key = members.Count == 1 ? members[0] : "group:" + string.Join('|', members.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
+            string key = ChatKey(members);
             if (!_chats.TryGetValue(key, out var w))
             {
                 _chats[key] = w = new ChatWindow(
@@ -776,11 +779,16 @@ namespace OpenSmash.Launcher
                     f => View.Friends.FirstOrDefault(x => x.Name == f) is { } row ? Mood.Line(row) : "",
                     Say, Call, Mute, Cursor.Position,
                     existing => PickFriendsForChat(existing),
-                    members)
+                    members,
+                    nextMembers => OpenChatWith(nextMembers))
                 {
                     Face = f => View.Friends.FirstOrDefault(x => x.Name == f) is { } row ? (row.Picture, View.Root, row.Place) : ("", View.Root, 3)
                 };
-                w.FormClosed += (s, e) => { _chats.Remove(key); w.Dispose(); };
+                w.FormClosed += (s, e) =>
+                {
+                    foreach (var kv in _chats.Where(kv => ReferenceEquals(kv.Value, w)).ToList()) _chats.Remove(kv.Key);
+                    w.Dispose();
+                };
                 w.Show();
             }
             w.TakeKeys();
@@ -1046,7 +1054,14 @@ namespace OpenSmash.Launcher
         public void Renamed(string before, string name)
         {
             EndCard("chat " + before);
-            if (_chats.Remove(before, out var w)) { w.Rename(name); _chats[name] = w; }
+            foreach (var kv in _chats.ToList())
+            {
+                var w = kv.Value;
+                if (!w.Members.Any(m => m.Equals(before, StringComparison.OrdinalIgnoreCase))) continue;
+                _chats.Remove(kv.Key);
+                w.Rename(before, name);
+                _chats[ChatKey(w.Members)] = w;
+            }
         }
 
         public void StartKart(string exe)

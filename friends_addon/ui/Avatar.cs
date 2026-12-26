@@ -150,8 +150,8 @@ namespace OpenSmash.Launcher
             {
                 string now = words[i++];
                 while (i < words.Length && Width(g, now + " " + words[i], f) <= room) now += " " + words[i++];
-                float w = Width(g, now, f);
-                DrawFitted(g, now, f, color, x + (room - w) / 2, y, line);
+                var (fitted, w) = FitMeasured(g, now, f, room);
+                DrawFitted(g, fitted, f, color, x + Math.Max(0, (room - w) / 2), y, line);
             }
         }
 

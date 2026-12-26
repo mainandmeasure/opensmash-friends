@@ -60,22 +60,28 @@ namespace OpenSmash.Launcher
             if (!_h.Window.IsDisposed) _h.Redraw();
         }
 
-        // ---- covers, kept in bucketed sizes with bounded decode concurrency and LRU eviction
+        // ---- covers, kept in bucketed sizes with bounded decode concurrency, explicit lifetime disposal, and LRU eviction
 
         sealed class CoverSlot
         {
             public Bitmap? Image;
             public bool Icon;
+            public bool Opaque;
             public Color Accent;
             public long Used;
         }
         const int MaxCovers = 96;
-        static readonly Dictionary<(string File, int Px), CoverSlot> Covers = new();
-        static readonly Dictionary<string, Color> CoverAccents = new(StringComparer.OrdinalIgnoreCase);
-        static readonly HashSet<(string File, int Px)> Loading = new();
-        static readonly HashSet<string> CoverFetching = new(StringComparer.OrdinalIgnoreCase);
+        const int MaxAccents = 256;
+        readonly Dictionary<(string File, int Px), CoverSlot> _covers = new();
+        readonly Dictionary<string, Color> _coverAccents = new(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<(string File, int Px)> _loading = new();
+        readonly HashSet<string> _coverFetching = new(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, DateTime> _coverRetryAfter = new(StringComparer.OrdinalIgnoreCase);
         static readonly SemaphoreSlim CoverGate = new(2, 2);
-        static long _coverTick;
+        CancellationTokenSource? _coverCts;
+        bool _lastAutoCovers;
+        bool _disposed;
+        long _coverTick;
         static readonly (Color Top, Color Bottom)[] FallbackTints =
         {
             (Color.FromArgb(0, 150, 220), Color.FromArgb(0, 92, 180)),
@@ -85,12 +91,64 @@ namespace OpenSmash.Launcher
             (Color.FromArgb(142, 98, 220), Color.FromArgb(88, 52, 170)),
         };
 
+        void CancelAutoCovers()
+        {
+            var cts = Interlocked.Exchange(ref _coverCts, null);
+            if (cts != null) { try { cts.Cancel(); } catch (ObjectDisposedException) { } cts.Dispose(); }
+        }
+
+        void SyncAutoCoversPreference()
+        {
+            bool enabled = _link.Connected && _link.View.State.Length > 0 && _link.View.AutoCovers && !CoverArt.Disabled;
+            if (!enabled) CancelAutoCovers();
+            else if (!_lastAutoCovers) _coverRetryAfter.Clear();
+            _lastAutoCovers = enabled;
+        }
+
+        void DisposeGamesResources()
+        {
+            _disposed = true;
+            CancelAutoCovers();
+            foreach (var slot in _covers.Values) slot.Image?.Dispose();
+            _covers.Clear();
+            _coverAccents.Clear();
+            lock (_loading) _loading.Clear();
+            lock (_coverFetching) _coverFetching.Clear();
+            _coverRetryAfter.Clear();
+        }
+
         internal static int CoverBucket(float size) => size <= 192 ? 192 : size <= 320 ? 320 : 480;
 
         static (Color Top, Color Bottom) FallbackTint(string name)
         {
             int sum = 0; foreach (char c in name) sum = sum * 31 + c;
             return FallbackTints[(sum & 0x7fffffff) % FallbackTints.Length];
+        }
+
+        static bool HasTransparentInterior(Bitmap bmp)
+        {
+            if (bmp.Width <= 4 || bmp.Height <= 4) return false;
+            if ((bmp.PixelFormat & PixelFormat.Alpha) == 0 && (bmp.PixelFormat & PixelFormat.PAlpha) == 0) return false;
+            const int grid = 12;
+            var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = Math.Abs(data.Stride);
+                var bytes = new byte[stride * bmp.Height];
+                System.Runtime.InteropServices.Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+                for (int gy = 1; gy < grid - 1; gy++)
+                {
+                    int py = gy * bmp.Height / grid;
+                    int row = py * stride;
+                    for (int gx = 1; gx < grid - 1; gx++)
+                    {
+                        int px = gx * bmp.Width / grid;
+                        if (bytes[row + px * 4 + 3] < 245) return true;
+                    }
+                }
+            }
+            finally { bmp.UnlockBits(data); }
+            return false;
         }
 
         internal static Color ExtractCoverAccent(Bitmap bmp)
@@ -156,25 +214,27 @@ namespace OpenSmash.Launcher
                 }
             }
             g ??= _games[0];
-            if (g.Cover.Length > 0 && CoverAccents.TryGetValue(g.Cover, out var cached)) return (cached, 1f);
+            if (g.Cover.Length > 0 && _coverAccents.TryGetValue(g.Cover, out var cached)) return (cached, 1f);
             return (SoftenAccent(FallbackTint(g.Name).Top), .75f);
         }
 
-        static (Bitmap? Image, bool Icon) Load(string file, int px) => LoadCore(file, px, rounded: false).Result;
+        static (Bitmap? Image, bool Icon) Load(string file, int px) => LoadCore(file, px, rounded: false, computeAccent: false).Result;
 
-        static ((Bitmap? Image, bool Icon) Result, Color Accent) LoadCore(string file, int px, bool rounded = true)
+        static ((Bitmap? Image, bool Icon) Result, Color Accent, bool Opaque, bool Missing) LoadCore(string file, int px, bool rounded = true, bool computeAccent = true)
         {
             try
             {
+                if (!File.Exists(file)) return ((null, false), default, false, true);
                 string end = Path.GetExtension(file).ToLowerInvariant();
                 Bitmap? whole = null;
                 bool icon = end is ".exe" or ".lnk" or ".ico";
                 if (end == ".ico") { whole = Biggest(file); icon = !Filled(whole); if (!icon) using (var all = whole) whole = all.Clone(new Rectangle(2, 2, all.Width - 4, all.Height - 4), PixelFormat.Format32bppArgb); }   // (full to its corners: the game's cover. Its outermost line is often half see-through)
                 else if (icon) whole = BigIcon(end == ".lnk" && Shortcuts.Target(file) is { Length: > 0 } t ? t : file);
                 else if (new FileInfo(file).Length < 40 << 20) { using var stream = new MemoryStream(File.ReadAllBytes(file)); using var i = Image.FromStream(stream); if (i.Width <= 8192 && i.Height <= 8192) whole = new Bitmap(i); }
-                if (whole == null) return ((null, false), default);
+                if (whole == null) return ((null, false), default, false, false);
                 using (whole)
                 {
+                    bool opaque = !icon && !HasTransparentInterior(whole);
                     // (the middle of it, in the tile's square; a small icon stays as it is)
                     var made = new Bitmap(px, px, PixelFormat.Format32bppPArgb);
                     using (var g = Graphics.FromImage(made))
@@ -190,31 +250,49 @@ namespace OpenSmash.Launcher
                         using var how = new ImageAttributes(); how.SetWrapMode(WrapMode.TileFlipXY);
                         g.DrawImage(whole, Rectangle.Round(new RectangleF((px - w) / 2, icon ? (px - h) / 2 : Math.Min(0, (px - h) * .35f), w, h)), 0, 0, whole.Width, whole.Height, GraphicsUnit.Pixel, how);
                     }
-                    Color accent = ExtractCoverAccent(made);
-                    return ((made, icon), accent);
+                    Color accent = computeAccent ? ExtractCoverAccent(made) : default;
+                    return ((made, icon), accent, opaque, false);
                 }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException or System.ComponentModel.Win32Exception) { return ((null, false), default); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException or System.ComponentModel.Win32Exception) { return ((null, false), default, false, false); }
         }
 
-        static void EvictOldCovers()
+        void EvictOldCovers()
         {
-            if (Covers.Count < MaxCovers) return;
-            int drop = Math.Max(16, Covers.Count - MaxCovers + 16);
-            foreach (var old in Covers.OrderBy(kv => kv.Value.Used).Take(drop).ToList())
+            if (_covers.Count >= MaxCovers)
             {
-                old.Value.Image?.Dispose();
-                Covers.Remove(old.Key);
+                int drop = Math.Max(16, _covers.Count - MaxCovers + 16);
+                foreach (var old in _covers.OrderBy(kv => kv.Value.Used).Take(drop).ToList())
+                {
+                    old.Value.Image?.Dispose();
+                    _covers.Remove(old.Key);
+                }
+            }
+            if (_coverAccents.Count > MaxAccents)
+            {
+                var active = new HashSet<string>(_covers.Keys.Select(k => k.File), StringComparer.OrdinalIgnoreCase);
+                foreach (var k in _coverAccents.Keys.Where(k => !active.Contains(k)).ToList()) _coverAccents.Remove(k);
+                if (_coverAccents.Count > MaxAccents) _coverAccents.Clear();
             }
         }
 
-        static CoverSlot? FindAnyCover(string file)
+        CoverSlot? FindAnyCover(string file)
         {
             CoverSlot? best = null;
             int bestPx = 0;
-            foreach (var kv in Covers)
+            foreach (var kv in _covers)
                 if (kv.Key.File == file && kv.Value.Image != null && kv.Key.Px > bestPx) { best = kv.Value; bestPx = kv.Key.Px; }
             return best;
+        }
+
+        void DropCoverEntries(string file)
+        {
+            foreach (var key in _covers.Keys.Where(k => string.Equals(k.File, file, StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                _covers[key].Image?.Dispose();
+                _covers.Remove(key);
+            }
+            _coverAccents.Remove(file);
         }
 
         // (.NET takes the 128 one where the 256 one is a PNG)
@@ -259,31 +337,45 @@ namespace OpenSmash.Launcher
         {
             if (game.Cover.Length == 0) return false;
             int px = CoverBucket(size);
-            var slot = Covers.TryGetValue((game.Cover, px), out var exact) ? exact : FindAnyCover(game.Cover);
-            return slot is { Image: not null, Icon: false } && _h.Alpha >= .995f;
+            var slot = _covers.TryGetValue((game.Cover, px), out var exact) ? exact : FindAnyCover(game.Cover);
+            return slot is { Image: not null, Opaque: true } && _h.Alpha >= .995f;
         }
 
         void QueueAutoCover(GameEntry game)
         {
-            if (!game.NeedsCover || !_link.View.AutoCovers || CoverArt.Disabled) return;
-            string folder = FriendsPlace.Folder;
+            SyncAutoCoversPreference();
+            if (_disposed || !game.NeedsCover || !_lastAutoCovers) return;
             string key = game.Id + "|" + game.Name;
-            lock (CoverFetching) { if (!CoverFetching.Add(key)) return; }
+            DateTime now = DateTime.UtcNow;
+            if (_coverRetryAfter.TryGetValue(key, out var waitUntil) && now < waitUntil) return;
+            string folder = FriendsPlace.Folder;
+            DateTime coreUntil = CoverArt.RetryAfterUtc(folder, game.Name);
+            if (coreUntil > now) { _coverRetryAfter[key] = coreUntil; return; }
+            lock (_coverFetching) { if (!_coverFetching.Add(key)) return; }
+            _coverCts ??= new CancellationTokenSource();
+            var token = _coverCts.Token;
             string title = game.Name, gameId = game.Id;
             _ = Task.Run(async () =>
             {
                 string found = "";
-                try { found = await CoverArt.EnsureAsync(folder, title).ConfigureAwait(false); }
-                finally { lock (CoverFetching) CoverFetching.Remove(key); }
-                if (found.Length == 0) return;
+                try { found = await CoverArt.EnsureAsync(folder, title, token).ConfigureAwait(false); }
+                finally { lock (_coverFetching) _coverFetching.Remove(key); }
                 void Apply()
                 {
+                    if (_disposed) return;
+                    if (found.Length == 0)
+                    {
+                        DateTime next = CoverArt.RetryAfterUtc(folder, title);
+                        _coverRetryAfter[key] = next > DateTime.UtcNow ? next : DateTime.UtcNow.AddMinutes(5);
+                        return;
+                    }
+                    _coverRetryAfter.Remove(key);
                     if (Library.OwnCover(gameId)) return;
                     foreach (var o in _games)
                         if (o.Id == gameId && o.NeedsCover) { o.Cover = found; o.NeedsCover = false; }
                     _h.Redraw();
                 }
-                try { if (_h.Window.IsHandleCreated && !_h.Window.IsDisposed) _h.Window.BeginInvoke(new Action(Apply)); }
+                try { if (!_disposed && _h.Window.IsHandleCreated && !_h.Window.IsDisposed) _h.Window.BeginInvoke(new Action(Apply)); }
                 catch (InvalidOperationException) { }
             });
         }
@@ -295,7 +387,7 @@ namespace OpenSmash.Launcher
             CoverSlot? slot = null;
             if (game.Cover.Length > 0)
             {
-                if (Covers.TryGetValue((game.Cover, px), out slot))
+                if (_covers.TryGetValue((game.Cover, px), out slot))
                 {
                     slot.Used = ++_coverTick;
                 }
@@ -305,41 +397,62 @@ namespace OpenSmash.Launcher
                     slot = FindAnyCover(game.Cover);
                     if (slot != null) slot.Used = ++_coverTick;
                     bool start;
-                    lock (Loading) start = Loading.Add((game.Cover, px));
+                    lock (_loading) start = !_disposed && _loading.Add((game.Cover, px));
                     if (start)
                     {
-                        string file = game.Cover;
+                        string file = game.Cover, gameId = game.Id, gameName = game.Name;
+                        bool needAccent = !_coverAccents.ContainsKey(file);
                         _ = Task.Run(async () =>
                         {
                             await CoverGate.WaitAsync().ConfigureAwait(false);
-                            ((Bitmap? Image, bool Icon) Result, Color Accent) loaded;
-                            try { loaded = LoadCore(file, px); }
+                            ((Bitmap? Image, bool Icon) Result, Color Accent, bool Opaque, bool Missing) loaded;
+                            try { loaded = _disposed ? ((null, false), default, false, false) : LoadCore(file, px, rounded: true, computeAccent: needAccent); }
                             finally { CoverGate.Release(); }
                             void Take()
                             {
-                                lock (Loading) Loading.Remove((file, px));
+                                lock (_loading) _loading.Remove((file, px));
+                                if (_disposed) { loaded.Result.Image?.Dispose(); return; }
+                                // If an auto-cached cover was pruned or failed to decode, invalidate it and restore fetch eligibility
+                                if (loaded.Result.Image == null && CoverArt.IsAutoCoverPath(FriendsPlace.Folder, file))
+                                {
+                                    DropCoverEntries(file);
+                                    CoverArt.InvalidateCached(FriendsPlace.Folder, gameName, file, backoff: !loaded.Missing);
+                                    if (!Library.OwnCover(gameId))
+                                    {
+                                        foreach (var o in _games)
+                                            if (o.Id == gameId && string.Equals(o.Cover, file, StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                o.Cover = o.Kind.StartsWith("Switch") ? "" : o.File;
+                                                o.NeedsCover = CoverArt.SanitizeTitle(o.Name).Length > 0;
+                                            }
+                                    }
+                                    _h.Redraw();
+                                    return;
+                                }
                                 EvictOldCovers();
-                                if (Covers.TryGetValue((file, px), out var prev)) prev.Image?.Dispose();
-                                Covers[(file, px)] = new CoverSlot { Image = loaded.Result.Image, Icon = loaded.Result.Icon, Accent = loaded.Accent, Used = ++_coverTick };
-                                if (loaded.Result.Image != null && loaded.Accent != default) CoverAccents[file] = loaded.Accent;
+                                if (_covers.TryGetValue((file, px), out var prev)) prev.Image?.Dispose();
+                                Color accent = loaded.Accent != default ? loaded.Accent : _coverAccents.GetValueOrDefault(file);
+                                _covers[(file, px)] = new CoverSlot { Image = loaded.Result.Image, Icon = loaded.Result.Icon, Opaque = loaded.Opaque, Accent = accent, Used = ++_coverTick };
+                                if (loaded.Result.Image != null && accent != default) _coverAccents[file] = accent;
                                 _h.Redraw();
                             }
                             try
                             {
-                                if (_h.Window.IsHandleCreated && !_h.Window.IsDisposed) _h.Window.BeginInvoke(new Action(Take));
-                                else { loaded.Result.Image?.Dispose(); lock (Loading) Loading.Remove((file, px)); }
+                                if (!_disposed && _h.Window.IsHandleCreated && !_h.Window.IsDisposed) _h.Window.BeginInvoke(new Action(Take));
+                                else { loaded.Result.Image?.Dispose(); lock (_loading) _loading.Remove((file, px)); }
                             }
-                            catch (InvalidOperationException) { loaded.Result.Image?.Dispose(); lock (Loading) Loading.Remove((file, px)); }
+                            catch (InvalidOperationException) { loaded.Result.Image?.Dispose(); lock (_loading) _loading.Remove((file, px)); }
                         });
                     }
                 }
             }
             var img = slot?.Image;
             bool isIcon = slot?.Icon ?? false;
+            bool isOpaque = slot?.Opaque ?? false;
             float seen = Sway("cover:" + game.Id, img != null ? 1 : 0, 0, 120, 22);
             float alpha = _h.Alpha * Math.Clamp(seen, 0, 1);
             // Fast path: pre-rounded opaque full-bleed cover avoids per-frame GraphicsPath clip & ImageAttributes allocation.
-            if (img != null && !isIcon && alpha >= .995f)
+            if (img != null && isOpaque && alpha >= .995f)
             {
                 var prevInterp = g.InterpolationMode;
                 g.InterpolationMode = InterpolationMode.Bilinear;
@@ -349,9 +462,10 @@ namespace OpenSmash.Launcher
             }
             using var shape = Pill(x, y, size, size, round);
             var tint = FallbackTint(game.Name);
+            bool lightBack = isIcon || (img != null && !isOpaque);
             if (seen < .99f || isIcon || img == null)
             {
-                using (var b = new LinearGradientBrush(new RectangleF(x, y - 1, size, size + 2), _h.A(isIcon ? Color.FromArgb(250, 250, 251) : tint.Top), _h.A(isIcon ? Color.FromArgb(226, 229, 233) : tint.Bottom), LinearGradientMode.Vertical)) g.FillPath(b, shape);
+                using (var b = new LinearGradientBrush(new RectangleF(x, y - 1, size, size + 2), _h.A(lightBack ? Color.FromArgb(250, 250, 251) : tint.Top), _h.A(lightBack ? Color.FromArgb(226, 229, 233) : tint.Bottom), LinearGradientMode.Vertical)) g.FillPath(b, shape);
                 if (img == null)
                 {
                     float ty = y + size * .5f, line = size * .15f;
@@ -512,7 +626,7 @@ namespace OpenSmash.Launcher
 
         void GameClick(string id)
         {
-            if (id == "fr:gamescan") { LookForGames(true); return; }
+            if (id == "fr:gamescan") { _coverRetryAfter.Clear(); LookForGames(true); return; }
             if (id == "fr:gamemore") { _screen = "more"; _slide = 0; return; }
             if (id == "fr:gameadd")
             {

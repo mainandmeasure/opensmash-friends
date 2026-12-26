@@ -52,8 +52,14 @@ namespace OpenSmash.Launcher
         double _movedAt = -10;
         bool _moving, _busy;
         float _breath;   // 0 to 1 and back, about every three seconds
-        static bool Still => StillForTest ?? !SystemInformation.UIEffectsEnabled;   // (Windows is set to show no animations)
+        static bool _clientAreaAnim = QueryClientAreaAnimation();
+        static bool Still => StillForTest ?? ReducedMotion(SystemInformation.UIEffectsEnabled, _clientAreaAnim);
         internal static bool? StillForTest;   // (tests: toggle reduced motion without changing Windows settings)
+        internal static bool ReducedMotion(bool uiEffects, bool clientAreaAnim) => !uiEffects || !clientAreaAnim;
+        static void RefreshMotionPreference() => _clientAreaAnim = QueryClientAreaAnimation();
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+        static extern bool SystemParametersInfo(uint action, uint param, out bool value, uint winIni);
+        static bool QueryClientAreaAnimation() => !SystemParametersInfo(0x1042, 0, out bool on, 0) || on;   // SPI_GETCLIENTAREAANIMATION
 
         /// <summary>where that thing is on its way to there; new ones begin at from</summary>
         float Sway(string key, float to, float from, float pull = 320, float drag = 21)

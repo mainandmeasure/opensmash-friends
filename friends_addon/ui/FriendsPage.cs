@@ -58,8 +58,21 @@ namespace OpenSmash.Launcher
         int _answered;
         bool _steamShown;
 
-        public FriendsPage(IFriendsHost host, IFriendsLink link) { _h = host; _link = link; _press = Click; _motion = new Beat(host.Window, Moved); BufferedGraphicsManager.Current.MaximumBuffer = new Size(3840, 2160);   // (kept from picture to picture, not made anew)
-            host.Window.Disposed += (s, e) => { _motion.Dispose(); _air?.Dispose(); _airBig?.Dispose(); foreach (var f in _fonts.Values) f.Dispose(); _fonts.Clear(); }; }
+        public FriendsPage(IFriendsHost host, IFriendsLink link)
+        {
+            _h = host; _link = link; _press = Click; _motion = new Beat(host.Window, Moved);
+            BufferedGraphicsManager.Current.MaximumBuffer = new Size(3840, 2160);   // (kept from picture to picture, not made anew)
+            Microsoft.Win32.UserPreferenceChangedEventHandler onPref = (_, _) => RefreshMotionPreference();
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += onPref;
+            host.Window.Disposed += (s, e) =>
+            {
+                Microsoft.Win32.SystemEvents.UserPreferenceChanged -= onPref;
+                _motion.Dispose();
+                _air?.Dispose(); _airBig?.Dispose();
+                foreach (var f in _fonts.Values) f.Dispose(); _fonts.Clear();
+                DisposeGamesResources();
+            };
+        }
 
 
         // (the view can be replaced by a newer one at any moment, from another thread: whoever needs two things of it takes it once)
@@ -86,6 +99,7 @@ namespace OpenSmash.Launcher
         /// <summary>a new view came: the chosen row stays chosen when the order changed; a question is asked</summary>
         public void Changed(bool shown)
         {
+            SyncAutoCoversPreference();
             if (_link.View.Ask is { } ask && ask.Id != _answered)
             {
                 _answered = ask.Id;
@@ -155,10 +169,18 @@ namespace OpenSmash.Launcher
             return all;
         }
 
+        bool SpotHiddenByScroll(Spot spot) =>
+            _card.Length == 0 && _markerClip is { } clip && (spot.R.Bottom <= clip.Top || spot.R.Top >= clip.Bottom);
+
         /// <summary>id: what is under the mouse. False: no name is there</summary>
         public bool Menu(string id, Point screen)
         {
-            if (id.StartsWith("fr:game:")) { _card = "game:" + id[(id.IndexOf(':', 8) + 1)..]; Tap("select"); _h.Redraw(); return true; }
+            if (id.StartsWith("fr:game:"))
+            {
+                if (_spots.FirstOrDefault(p => Marked(p.Id)) is { Id: not null } on && Same(on.Id) == Same(id) && SpotHiddenByScroll(on))
+                { _steer = true; _h.Redraw(); return true; }
+                _card = "game:" + id[(id.IndexOf(':', 8) + 1)..]; Tap("select"); _h.Redraw(); return true;
+            }
             var drawn = id.Split(Mark);   // (also on the words at a row's right end)
             if (!id.StartsWith("fr:") || drawn.Length != 3 || Rows().FirstOrDefault(r => Who(r) == drawn[1] && r.Code == drawn[2]) is not { } row) return false;
             if (_tab == 0 && _screen is "" or "messages") (_screen, _slide) = ("", 0);
@@ -244,6 +266,7 @@ namespace OpenSmash.Launcher
             if (id == "fr:ok")
             {
                 if (_spots.FirstOrDefault(p => Marked(p.Id)) is not { Id: not null } on) return true;
+                if (SpotHiddenByScroll(on)) { _steer = true; _h.Redraw(); return true; }   // reveal an offscreen item before activating it
                 Kick("size:" + Same(on.Id), -3.2f);
                 return _press(on.Id);
             }
@@ -342,7 +365,11 @@ namespace OpenSmash.Launcher
                 case "fr:steamadd": case "fr:steamcard": if (row != null) _link.Send(new FriendsCommand { Op = id[3..], Name = name, SteamId = row.SteamId }); break;
                 case "fr:steamfind": _link.Send(new FriendsCommand { Op = "steamfind", SteamId = _link.View.SteamMe }); break;
                 case "fr:update": _link.Send(new FriendsCommand { Op = "update", Note = _link.View.UpdateTo.Length > 0 ? "now" : "" }); break;
-                case "fr:mods": case "fr:autoupdate": case "fr:autocovers": Send(id[3..]); break;
+                case "fr:mods": case "fr:autoupdate": Send(id[3..]); break;
+                case "fr:autocovers":
+                    if (_link.View.AutoCovers) CancelAutoCovers(); else _coverRetryAfter.Clear();
+                    Send(id[3..]);
+                    break;
                 case "fr:sadd":   // (one press: Steam has the name, and the address comes by itself or with a code)
                     if (row != null) AddSteam(row);
                     break;

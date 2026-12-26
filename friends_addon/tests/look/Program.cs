@@ -171,11 +171,38 @@ static class P
         stillField.SetValue(null, null);
         Check(pxRed.R - pxRed.B > pxBlue.R - pxBlue.B + 4, $"frosted glass tint shifts with selected cover (red={pxRed.R},{pxRed.G},{pxRed.B} vs blue={pxBlue.R},{pxBlue.G},{pxBlue.B})");
         Check(buildsAfterIdle == buildsBeforeIdle, $"reduced motion stops idle backdrop rebuilds ({buildsBeforeIdle} -> {buildsAfterIdle})");
+        // ReducedMotion checks both UIEffectsEnabled and SPI_GETCLIENTAREAANIMATION
+        var redMotion = page.GetType().GetMethod("ReducedMotion", All)!;
+        Check((bool)redMotion.Invoke(null, new object[] { true, false })! && (bool)redMotion.Invoke(null, new object[] { false, true })! && !(bool)redMotion.Invoke(null, new object[] { true, true })!, "ReducedMotion respects both UIEffectsEnabled and client-area animation flag");
+        // Offscreen selected game after wheel scroll: pressing OK reveals it instead of launching invisibly
+        stillField.SetValue(null, true);
+        page.GetType().GetField("_focus", All)!.SetValue(page, "fr:game:last:recomp|0");
+        page.GetType().GetField("_slide", All)!.SetValue(page, 600f);
+        page.GetType().GetField("_steer", All)!.SetValue(page, false);
+        Frames(2);
+        string beforeStart = (string)page.GetType().GetField("_starting", All)!.GetValue(page)!;
+        Click("fr:ok");
+        bool steered = (bool)page.GetType().GetField("_steer", All)!.GetValue(page)!;
+        string afterStart = (string)page.GetType().GetField("_starting", All)!.GetValue(page)!;
+        stillField.SetValue(null, null);
+        Check(steered && beforeStart == "" && afterStart == "", "offscreen selected item reveals instead of activating invisibly");
+        // Transparent PNG cover keeps card backing (Opaque == false) while solid cover is Opaque == true
+        string transCover = Path.Combine(shots, "trans.png");
+        using (var tb = new Bitmap(200, 200, PixelFormat.Format32bppArgb)) { using (var tg = Graphics.FromImage(tb)) { tg.Clear(Color.Transparent); tg.FillEllipse(Brushes.Blue, 50, 50, 100, 100); } tb.Save(transCover, ImageFormat.Png); }
+        var loadCore = page.GetType().GetMethod("LoadCore", All)!;
+        var resTrans = loadCore.Invoke(null, new object[] { transCover, 192, true, false })!;
+        var resSolid = loadCore.Invoke(null, new object[] { redCover, 192, true, false })!;
+        bool transOpaque = (bool)resTrans.GetType().GetField("Item3")!.GetValue(resTrans)!;
+        bool solidOpaque = (bool)resSolid.GetType().GetField("Item3")!.GetValue(resSolid)!;
+        Check(!transOpaque && solidOpaque, $"transparent cover retains backing (opaque={transOpaque}) while solid cover uses fast path (opaque={solidOpaque})");
         Key(Keys.Escape); Frames(2); Key(Keys.Up); Frames(2);
         link.View.Friends.Clear(); Look("empty"); Key(Keys.Up); Key(Keys.Up); Frames(2);
         Check(Focus() is "fr:go:add" or "fr:picture", "no friends: adding one is marked");
         Console.WriteLine($"a picture takes {sum / n:0.0} ms, at most {worst:0.0} ms");
         window.Dispose();
+        int retainedCovers = ((System.Collections.ICollection)page.GetType().GetField("_covers", All)!.GetValue(page)!).Count;
+        int retainedAccents = ((System.Collections.ICollection)page.GetType().GetField("_coverAccents", All)!.GetValue(page)!).Count;
+        Check(retainedCovers == 0 && retainedAccents == 0, $"disposing FriendsWindow releases cached cover resources ({retainedCovers}, {retainedAccents})");
         return bad;
     }
 }

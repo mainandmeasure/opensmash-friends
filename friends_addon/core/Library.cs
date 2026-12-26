@@ -376,6 +376,7 @@ namespace OpenSmash.FriendsCore
         public static string Clean(string name)
         {
             name = Regex.Replace(name, @"\[[^\]]*\]|\([^)]*\)", " ");
+            name = Regex.Replace(name, @"(?<![0-9A-Fa-f])0[14]00[0-9A-Fa-f]{12}(?![0-9A-Fa-f])", " ");
             name = Regex.Replace(name.Replace('_', ' '), @"\s+", " ").Trim(' ', '-', '.');
             name = Regex.Replace(name, @"\A(.+?), (The|A)\b(.*)\z", "$2 $1$3");
             name = Regex.Replace(name, @" - ", ": ");

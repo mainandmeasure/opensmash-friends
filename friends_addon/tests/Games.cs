@@ -75,9 +75,14 @@ static class GamesTests
             Ini("romfs = Q:\\x\n"); Files(@"kart\game\romfs"); Check(!KartFiles.Works(kart, out fits) && fits.Count == 2 && File.ReadAllText(ini) == "romfs = Q:\\x\n", "two fit: nothing is chosen for the player");
             Ini("width = 1\n"); Check(KartFiles.Works(kart, out _), "no line, and the files are in its folder: the game takes them"); Ini("romfs = ..\\romfs\n"); Check(KartFiles.Works(kart, out _), "a path from its own folder");
 
-            // Automatic online cover fetching: sanitization, allowlist, WebP->PNG thumb, validation, caching, backoff, custom/local preservation
+            // Automatic online cover fetching: sanitization, allowlist, WebP->PNG thumb, validation, scoring, deadline, throttling, caching, backoff, custom/local preservation
             {
+                Check(!new FriendsView().AutoCovers, "uninitialized FriendsView defaults AutoCovers to false until companion settings arrive");
                 Check(CoverArt.SanitizeTitle(@"C:\Users\markj\Games\Mario Kart 8 (USA) [0100152000022000].nsp") == "Mario Kart 8", "cover title strips paths, brackets, and extensions");
+                Check(CoverArt.SanitizeTitle("Mario Kart 8 0100152000022000.xci") == "Mario Kart 8" && GameLibrary.Clean("Mario Kart 8 0100152000022000") == "Mario Kart 8", "unbracketed Switch title IDs are stripped");
+                Check(CoverArt.SanitizeTitle(@"C:\Users\markj\Games\Mario Kart 8\") == "Mario Kart 8" && CoverArt.SanitizeTitle("0100152000022000") == "" && CoverArt.SanitizeTitle(@"C:\") == "", "trailing path separators and identifier-only names are handled safely");
+                Check(CoverArt.ScoreCandidate("Completely Unknown Title", "Some Other Game", "2026 video game", 1) == 0, "unrelated Wikipedia results cannot qualify via description or rank alone");
+                Check(CoverArt.ScoreCandidate("GTA Vice City Stories", "Grand Theft Auto: Vice City Stories", "2006 video game", 1) >= 80, "matching game title scores high");
                 Check(CoverArt.IsAllowedUri(new Uri("https://en.wikipedia.org/w/api.php")) && CoverArt.IsAllowedUri(new Uri("https://upload.wikimedia.org/wikipedia/en/a/ab/x.jpg")) && CoverArt.IsAllowedUri(new Uri("https://thumb.wikimedia.org/wikipedia/en/thumb/1/1a/MarioTennisFever.webp/330px-MarioTennisFever.webp.png")), "allowlisted Wikimedia HTTPS hosts accepted");
                 Check(!CoverArt.IsAllowedUri(new Uri("http://en.wikipedia.org/w/api.php")) && !CoverArt.IsAllowedUri(new Uri("https://evil.example/cover.png")) && !CoverArt.IsAllowedUri(new Uri("https://en.wikipedia.org:8443/w/api.php")), "HTTP downgrade, unknown hosts, and non-default ports refused");
 
@@ -86,25 +91,31 @@ static class GamesTests
                 var svgUrls = CoverArt.BuildImageUrls("https://upload.wikimedia.org/wikipedia/commons/e/e1/Logo.svg", "");
                 Check(svgUrls.Count == 0, "raw SVG URLs are skipped");
 
-                static byte[] MakePng(int w, int h)
+                static byte[] MakePng(int w, int h, bool complete = true)
                 {
-                    var d = new byte[256];
-                    byte[] hdr = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R' };
-                    Array.Copy(hdr, d, hdr.Length);
-                    d[16] = (byte)(w >> 24); d[17] = (byte)(w >> 16); d[18] = (byte)(w >> 8); d[19] = (byte)w;
-                    d[20] = (byte)(h >> 24); d[21] = (byte)(h >> 16); d[22] = (byte)(h >> 8); d[23] = (byte)h;
-                    return d;
+                    using var ms = new MemoryStream();
+                    void Be32(uint v) { ms.WriteByte((byte)(v >> 24)); ms.WriteByte((byte)(v >> 16)); ms.WriteByte((byte)(v >> 8)); ms.WriteByte((byte)v); }
+                    ms.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+                    Be32(13); ms.Write(System.Text.Encoding.ASCII.GetBytes("IHDR")); Be32((uint)w); Be32((uint)h); ms.Write(new byte[] { 8, 2, 0, 0, 0 }); Be32(0);
+                    if (complete)
+                    {
+                        var idat = new byte[40]; Be32((uint)idat.Length); ms.Write(System.Text.Encoding.ASCII.GetBytes("IDAT")); ms.Write(idat); Be32(0);
+                        Be32(0); ms.Write(System.Text.Encoding.ASCII.GetBytes("IEND")); Be32(0);
+                    }
+                    return ms.ToArray();
                 }
-                static byte[] MakeJpeg(int w, int h)
+                static byte[] MakeJpeg(int w, int h, bool complete = true)
                 {
-                    var d = new byte[256];
-                    d[0] = 0xFF; d[1] = 0xD8; d[2] = 0xFF; d[3] = 0xC0; d[4] = 0x00; d[5] = 0x0B; d[6] = 8;
-                    d[7] = (byte)(h >> 8); d[8] = (byte)h; d[9] = (byte)(w >> 8); d[10] = (byte)w;
-                    return d;
+                    using var ms = new MemoryStream();
+                    ms.Write(new byte[] { 0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x0B, 8, (byte)(h >> 8), (byte)h, (byte)(w >> 8), (byte)w, 1, 1, 0x11, 0 });
+                    if (complete) { ms.Write(new byte[] { 0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 63, 0 }); ms.Write(new byte[48]); ms.Write(new byte[] { 0xFF, 0xD9 }); }
+                    else ms.Write(new byte[48]);
+                    return ms.ToArray();
                 }
-                var goodPng = MakePng(330, 330);
-                var goodJpg = MakeJpeg(250, 353);
-                Check(CoverArt.ValidateImage(goodPng, out var extP) && extP == ".png" && CoverArt.ValidateImage(goodJpg, out var extJ) && extJ == ".jpg", "valid PNG and JPEG headers accepted");
+                var goodPng = MakePng(330, 330, true);
+                var goodJpg = MakeJpeg(250, 353, true);
+                Check(CoverArt.ValidateImage(goodPng, out var extP) && extP == ".png" && CoverArt.ValidateImage(goodJpg, out var extJ) && extJ == ".jpg", "complete PNG and JPEG structures accepted");
+                Check(!CoverArt.ValidateImage(MakePng(330, 330, false), out _) && !CoverArt.ValidateImage(MakeJpeg(250, 353, false), out _), "truncated PNG and JPEG missing IDAT/IEND or SOS/EOI rejected");
                 Check(!CoverArt.ValidateImage(System.Text.Encoding.UTF8.GetBytes("<html><body>404</body></html>" + new string(' ', 150)), out _) && !CoverArt.ValidateImage(MakePng(8, 8), out _) && !CoverArt.ValidateImage(MakePng(5000, 5000), out _), "HTML, tiny, and oversized images rejected");
 
                 var prevTransport = CoverArt.TransportForTest;
@@ -113,6 +124,7 @@ static class GamesTests
                 CoverArt.ClearCooldownForTest();
                 string artDir = Path.Combine(box, "artfriends");
                 var seenUris = new List<Uri>();
+                int syncCalls = 0;
                 try
                 {
                     CoverArt.TransportForTest = (uri, ct) =>
@@ -135,14 +147,24 @@ static class GamesTests
                             return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.Redirect, Array.Empty<byte>(), new Uri("https://evil.example/pwn.png")));
                         if (u.Contains("OfflineGame"))
                             throw new System.Net.Http.HttpRequestException("offline");
+                        if (u.Contains("StalledGame"))
+                            return Task.Delay(5000, ct).ContinueWith(_ => new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodPng), ct);
+                        if (u.Contains("ThrottleTrigger"))
+                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.TooManyRequests, Array.Empty<byte>(), null, TimeSpan.FromSeconds(30)));
+                        if (u.Contains("ConcurrentSyncGame"))
+                        {
+                            Interlocked.Increment(ref syncCalls);
+                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{}}}""")));
+                        }
                         return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{}}}""")));
                     };
 
                     string mtf = CoverArt.EnsureAsync(artDir, "Mario Tennis Fever").Result;
                     string gta = CoverArt.EnsureAsync(artDir, "GTA Vice City Stories").Result;
-                    string mk8 = CoverArt.EnsureAsync(artDir, "Mario Kart 8").Result;
+                    string mk8 = CoverArt.EnsureAsync(artDir, "Mario Kart 8 0100152000022000.xci").Result;
                     Check(mtf.EndsWith(".png") && File.Exists(mtf) && gta.EndsWith(".jpg") && File.Exists(gta) && mk8.EndsWith(".jpg") && File.Exists(mk8), "missing examples fetched, validated, and cached locally (including WebP->PNG)");
-                    Check(seenUris.All(u => !u.AbsoluteUri.Contains(box, StringComparison.OrdinalIgnoreCase)), "online cover requests contain only sanitized titles, never local paths");
+                    var queries = seenUris.Where(u => u.Host == "en.wikipedia.org").Select(u => Uri.UnescapeDataString(u.Query)).ToList();
+                    Check(queries.All(q => !q.Contains(box, StringComparison.OrdinalIgnoreCase) && !q.Contains("0100152000022000", StringComparison.OrdinalIgnoreCase)), "decoded outgoing queries contain only sanitized titles, never paths or title IDs");
 
                     int beforeCached = seenUris.Count;
                     Check(CoverArt.EnsureAsync(artDir, "Mario Tennis Fever").Result == mtf && seenUris.Count == beforeCached, "cached cover is returned offline with zero network calls");
@@ -150,10 +172,33 @@ static class GamesTests
                     Check(CoverArt.EnsureAsync(artDir, "EvilRedirectGame").Result == "", "off-domain redirect is rejected cleanly");
                     Check(CoverArt.EnsureAsync(artDir, "OfflineGame").Result == "", "offline failure falls back cleanly without throwing");
                     int afterOffline = seenUris.Count;
-                    Check(CoverArt.EnsureAsync(artDir, "OfflineGame").Result == "" && seenUris.Count == afterOffline, "offline error backoff prevents immediate retry spam");
+                    Check(CoverArt.EnsureAsync(artDir, "OfflineGame").Result == "" && seenUris.Count == afterOffline && CoverArt.RetryAfterUtc(artDir, "OfflineGame") > DateTime.UtcNow, "offline error backoff prevents immediate retry spam");
+
+                    // End-to-end stalled HTTP body deadline test
+                    CoverArt.RequestTimeout = TimeSpan.FromMilliseconds(150);
+                    var swStall = System.Diagnostics.Stopwatch.StartNew();
+                    string stalled = CoverArt.EnsureAsync(artDir, "StalledGame").Result;
+                    swStall.Stop();
+                    CoverArt.RequestTimeout = TimeSpan.FromSeconds(10);
+                    Check(stalled == "" && swStall.ElapsedMilliseconds < 2500, $"stalled HTTP body aborts at deadline ({swStall.ElapsedMilliseconds} ms) without leaking concurrency slots");
+
+                    // Synchronous in-flight deduplication and clean removal
+                    var t1 = CoverArt.EnsureAsync(artDir, "ConcurrentSyncGame");
+                    var t2 = CoverArt.EnsureAsync(artDir, "ConcurrentSyncGame");
+                    Task.WaitAll(t1, t2);
+                    Check(syncCalls == 1, "concurrent/synchronous calls deduplicate cleanly");
+
+                    // Global 429 throttle does not poison unrelated queued titles with 30-min cache.json errors
+                    Check(CoverArt.EnsureAsync(artDir, "ThrottleTrigger").Result == "", "HTTP 429 handled cleanly");
+                    Check(CoverArt.EnsureAsync(artDir, "InnocentQueuedGame").Result == "", "queued title yields during global throttle");
+                    CoverArt.ClearCooldownForTest();
+                    Check(CoverArt.RetryAfterUtc(artDir, "InnocentQueuedGame") <= DateTime.UtcNow, "globally throttled title was not written as a 30-min individual error");
+
+                    // Corrupt auto-cache invalidation removes bad file and records backoff
+                    CoverArt.InvalidateCached(artDir, "Mario Tennis Fever", mtf, backoff: true);
+                    Check(!File.Exists(mtf) && CoverArt.RetryAfterUtc(artDir, "Mario Tennis Fever") > DateTime.UtcNow, "InvalidateCached removes corrupt auto-cache file and records backoff");
 
                     // Custom and local art preservation: GameLibrary must never override local or custom covers with covers\auto\
-                    string autoStar = CoverArt.EnsureAsync(mine, "Star Runner").Result;   // miss -> empty, put a fake auto file beside it
                     string fakeAutoDir = CoverArt.AutoDir(mine); Directory.CreateDirectory(fakeAutoDir);
                     File.WriteAllBytes(Path.Combine(fakeAutoDir, CoverArt.TitleKey("Star Runner") + ".png"), goodPng);
                     File.WriteAllBytes(Path.Combine(fakeAutoDir, CoverArt.TitleKey("The Legend of Tests: Second") + ".png"), goodPng);

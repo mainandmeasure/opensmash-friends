@@ -59,7 +59,7 @@ namespace OpenSmash.Launcher
         bool _steamShown;
 
         public FriendsPage(IFriendsHost host, IFriendsLink link) { _h = host; _link = link; _press = Click; _motion = new Beat(host.Window, Moved); BufferedGraphicsManager.Current.MaximumBuffer = new Size(3840, 2160);   // (kept from picture to picture, not made anew)
-            host.Window.Disposed += (s, e) => _motion.Dispose(); }
+            host.Window.Disposed += (s, e) => { _motion.Dispose(); _air?.Dispose(); _airBig?.Dispose(); foreach (var f in _fonts.Values) f.Dispose(); _fonts.Clear(); }; }
 
 
         // (the view can be replaced by a newer one at any moment, from another thread: whoever needs two things of it takes it once)
@@ -342,7 +342,7 @@ namespace OpenSmash.Launcher
                 case "fr:steamadd": case "fr:steamcard": if (row != null) _link.Send(new FriendsCommand { Op = id[3..], Name = name, SteamId = row.SteamId }); break;
                 case "fr:steamfind": _link.Send(new FriendsCommand { Op = "steamfind", SteamId = _link.View.SteamMe }); break;
                 case "fr:update": _link.Send(new FriendsCommand { Op = "update", Note = _link.View.UpdateTo.Length > 0 ? "now" : "" }); break;
-                case "fr:mods": case "fr:autoupdate": Send(id[3..]); break;
+                case "fr:mods": case "fr:autoupdate": case "fr:autocovers": Send(id[3..]); break;
                 case "fr:sadd":   // (one press: Steam has the name, and the address comes by itself or with a code)
                     if (row != null) AddSteam(row);
                     break;

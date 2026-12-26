@@ -49,11 +49,19 @@ function Get-Names { $list = Join-Path $addon 'files.txt'; if (Test-Path $list) 
 
 function Get-Stamp([string[]]$folders, [string[]]$files = @()) {   # one hash for the text of many files; of the add-on's, those that are built (Copy-Sources)
     $all = @($folders | Where-Object { Test-Path $_ } | ForEach-Object { Get-ChildItem $_ -Recurse -File | Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } }) + @($files | Where-Object { Test-Path $_ } | Get-Item)
-    $names = @(Get-Names | ForEach-Object { "$addon\$_" })
-    if ($names) { $all = @($all | Where-Object { -not $_.FullName.StartsWith("$addon\", 'OrdinalIgnoreCase') -or $names -contains $_.FullName }) }
-    $lines = foreach ($f in $all | Sort-Object FullName) { $f.Name + ' ' + (Get-FileHash $f.FullName).Hash }
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($name in Get-Names) { $null = $names.Add("$addon\$name") }
+    # Keep the same sort, names and SHA-256 content checks. Avoid a cmdlet pipeline per file.
     $sha = [Security.Cryptography.SHA256]::Create()
-    [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n"))).Replace('-', '')
+    try {
+        $lines = foreach ($f in $all | Sort-Object FullName) {
+            if ($names.Count -and $f.FullName.StartsWith("$addon\", 'OrdinalIgnoreCase') -and !$names.Contains($f.FullName)) { continue }
+            $stream = [IO.File]::OpenRead($f.FullName)
+            try { $f.Name + ' ' + [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+            finally { $stream.Dispose() }
+        }
+        [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n"))).Replace('-', '')
+    } finally { $sha.Dispose() }
 }
 
 # "" when .NET can build the add-on and run it: an SDK of 8 or later, and the desktop runtime

@@ -138,6 +138,7 @@ namespace OpenSmash.Launcher
                 new("fr:tray", "KEEP RUNNING", "Friends stays by the clock when the launcher closes", v.Tray),
                 new("fr:mods", "MOD FIGHTERS", "HewDraw Remix in the private lobbies you host", v.Mods),
                 new("fr:autoupdate", "UPDATE BY ITSELF", "Looked for every hour, never during a match", v.AutoUpdate),
+                new("fr:autocovers", "GAME COVERS", "Find missing game covers online, by title only", v.AutoCovers),
                 new("fr:logs", "SESSION LOGS", "A short log of each game, to repair what goes wrong", v.Logs),
                 new("fr:collect", "FRIENDS' REPORTS", "You get reports when something breaks for a friend", v.Collect),
             };

@@ -115,6 +115,62 @@ static class P
         Key(Keys.X); Look("game_card"); Check(Focus().StartsWith("fr:game:play:"), "X: its card, Play first"); Key(Keys.Escape); Frames(2);
         games[0].FilesLost = true; Key(Keys.X); Look("game_files"); Check(Focus().StartsWith("fr:gamefiles:"), "its files are lost: the card asks for the folder"); Key(Keys.Escape); Frames(2); games[0].FilesLost = false;
         for (int i = 0; i < 2; i++) { Key(Keys.Down); Frames(3); } for (int i = 0; i < 10; i++) { Frames(3); Application.DoEvents(); } Look("games_down"); Check(Focus().StartsWith("fr:game:play:"), "down: the library " + Focus());
+        // Selection outline clipping: selecting a partially clipped bottom tile must never draw cyan pixels across Y(830) into the footer, across scales
+        static int CountCyanPixels(Bitmap image, int yStart)
+        {
+            int hits = 0;
+            for (int py = Math.Clamp(yStart, 0, image.Height); py < image.Height; py++)
+                for (int px = 0; px < image.Width; px++)
+                {
+                    var p = image.GetPixel(px, py);
+                    if (p.R < 95 && p.G > 170 && p.B > 205) hits++;
+                }
+            return hits;
+        }
+        var stillField = page.GetType().GetField("StillForTest", All)!;
+        stillField.SetValue(null, true);
+        foreach (var (sw, sh, tag) in new[] { (1600, 900, "100"), (1280, 720, "80"), (1920, 1080, "120") })
+        {
+            window.ClientSize = new Size(sw, sh);
+            page.GetType().GetField("_slide", All)!.SetValue(page, 0f);
+            page.GetType().GetField("_focus", All)!.SetValue(page, "fr:game:play:recomp|0");
+            page.GetType().GetField("_steer", All)!.SetValue(page, false);
+            using var sbmp = new Bitmap(sw, sh, PixelFormat.Format32bppPArgb);
+            using var sg = Graphics.FromImage(sbmp);
+            for (int i = 0; i < 4; i++) { paint.Invoke(window, new object[] { new PaintEventArgs(sg, new Rectangle(0, 0, sw, sh)) }); Application.DoEvents(); }
+            if (sw == 1600) sbmp.Save(Path.Combine(to, "games_clipped.png"), ImageFormat.Png);
+            int footerTop = (int)Math.Ceiling(sh * 831f / 900f);
+            int cyan = CountCyanPixels(sbmp, footerTop);
+            Check(cyan == 0, $"games selection outline clipped above footer at {sw}x{sh} ({tag}%): cyan={cyan}");
+        }
+        stillField.SetValue(null, null);
+        window.ClientSize = new Size(1600, 900);
+        // Modal GameCard outline must remain unclipped & visible
+        page.GetType().GetField("_focus", All)!.SetValue(page, "fr:game:last:recomp|0");
+        Frames(4); Key(Keys.X); Frames(15);
+        int cardCyan = 0;
+        for (int py = 360; py < 560; py++) for (int px = 480; px < 1120; px++) { var p = bmp.GetPixel(px, py); if (p.R < 95 && p.G > 170 && p.B > 205) cardCyan++; }
+        Check(cardCyan > 200, $"modal GameCard outline remains unclipped: cyan={cardCyan}");
+        Key(Keys.Escape); Frames(3);
+        // Frosted glass tint follows selected cover accent & respects reduced motion (no needless background rebuilds when Still)
+        var airRebuilds = page.GetType().GetProperty("AirRebuilds", All)!;
+        string redCover = Path.Combine(shots, "tint_red.png"), blueCover = Path.Combine(shots, "tint_blue.png");
+        using (var rb = new Bitmap(200, 200)) { using (var rg = Graphics.FromImage(rb)) rg.Clear(Color.FromArgb(220, 30, 40)); rb.Save(redCover, ImageFormat.Png); }
+        using (var bb = new Bitmap(200, 200)) { using (var bg = Graphics.FromImage(bb)) bg.Clear(Color.FromArgb(30, 80, 225)); bb.Save(blueCover, ImageFormat.Png); }
+        games[0].Cover = redCover; games[1].Cover = blueCover;
+        stillField.SetValue(null, true);
+        page.GetType().GetField("_focus", All)!.SetValue(page, "fr:game:last:recomp|0");
+        for (int i = 0; i < 12; i++) { Frames(1); Application.DoEvents(); Thread.Sleep(10); }
+        var pxRed = bmp.GetPixel(1540, 200);
+        int buildsBeforeIdle = (int)airRebuilds.GetValue(page)!;
+        for (int i = 0; i < 8; i++) { Frames(1); Thread.Sleep(10); }
+        int buildsAfterIdle = (int)airRebuilds.GetValue(page)!;
+        page.GetType().GetField("_focus", All)!.SetValue(page, "fr:game:last:recomp|1");
+        for (int i = 0; i < 12; i++) { Frames(1); Application.DoEvents(); Thread.Sleep(10); }
+        var pxBlue = bmp.GetPixel(1540, 200);
+        stillField.SetValue(null, null);
+        Check(pxRed.R - pxRed.B > pxBlue.R - pxBlue.B + 4, $"frosted glass tint shifts with selected cover (red={pxRed.R},{pxRed.G},{pxRed.B} vs blue={pxBlue.R},{pxBlue.G},{pxBlue.B})");
+        Check(buildsAfterIdle == buildsBeforeIdle, $"reduced motion stops idle backdrop rebuilds ({buildsBeforeIdle} -> {buildsAfterIdle})");
         Key(Keys.Escape); Frames(2); Key(Keys.Up); Frames(2);
         link.View.Friends.Clear(); Look("empty"); Key(Keys.Up); Key(Keys.Up); Frames(2);
         Check(Focus() is "fr:go:add" or "fr:picture", "no friends: adding one is marked");

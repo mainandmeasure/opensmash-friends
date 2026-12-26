@@ -30,6 +30,7 @@ namespace OpenSmash.FriendsCore
         [System.Text.Json.Serialization.JsonIgnore] public string Version { get; set; } = "";
         [System.Text.Json.Serialization.JsonIgnore] public string Checked { get; set; } = "";   // see Updates.Look; "" not yet
         [System.Text.Json.Serialization.JsonIgnore] public bool FilesLost { get; set; }       // Mario Kart World: its own files are not where it looks
+        [System.Text.Json.Serialization.JsonIgnore] public bool NeedsCover { get; set; }      // true only when no custom, local, emulator, or auto-cached cover exists
         public DateTime Played { get; set; }
     }
 
@@ -383,9 +384,10 @@ namespace OpenSmash.FriendsCore
         static string Plain(string name) => Regex.Replace(name.ToLowerInvariant(), @"[^\p{L}\p{N}]+", "");
 
         // The picture: the player's own, else one that is on this PC already: beside the game, in a folder Artwork, as the emulator kept
-        // it, the unpacked game's own icon, or the program's icon.
+        // it, the unpacked game's own icon, a locally cached auto-fetched cover, or the program's icon (marking NeedsCover for async lookup).
         string CoverOf(GameEntry g, List<string> emulators)
         {
+            g.NeedsCover = false;
             lock (_lock) if (_kept.Covers.TryGetValue(g.Id, out var own) && System.IO.File.Exists(Path.Combine(_folder, "covers", own))) return Path.Combine(_folder, "covers", own);
             try
             {
@@ -402,11 +404,19 @@ namespace OpenSmash.FriendsCore
                         ?? (g.Kind == "Recomp" || g.Own ? pictures.FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).ToLowerInvariant() is "cover" or "boxart" or "library_600x900" or "portrait") : null);
                     if (mine != null) return mine;
                 }
-                if (g.Kind.StartsWith("Switch")) return "";
-                foreach (string place in new[] { g.Folder, Path.Combine(g.Folder, "control"), Path.Combine(g.Folder, "dump", "control") })
-                    if (First(Path.Combine(place, "icon_AmericanEnglish.dat"), Path.Combine(place, "icon_BritishEnglish.dat"), Path.Combine(place, "icon_Japanese.dat")) is { Length: > 0 } icon) return icon;
+                if (!g.Kind.StartsWith("Switch"))
+                {
+                    foreach (string place in new[] { g.Folder, Path.Combine(g.Folder, "control"), Path.Combine(g.Folder, "dump", "control") })
+                        if (First(Path.Combine(place, "icon_AmericanEnglish.dat"), Path.Combine(place, "icon_BritishEnglish.dat"), Path.Combine(place, "icon_Japanese.dat")) is { Length: > 0 } icon) return icon;
+                }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+            // Preserve dedicated local .ico covers (such as Smash-Ultimate.ico) without fetching online.
+            if (g.Cover.Length > 0 && Path.GetExtension(g.Cover).Equals(".ico", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(g.Cover)) return g.Cover;
+            // Offline-ready local cache of previously fetched covers (never overrides custom or local art above).
+            if (CoverArt.CachedPath(_folder, g.Name) is { Length: > 0 } cached) return cached;
+            g.NeedsCover = CoverArt.SanitizeTitle(g.Name).Length > 0;
+            if (g.Kind.StartsWith("Switch")) return "";
             return g.Cover.Length > 0 ? g.Cover : g.File;
         }
         readonly List<string> _arts = new();   // folders beside the emulators' games that have a folder Artwork

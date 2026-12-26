@@ -52,7 +52,8 @@ namespace OpenSmash.Launcher
         double _movedAt = -10;
         bool _moving, _busy;
         float _breath;   // 0 to 1 and back, about every three seconds
-        static bool Still => !SystemInformation.UIEffectsEnabled;   // (Windows is set to show no animations)
+        static bool Still => StillForTest ?? !SystemInformation.UIEffectsEnabled;   // (Windows is set to show no animations)
+        internal static bool? StillForTest;   // (tests: toggle reduced motion without changing Windows settings)
 
         /// <summary>where that thing is on its way to there; new ones begin at from</summary>
         float Sway(string key, float to, float from, float pull = 320, float drag = 21)
@@ -84,7 +85,7 @@ namespace OpenSmash.Launcher
             bool moving = _springs.Values.Any(p => !p.Rests);
             _moving = moving;
             if (Still && !_busy || _link.View.Playing && !_busy || !_busy && !moving && Form.ActiveForm != _h.Window) { _motion.Stop(); return; }
-            _motion.Start(moving || _clock.Elapsed.TotalSeconds - _movedAt < .4 ? 0 : 33);
+            _motion.Start(moving || _clock.Elapsed.TotalSeconds - _movedAt < .4 ? 0 : 66);
         }
 
         void Moved()
@@ -176,21 +177,21 @@ namespace OpenSmash.Launcher
         void Words(Graphics g, string text, float size, Color ink, float x, float y, float w, float h, int align = 1, bool bold = true)
         {
             var font = F(size, bold);
-            text = FriendWords.Fit(g, UiLocale.Text(text), font, w);
-            float wide = FriendWords.Width(g, text, font);
-            FriendWords.Label(g, text, font, _h.A(ink), align == 0 ? x : align == 1 ? x + (w - wide) / 2 : x + w - wide, y, h, w + 2);
+            var (fitted, wide) = FriendWords.FitMeasured(g, UiLocale.Text(text), font, w);
+            FriendWords.DrawFitted(g, fitted, font, _h.A(ink), align == 0 ? x : align == 1 ? x + (w - wide) / 2 : x + w - wide, y, h);
         }
 
         static GraphicsPath Pill(float x, float y, float w, float h, float r) => Theme.RoundRect(x, y, w, h, r);
         void Fill(Graphics g, Color c, float x, float y, float w, float h, float r) { using var p = Pill(x, y, w, h, r); using var b = new SolidBrush(_h.A(c)); g.FillPath(b, p); }
 
-        void Lifted(Graphics g, float x, float y, float w, float h, float r, float lift)
+        void Lifted(Graphics g, float x, float y, float w, float h, float r, float lift, bool card = true)
         {
-            for (int i = 3; i >= 1; i--) Fill(g, Color.FromArgb((int)(7 + 7 * lift), 0, 0, 0), x - i * _u, y + (i + 2 * lift) * _u, w + 2 * i * _u, h + i * _u, r + i * _u);
-            Fill(g, Look.Card, x, y, w, h, r);
+            for (int i = 2; i >= 1; i--) Fill(g, Color.FromArgb((int)((i == 2 ? 7 : 12) + (i == 2 ? 7 : 11) * lift), 0, 0, 0), x - i * _u, y + (i + 2 * lift) * _u, w + 2 * i * _u, h + i * _u, r + i * _u);
+            if (card) Fill(g, Look.Card, x, y, w, h, r);
         }
 
         // The marker itself: it glides to its new place and glows slowly.
+        RectangleF? _markerClip;
         void PaintMarker(Graphics g, string layer)
         {
             if (_spots.FirstOrDefault(p => Marked(p.Id)) is not { Id: not null } at) return;
@@ -198,8 +199,20 @@ namespace OpenSmash.Launcher
             float round = _rounds.GetValueOrDefault(at.Id, 10 * _u);
             float x = Sway(layer + "x", r.X, r.X, 1700, 68), y = Sway(layer + "y", r.Y, r.Y, 1700, 68), w = Sway(layer + "w", r.Width, r.Width, 1700, 72), h = Sway(layer + "h", r.Height, r.Height, 1700, 72), c = Sway(layer + "r", round, round, 1700, 74);
             float gap = (5 + 1.6f * _breath) * _u;
-            using (var halo = new Pen(_h.A(Color.FromArgb((int)(40 + 50 * _breath), Look.Mark)), 14 * _u)) using (var p = Pill(x - gap, y - gap, w + 2 * gap, h + 2 * gap, c + gap)) g.DrawPath(halo, p);
-            using (var pen = new Pen(_h.A(Mood.Mix(Look.Mark, Color.FromArgb(120, 232, 250), _breath * .7f)), 7 * _u)) using (var p = Pill(x - gap, y - gap, w + 2 * gap, h + 2 * gap, c + gap)) g.DrawPath(pen, p);
+            GraphicsState? clipped = null;
+            if (_card.Length == 0 && layer == "mark:" && _markerClip is { } clip)
+            {
+                float pad = gap + 15 * _u;
+                if (y + h + pad < clip.Top || y - pad > clip.Bottom) return;
+                clipped = g.Save();
+                g.SetClip(clip, CombineMode.Intersect);
+            }
+            try
+            {
+                using (var halo = new Pen(_h.A(Color.FromArgb((int)(40 + 50 * _breath), Look.Mark)), 14 * _u)) using (var p = Pill(x - gap, y - gap, w + 2 * gap, h + 2 * gap, c + gap)) g.DrawPath(halo, p);
+                using (var pen = new Pen(_h.A(Mood.Mix(Look.Mark, Color.FromArgb(120, 232, 250), _breath * .7f)), 7 * _u)) using (var p = Pill(x - gap, y - gap, w + 2 * gap, h + 2 * gap, c + gap)) g.DrawPath(pen, p);
+            }
+            finally { if (clipped != null) g.Restore(clipped); }
         }
         readonly Dictionary<string, float> _rounds = new();
 
@@ -222,49 +235,71 @@ namespace OpenSmash.Launcher
 
         // ---- the slow light behind everything
 
+        const int AirW = 96, AirH = 54;
         Bitmap? _air, _airBig;
-        double _airAt = -1;
+        readonly int[] _airPx = new int[AirW * AirH];
+        double _airAt = -10;
+        float _airR = 235, _airG = 235, _airB = 235, _airA = -1;
+        internal int AirRebuilds { get; private set; }   // (tests & benchmarks: how often the frosted backdrop was recomputed)
         void Air(Graphics g, int w, int h)
         {
+            var (goal, want) = SelectedGameAccent();
+            float tr = Sway("air:r", goal.R, Look.Back.R, 90, 20), tg = Sway("air:g", goal.G, Look.Back.G, 90, 20), tb = Sway("air:b", goal.B, Look.Back.B, 90, 20), ta = Math.Clamp(Sway("air:a", want, 0, 90, 20), 0, 1);
             double now = Still ? 0 : _clock.Elapsed.TotalSeconds;
-            if (_airBig == null || _airBig.Width != w || _airBig.Height != h || now - _airAt > (_moving ? 1.5 : .11))   // (it drifts slowly: what the player moves goes first)
+            bool sized = _airBig == null || _airBig.Width != w || _airBig.Height != h;
+            bool tinted = MathF.Abs(tr - _airR) + MathF.Abs(tg - _airG) + MathF.Abs(tb - _airB) > 1.2f || MathF.Abs(ta - _airA) > .012f;
+            bool due = !Still && now - _airAt > (_moving ? 1.5 : .45);
+            if (sized || tinted && (Still || now - _airAt >= .04) || due)   // (drifts gently; freezes under reduced motion until tint or size changes)
             {
                 _airAt = now;
-                const int aw = 160, ah = 90;
-                _air ??= new Bitmap(aw, ah, PixelFormat.Format32bppRgb);
-                var px = new int[aw * ah];
+                (_airR, _airG, _airB, _airA) = (tr, tg, tb, ta);
+                AirRebuilds++;
+                _air ??= new Bitmap(AirW, AirH, PixelFormat.Format32bppPArgb);
                 float t = (float)(now % 100000);
-                var lights = new (float X, float Y, float R, float Red, float Green, float Blue)[]
+                static float Mix(float a, float b, float k) => a + (b - a) * k;
+                float baseR = Mix(Look.Back.R, tr, .20f * ta), baseG = Mix(Look.Back.G, tg, .20f * ta), baseB = Mix(Look.Back.B, tb, .20f * ta);
+                float hiR = (tr + 255f) * .5f, hiG = (tg + 255f) * .5f, hiB = (tb + 255f) * .5f;
+                float softR = tr * .88f + 28f, softG = tg * .88f + 28f, softB = tb * .88f + 28f;
+                float veilR = (tr + Look.Back.R) * .5f, veilG = (tg + Look.Back.G) * .5f, veilB = (tb + Look.Back.B) * .5f;
+                var lights = new (float X, float Y, float InvR2, float Red, float Green, float Blue)[]
                 {
-                    (.14f + .07f * MathF.Sin(t * .13f), .30f + .10f * MathF.Cos(t * .11f), .34f, 214, 236, 246),
-                    (.50f + .10f * MathF.Sin(t * .09f + 2), .08f + .09f * MathF.Cos(t * .12f + 1), .30f, 219, 243, 222),
-                    (.84f + .07f * MathF.Cos(t * .10f + 4), .74f + .10f * MathF.Sin(t * .14f + 3), .38f, 251, 216, 218),
-                    (.30f + .10f * MathF.Cos(t * .08f + 5), .95f + .06f * MathF.Sin(t * .10f), .28f, 250, 240, 212),
+                    (.14f + .07f * MathF.Sin(t * .13f), .30f + .10f * MathF.Cos(t * .11f), 1f / (.34f * .34f * .22f), Mix(214, tr, .56f * ta), Mix(236, tg, .56f * ta), Mix(246, tb, .56f * ta)),
+                    (.50f + .10f * MathF.Sin(t * .09f + 2), .08f + .09f * MathF.Cos(t * .12f + 1), 1f / (.30f * .30f * .22f), Mix(219, hiR, .50f * ta), Mix(243, hiG, .50f * ta), Mix(222, hiB, .50f * ta)),
+                    (.84f + .07f * MathF.Cos(t * .10f + 4), .74f + .10f * MathF.Sin(t * .14f + 3), 1f / (.38f * .38f * .22f), Mix(251, softR, .46f * ta), Mix(216, softG, .46f * ta), Mix(218, softB, .46f * ta)),
+                    (.30f + .10f * MathF.Cos(t * .08f + 5), .95f + .06f * MathF.Sin(t * .10f), 1f / (.28f * .28f * .22f), Mix(250, veilR, .42f * ta), Mix(240, veilG, .42f * ta), Mix(212, veilB, .42f * ta)),
                 };
-                for (int y = 0; y < ah; y++)
-                    for (int x = 0; x < aw; x++)
+                const float invW = 1f / AirW, invH = 1f / AirH, aspect = (float)AirH / AirW;
+                for (int y = 0; y < AirH; y++)
+                {
+                    float ny = (y + .5f) * invH;
+                    int row = y * AirW;
+                    for (int x = 0; x < AirW; x++)
                     {
-                        float r = Look.Back.R, gr = Look.Back.G, b = Look.Back.B;
-                        foreach (var l in lights)
+                        float nx = (x + .5f) * invW;
+                        float r = baseR, gr = baseG, b = baseB;
+                        for (int i = 0; i < 4; i++)
                         {
-                            float dx = (x + .5f) / aw - l.X, dy = ((y + .5f) / ah - l.Y) * ah / aw, k = MathF.Exp(-(dx * dx + dy * dy) / (l.R * l.R * .22f));
+                            var l = lights[i];
+                            float dx = nx - l.X, dy = (ny - l.Y) * aspect, k = MathF.Exp(-(dx * dx + dy * dy) * l.InvR2);
                             r += (l.Red - r) * k; gr += (l.Green - gr) * k; b += (l.Blue - b) * k;
                         }
-                        float grain = ((x * 97 + y * 57 + x * y * 13) & 15) / 16f;   // (between two shades: no steps are seen)
-                        px[y * aw + x] = (int)(r + grain) << 16 | (int)(gr + grain) << 8 | (int)(b + grain);
+                        float grain = ((x * 97 + y * 57 + x * y * 13) & 15) * (1f / 16f);   // (between two shades: no steps are seen)
+                        int ir = Math.Clamp((int)(r + grain), 0, 255), ig = Math.Clamp((int)(gr + grain), 0, 255), ib = Math.Clamp((int)(b + grain), 0, 255);
+                        _airPx[row + x] = unchecked((int)0xFF000000) | ir << 16 | ig << 8 | ib;
                     }
-                var data = _air.LockBits(new Rectangle(0, 0, aw, ah), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
-                System.Runtime.InteropServices.Marshal.Copy(px, 0, data.Scan0, px.Length);
+                }
+                var data = _air.LockBits(new Rectangle(0, 0, AirW, AirH), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+                System.Runtime.InteropServices.Marshal.Copy(_airPx, 0, data.Scan0, _airPx.Length);
                 _air.UnlockBits(data);
-                if (_airBig == null || _airBig.Width != w || _airBig.Height != h) { _airBig?.Dispose(); _airBig = new Bitmap(w, h, PixelFormat.Format32bppRgb); }
-                using var to = Graphics.FromImage(_airBig);
+                if (sized) { _airBig?.Dispose(); _airBig = new Bitmap(w, h, PixelFormat.Format32bppPArgb); }
+                using var to = Graphics.FromImage(_airBig!);
                 to.CompositingMode = CompositingMode.SourceCopy; to.InterpolationMode = InterpolationMode.HighQualityBilinear; to.PixelOffsetMode = PixelOffsetMode.Half;
                 using var how = new ImageAttributes(); how.SetWrapMode(WrapMode.TileFlipXY);
-                to.DrawImage(_air, new Rectangle(0, 0, w, h), 0, 0, aw, ah, GraphicsUnit.Pixel, how);
+                to.DrawImage(_air, new Rectangle(0, 0, w, h), 0, 0, AirW, AirH, GraphicsUnit.Pixel, how);
             }
             var keep = (g.CompositingMode, g.InterpolationMode);
-            if (_h.Alpha >= 1) { g.CompositingMode = CompositingMode.SourceCopy; g.DrawImageUnscaled(_airBig, 0, 0); g.CompositingMode = keep.CompositingMode; }
-            else { using var how = new ImageAttributes(); how.SetColorMatrix(new ColorMatrix { Matrix33 = _h.Alpha }); g.DrawImage(_airBig, new Rectangle(0, 0, w, h), 0, 0, w, h, GraphicsUnit.Pixel, how); }
+            if (_h.Alpha >= 1) { g.CompositingMode = CompositingMode.SourceCopy; g.DrawImageUnscaled(_airBig!, 0, 0); g.CompositingMode = keep.CompositingMode; }
+            else { using var how = new ImageAttributes(); how.SetColorMatrix(new ColorMatrix { Matrix33 = _h.Alpha }); g.DrawImage(_airBig!, new Rectangle(0, 0, w, h), 0, 0, w, h, GraphicsUnit.Pixel, how); }
         }
 
         // ---- round pictures, kept in the size they are shown
@@ -308,11 +343,11 @@ namespace OpenSmash.Launcher
             _u = Math.Min(W / 1600f, (H - top) / 900f);
             _w = W; _hh = H;
             _ox = (W - 1600 * _u) / 2; _oy = top + (H - top - 900 * _u) / 2;
-            _spots.Clear(); _rounds.Clear();
+            _spots.Clear(); _rounds.Clear(); _markerClip = null;
             var state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            g.InterpolationMode = _moving ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
             if (top > 0) g.SetClip(new RectangleF(0, top, W, H - top));
             Air(g, W, H);
@@ -717,6 +752,7 @@ namespace OpenSmash.Launcher
             _steer = false;
             _slide = Math.Clamp(_slide, 0, most);
             float slide = Sway("slide", _slide, _slide, 260, 30), y = top - slide;
+            if (_card.Length == 0) _markerClip = new RectangleF(0, Y(140), _w, Y(824) - Y(140));
             var keep = g.Save();
             g.SetClip(new RectangleF(0, Y(140), _w, Y(824) - Y(140)), CombineMode.Intersect);
             int n = 0;

@@ -74,6 +74,102 @@ static class GamesTests
             Check(File.ReadAllText(ini) == "# \u00fcber\r\nwidth = 1920\r\nromfs = " + beside + "\r\nlast = 1\r\n" && Directory.GetFiles(Path.GetDirectoryName(ini)!, "*.bak") is { Length: 1 } kept && File.ReadAllBytes(kept[0]).SequenceEqual(was), "only that value changed, the old file is kept");
             Ini("romfs = Q:\\x\n"); Files(@"kart\game\romfs"); Check(!KartFiles.Works(kart, out fits) && fits.Count == 2 && File.ReadAllText(ini) == "romfs = Q:\\x\n", "two fit: nothing is chosen for the player");
             Ini("width = 1\n"); Check(KartFiles.Works(kart, out _), "no line, and the files are in its folder: the game takes them"); Ini("romfs = ..\\romfs\n"); Check(KartFiles.Works(kart, out _), "a path from its own folder");
+
+            // Automatic online cover fetching: sanitization, allowlist, WebP->PNG thumb, validation, caching, backoff, custom/local preservation
+            {
+                Check(CoverArt.SanitizeTitle(@"C:\Users\markj\Games\Mario Kart 8 (USA) [0100152000022000].nsp") == "Mario Kart 8", "cover title strips paths, brackets, and extensions");
+                Check(CoverArt.IsAllowedUri(new Uri("https://en.wikipedia.org/w/api.php")) && CoverArt.IsAllowedUri(new Uri("https://upload.wikimedia.org/wikipedia/en/a/ab/x.jpg")) && CoverArt.IsAllowedUri(new Uri("https://thumb.wikimedia.org/wikipedia/en/thumb/1/1a/MarioTennisFever.webp/330px-MarioTennisFever.webp.png")), "allowlisted Wikimedia HTTPS hosts accepted");
+                Check(!CoverArt.IsAllowedUri(new Uri("http://en.wikipedia.org/w/api.php")) && !CoverArt.IsAllowedUri(new Uri("https://evil.example/cover.png")) && !CoverArt.IsAllowedUri(new Uri("https://en.wikipedia.org:8443/w/api.php")), "HTTP downgrade, unknown hosts, and non-default ports refused");
+
+                var webpUrls = CoverArt.BuildImageUrls("https://upload.wikimedia.org/wikipedia/en/1/1a/MarioTennisFever.webp?utm_source=en.wikipedia.org", "");
+                Check(webpUrls.Count == 2 && webpUrls[0].AbsoluteUri == "https://thumb.wikimedia.org/wikipedia/en/thumb/1/1a/MarioTennisFever.webp/330px-MarioTennisFever.webp.png" && webpUrls[1].AbsoluteUri.EndsWith("/250px-MarioTennisFever.webp.png"), "Wikimedia WebP converts to portable PNG thumbnail URLs without tracking query");
+                var svgUrls = CoverArt.BuildImageUrls("https://upload.wikimedia.org/wikipedia/commons/e/e1/Logo.svg", "");
+                Check(svgUrls.Count == 0, "raw SVG URLs are skipped");
+
+                static byte[] MakePng(int w, int h)
+                {
+                    var d = new byte[256];
+                    byte[] hdr = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R' };
+                    Array.Copy(hdr, d, hdr.Length);
+                    d[16] = (byte)(w >> 24); d[17] = (byte)(w >> 16); d[18] = (byte)(w >> 8); d[19] = (byte)w;
+                    d[20] = (byte)(h >> 24); d[21] = (byte)(h >> 16); d[22] = (byte)(h >> 8); d[23] = (byte)h;
+                    return d;
+                }
+                static byte[] MakeJpeg(int w, int h)
+                {
+                    var d = new byte[256];
+                    d[0] = 0xFF; d[1] = 0xD8; d[2] = 0xFF; d[3] = 0xC0; d[4] = 0x00; d[5] = 0x0B; d[6] = 8;
+                    d[7] = (byte)(h >> 8); d[8] = (byte)h; d[9] = (byte)(w >> 8); d[10] = (byte)w;
+                    return d;
+                }
+                var goodPng = MakePng(330, 330);
+                var goodJpg = MakeJpeg(250, 353);
+                Check(CoverArt.ValidateImage(goodPng, out var extP) && extP == ".png" && CoverArt.ValidateImage(goodJpg, out var extJ) && extJ == ".jpg", "valid PNG and JPEG headers accepted");
+                Check(!CoverArt.ValidateImage(System.Text.Encoding.UTF8.GetBytes("<html><body>404</body></html>" + new string(' ', 150)), out _) && !CoverArt.ValidateImage(MakePng(8, 8), out _) && !CoverArt.ValidateImage(MakePng(5000, 5000), out _), "HTML, tiny, and oversized images rejected");
+
+                var prevTransport = CoverArt.TransportForTest;
+                var prevSkip = CoverArt.SkipPacingForTest;
+                CoverArt.SkipPacingForTest = true;
+                CoverArt.ClearCooldownForTest();
+                string artDir = Path.Combine(box, "artfriends");
+                var seenUris = new List<Uri>();
+                try
+                {
+                    CoverArt.TransportForTest = (uri, ct) =>
+                    {
+                        seenUris.Add(uri);
+                        string u = uri.AbsoluteUri;
+                        if (u.Contains("Mario%20Tennis%20Fever"))
+                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{"1":{"index":1,"title":"Mario Tennis Fever","description":"2026 video game","thumbnail":{"source":"https://upload.wikimedia.org/wikipedia/en/1/1a/MarioTennisFever.webp?utm_source=test"}}}}}""")));
+                        if (u.EndsWith("/330px-MarioTennisFever.webp.png"))
+                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodPng));
+                        if (u.Contains("GTA%20Vice%20City%20Stories"))
+                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{"1":{"index":1,"title":"Grand Theft Auto: Vice City Stories","description":"2006 video game","thumbnail":{"source":"https://upload.wikimedia.org/wikipedia/en/3/3e/GTA_Vice_City_Stories_PSP_boxart.jpg"}}}}}""")));
+                        if (u.EndsWith("GTA_Vice_City_Stories_PSP_boxart.jpg"))
+                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodJpg));
+                        if (u.Contains("Mario%20Kart%208"))
+                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{"1":{"index":1,"title":"Mario Kart 8","description":"2014 video game","thumbnail":{"source":"https://upload.wikimedia.org/wikipedia/en/b/b5/MarioKart8Boxart.jpg"}}}}}""")));
+                        if (u.EndsWith("MarioKart8Boxart.jpg"))
+                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodJpg));
+                        if (u.Contains("EvilRedirectGame"))
+                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.Redirect, Array.Empty<byte>(), new Uri("https://evil.example/pwn.png")));
+                        if (u.Contains("OfflineGame"))
+                            throw new System.Net.Http.HttpRequestException("offline");
+                        return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{}}}""")));
+                    };
+
+                    string mtf = CoverArt.EnsureAsync(artDir, "Mario Tennis Fever").Result;
+                    string gta = CoverArt.EnsureAsync(artDir, "GTA Vice City Stories").Result;
+                    string mk8 = CoverArt.EnsureAsync(artDir, "Mario Kart 8").Result;
+                    Check(mtf.EndsWith(".png") && File.Exists(mtf) && gta.EndsWith(".jpg") && File.Exists(gta) && mk8.EndsWith(".jpg") && File.Exists(mk8), "missing examples fetched, validated, and cached locally (including WebP->PNG)");
+                    Check(seenUris.All(u => !u.AbsoluteUri.Contains(box, StringComparison.OrdinalIgnoreCase)), "online cover requests contain only sanitized titles, never local paths");
+
+                    int beforeCached = seenUris.Count;
+                    Check(CoverArt.EnsureAsync(artDir, "Mario Tennis Fever").Result == mtf && seenUris.Count == beforeCached, "cached cover is returned offline with zero network calls");
+
+                    Check(CoverArt.EnsureAsync(artDir, "EvilRedirectGame").Result == "", "off-domain redirect is rejected cleanly");
+                    Check(CoverArt.EnsureAsync(artDir, "OfflineGame").Result == "", "offline failure falls back cleanly without throwing");
+                    int afterOffline = seenUris.Count;
+                    Check(CoverArt.EnsureAsync(artDir, "OfflineGame").Result == "" && seenUris.Count == afterOffline, "offline error backoff prevents immediate retry spam");
+
+                    // Custom and local art preservation: GameLibrary must never override local or custom covers with covers\auto\
+                    string autoStar = CoverArt.EnsureAsync(mine, "Star Runner").Result;   // miss -> empty, put a fake auto file beside it
+                    string fakeAutoDir = CoverArt.AutoDir(mine); Directory.CreateDirectory(fakeAutoDir);
+                    File.WriteAllBytes(Path.Combine(fakeAutoDir, CoverArt.TitleKey("Star Runner") + ".png"), goodPng);
+                    File.WriteAllBytes(Path.Combine(fakeAutoDir, CoverArt.TitleKey("The Legend of Tests: Second") + ".png"), goodPng);
+                    var relook = new GameLibrary(mine).Look(smash, "");
+                    var starAfter = relook.First(g => g.Name == "Star Runner");
+                    var testsAfter = relook.First(g => g.Name == "The Legend of Tests: Second");
+                    Check(starAfter.Cover.EndsWith("cover.png") && !starAfter.NeedsCover, "local game cover takes precedence over auto-cached cover");
+                    Check(testsAfter.Cover.Contains(Path.Combine("covers", "auto")) && !testsAfter.NeedsCover, "missing game cover uses auto-cached cover offline");
+                }
+                finally
+                {
+                    CoverArt.TransportForTest = prevTransport;
+                    CoverArt.SkipPacingForTest = prevSkip;
+                    CoverArt.ClearCooldownForTest();
+                }
+            }
         }
         finally { try { Directory.Delete(box, true); } catch (IOException) { } }
         Console.WriteLine(_bad == 0 ? "ALL PASS" : _bad + " FAILED");

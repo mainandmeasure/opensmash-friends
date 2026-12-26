@@ -21,11 +21,23 @@ namespace OpenSmash.Launcher
     static class FriendWords
     {
         static readonly Dictionary<float, Font> Emojis = new();
+        static readonly Dictionary<(string Text, float Size, FontStyle Style, string Family), float> WidthCache = new();
+        static readonly Dictionary<(string Text, float Size, FontStyle Style, string Family, int Room), (string Fitted, float Width)> FitCache = new();
 
         static Font Emoji(float px)
         {
             if (!Emojis.TryGetValue(px, out var f)) Emojis[px] = f = new Font("Segoe UI Emoji", px, FontStyle.Regular, GraphicsUnit.Pixel);
             return f;
+        }
+
+        static bool HasEmoji(string text)
+        {
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (char.IsSurrogate(c) || (c is >= '\u2600' and <= '\u27bf' && c != '\u2605')) return true;
+            }
+            return false;
         }
 
         static bool IsEmoji(string element) => char.IsSurrogate(element[0]) || element[0] is >= '\u2600' and <= '\u27bf' && element[0] != '\u2605';
@@ -37,27 +49,76 @@ namespace OpenSmash.Launcher
         }
 
         /// <summary>without emojis, for where they cannot be drawn</summary>
-        public static string Plain(string text) => string.Join(" ", string.Concat(Elements(text).Where(e => !IsEmoji(e))).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        public static string Plain(string text) => !HasEmoji(text) ? string.Join(" ", text.Split(' ', StringSplitOptions.RemoveEmptyEntries)) : string.Join(" ", string.Concat(Elements(text).Where(e => !IsEmoji(e))).Split(' ', StringSplitOptions.RemoveEmptyEntries));
 
         static List<(string Text, bool Emoji)> Runs(string text)
         {
             var runs = new List<(string Text, bool Emoji)>();
+            if (!HasEmoji(text)) { if (text.Length > 0) runs.Add((text, false)); return runs; }
+            var buf = new System.Text.StringBuilder(text.Length);
+            bool? cur = null;
             foreach (var element in Elements(text))
             {
                 bool emoji = IsEmoji(element);
                 string shown = emoji ? element.Replace("\u200d", "").Replace("\ufe0f", "") : element;
-                if (runs.Count > 0 && runs[^1].Emoji == emoji) runs[^1] = (runs[^1].Text + shown, emoji);
-                else runs.Add((shown, emoji));
+                if (cur != null && cur != emoji) { runs.Add((buf.ToString(), cur.Value)); buf.Clear(); }
+                cur = emoji;
+                buf.Append(shown);
             }
+            if (cur != null && buf.Length > 0) runs.Add((buf.ToString(), cur.Value));
             return runs;
         }
 
-        public static float Width(Graphics g, string text, Font f, float spacing = 0) =>
-            Runs(text).Sum(r => r.Emoji ? g.MeasureString(r.Text, Emoji(f.Size), 100000, Theme.Typo).Width : Theme.TextWidth(g, r.Text, f, spacing));
-
-        public static string Fit(Graphics g, string text, Font f, float room, float spacing = 0)
+        public static float Width(Graphics g, string text, Font f, float spacing = 0)
         {
-            if (Width(g, text, f, spacing) <= room) return text;
+            if (text.Length == 0) return 0;
+            if (spacing == 0)
+            {
+                var key = (text, f.Size, f.Style, f.Name);
+                if (WidthCache.TryGetValue(key, out float cached)) return cached;
+                float measured = !HasEmoji(text) ? Theme.TextWidth(g, text, f, 0) : MeasureRuns(g, text, f, 0);
+                if (WidthCache.Count > 2048) WidthCache.Clear();
+                return WidthCache[key] = measured;
+            }
+            return !HasEmoji(text) ? Theme.TextWidth(g, text, f, spacing) : MeasureRuns(g, text, f, spacing);
+        }
+
+        static float MeasureRuns(Graphics g, string text, Font f, float spacing)
+        {
+            float sum = 0;
+            foreach (var r in Runs(text)) sum += r.Emoji ? g.MeasureString(r.Text, Emoji(f.Size), 100000, Theme.Typo).Width : Theme.TextWidth(g, r.Text, f, spacing);
+            return sum;
+        }
+
+        public static (string Fitted, float Width) FitMeasured(Graphics g, string text, Font f, float room, float spacing = 0)
+        {
+            if (text.Length == 0) return ("", 0);
+            int roomKey = (int)MathF.Floor(room);
+            if (spacing == 0)
+            {
+                var key = (text, f.Size, f.Style, f.Name, roomKey);
+                if (FitCache.TryGetValue(key, out var cached)) return cached;
+                float full = Width(g, text, f, 0);
+                (string, float) res;
+                if (full <= room) res = (text, full);
+                else
+                {
+                    string cut = FitSlow(g, text, f, room, 0);
+                    res = (cut, Width(g, cut, f, 0));
+                }
+                if (FitCache.Count > 2048) FitCache.Clear();
+                return FitCache[key] = res;
+            }
+            float w = Width(g, text, f, spacing);
+            if (w <= room) return (text, w);
+            string s = FitSlow(g, text, f, room, spacing);
+            return (s, Width(g, s, f, spacing));
+        }
+
+        public static string Fit(Graphics g, string text, Font f, float room, float spacing = 0) => FitMeasured(g, text, f, room, spacing).Fitted;
+
+        static string FitSlow(Graphics g, string text, Font f, float room, float spacing)
+        {
             var elements = Elements(text).ToList();
             int low = 0, high = elements.Count;
             while (low < high)
@@ -90,13 +151,15 @@ namespace OpenSmash.Launcher
                 string now = words[i++];
                 while (i < words.Length && Width(g, now + " " + words[i], f) <= room) now += " " + words[i++];
                 float w = Width(g, now, f);
-                Label(g, now, f, color, x + (room - w) / 2, y, line, room + 2);
+                DrawFitted(g, now, f, color, x + (room - w) / 2, y, line);
             }
         }
 
-        public static void Label(Graphics g, string text, Font f, Color color, float x, float y, float h, float room)
+        public static void DrawFitted(Graphics g, string fitted, Font f, Color color, float x, float y, float h)
         {
-            foreach (var (run, emoji) in Runs(Fit(g, text, f, room)))
+            if (fitted.Length == 0) return;
+            if (!HasEmoji(fitted)) { Theme.Label(g, fitted, f, color, x, y, h); return; }
+            foreach (var (run, emoji) in Runs(fitted))
             {
                 if (!emoji) { x += Theme.Label(g, run, f, color, x, y, h); continue; }
                 var (cap, top) = Theme.Caps(f);
@@ -105,6 +168,9 @@ namespace OpenSmash.Launcher
                 x += g.MeasureString(run, Emoji(f.Size), 100000, Theme.Typo).Width;
             }
         }
+
+        public static void Label(Graphics g, string text, Font f, Color color, float x, float y, float h, float room) =>
+            DrawFitted(g, Fit(g, text, f, room), f, color, x, y, h);
     }
 
     static class Avatar

@@ -94,6 +94,7 @@ namespace OpenSmash.FriendsCore
         public bool KartNotes { get; set; } = true;
         public bool OnlineNotes { get; set; } = true;   // a notification when a friend comes online
         public bool TellGame { get; set; } = true;      // friends see the name of the game that Steam runs here
+        public bool AutoCovers { get; set; } = true;    // missing game covers are looked up online, by title only
         public bool Discord { get; set; } = true;       // the card on Discord for private lobbies, with Ask to Join
         public string DiscordMic { get; set; } = DiscordMute.Ask;   // Discord's microphone around a match: ask, auto, off
         public bool GameChat { get; set; } = true;   // messages show over a running Smash

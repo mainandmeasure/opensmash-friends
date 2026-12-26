@@ -105,6 +105,7 @@ namespace OpenSmash.FriendsCore
         public string UpdateNotes { get; set; } = "";
         public int UpdatePercent { get; set; }
         public bool AutoUpdate { get; set; }
+        public bool AutoCovers { get; set; } = true;
         public bool Mods { get; set; }
         public string CallId { get; set; } = "";
         public long GameRevision { get; set; }

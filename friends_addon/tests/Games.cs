@@ -281,6 +281,168 @@ static class GamesTests
                     CoverArt.ClearCooldownForTest();
                 }
             }
+
+            // Custom feed catalog: SQLite schema, ETag/cursor preservation, conditional upsert, parsers, 304/429, SHA-256 & .backups
+            {
+                Check(FeedFetcher.NormalizeTitleKey("Fire Emblem: Fortune's Weave") == "fire-emblem-fortunes-weave"
+                    && FeedFetcher.NormalizeTitleKey("Fire Emblem: Fortune\u2019s Weave (v1.0.4)") == "fire-emblem-fortunes-weave"
+                    && FeedFetcher.NormalizeTitleKey("MKW Recomp v0.2.14") == "mkw-recomp"
+                    && FeedFetcher.NormalizeTitleKey("Super Mario 3D World\u2122 + Bowser's Fury") == "super-mario-3d-world-bowsers-fury",
+                    "FeedFetcher.NormalizeTitleKey strips punctuation, trademarks, and trailing versions");
+
+                var gh = FeedFetcher.ParseGitHubReleases("""
+                    [
+                      {
+                        "id": 9001,
+                        "tag_name": "v0.6.5",
+                        "name": "Super Smash Bros. Ultimate v0.6.5",
+                        "html_url": "https://github.com/recomp/opensmash/releases/tag/v0.6.5",
+                        "body": "Safe update\nSHA256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "published_at": "2026-12-25T10:00:00Z",
+                        "updated_at": "2026-12-25T11:00:00Z",
+                        "draft": false,
+                        "assets": [
+                          { "name": "opensmash-linux.tar.gz", "browser_download_url": "https://example.com/linux.tar.gz" },
+                          { "name": "opensmash-win64.zip", "browser_download_url": "https://example.com/win64.zip" }
+                        ]
+                      },
+                      { "id": 9002, "tag_name": "v0.6.6-draft", "draft": true, "assets": [] }
+                    ]
+                    """, "https://api.github.com/repos/recomp/opensmash/releases");
+                Check(gh.Count == 1 && gh[0].SourcePostId == "9001" && gh[0].TitleKey == "super-smash-bros-ultimate"
+                    && gh[0].Version == "v0.6.5" && gh[0].DownloadUrl == "https://example.com/win64.zip"
+                    && gh[0].Sha256 == new string('a', 64),
+                    "FeedFetcher.ParseGitHubReleases parses releases, skips drafts, picks win64 zip & sha256");
+
+                var rss = FeedFetcher.ParseRss("""
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+                      <channel><title>Feed</title>
+                        <item>
+                          <guid>rss-fefw-104</guid>
+                          <title>Fire Emblem: Fortune's Weave v1.0.4</title>
+                          <link>https://recomp.example/fefw</link>
+                          <pubDate>Fri, 25 Dec 2026 12:00:00 GMT</pubDate>
+                          <description>SHA bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</description>
+                          <enclosure url="https://recomp.example/fefw.zip" type="application/zip" />
+                          <media:thumbnail url="https://recomp.example/fefw.png" />
+                        </item>
+                      </channel>
+                    </rss>
+                    """, "https://recomp.example/feed.xml");
+                Check(rss.Count == 1 && rss[0].SourcePostId == "rss-fefw-104" && rss[0].TitleKey == "fire-emblem-fortunes-weave"
+                    && rss[0].Version == "v1.0.4" && rss[0].DownloadUrl == "https://recomp.example/fefw.zip"
+                    && rss[0].CoverUrl == "https://recomp.example/fefw.png" && rss[0].Sha256 == new string('b', 64),
+                    "FeedFetcher.ParseRss parses RSS 2.0 items, enclosures, media thumbnails, and sha256");
+
+                var jf = FeedFetcher.ParseJsonFeed("""
+                    {
+                      "version": "https://jsonfeed.org/version/1.1",
+                      "items": [
+                        {
+                          "id": "jf-mkw-0214",
+                          "url": "https://ports.example/mkw",
+                          "title": "MKW Recomp (v0.2.14)",
+                          "date_published": "2026-12-25T09:00:00Z",
+                          "date_modified": "2026-12-25T10:30:00Z",
+                          "image": "https://ports.example/mkw.jpg",
+                          "version": "v0.2.14",
+                          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                          "attachments": [{ "url": "https://ports.example/mkw.zip", "mime_type": "application/zip" }]
+                        }
+                      ]
+                    }
+                    """, "https://ports.example/feed.json");
+                Check(jf.Count == 1 && jf[0].SourcePostId == "jf-mkw-0214" && jf[0].TitleKey == "mkw-recomp"
+                    && jf[0].Version == "v0.2.14" && jf[0].DownloadUrl == "https://ports.example/mkw.zip"
+                    && jf[0].CoverUrl == "https://ports.example/mkw.jpg" && jf[0].Sha256 == new string('c', 64),
+                    "FeedFetcher.ParseJsonFeed parses JSON Feed v1.1 items, attachments, and sha256");
+
+                using var db = CatalogDb.OpenInFolder(Path.Combine(box, "catalogdb"));
+                var s1 = db.AddSource("GH", "https://api.github.com/repos/a/b/releases", "github_releases", true);
+                db.RecordSyncOk(s1.Id, "\"etag-1\"", "cursor-1");
+                db.RecordSyncError(s1.Id, "HTTP 429");
+                var st = db.GetSyncState(s1.Id);
+                Check(st != null && st.Etag == "\"etag-1\"" && st.Cursor == "cursor-1" && st.LastOkAt != null && st.LastError == "HTTP 429",
+                    "CatalogDb.RecordSyncError preserves valid etag, cursor, and last_ok_at");
+
+                Check(db.UpsertGameRelease(s1.Id, gh[0]) == 1 && db.UpsertGameRelease(s1.Id, gh[0]) == 0,
+                    "CatalogDb.UpsertGameRelease skips conflict update when version & modified_at are unchanged");
+                var ghV2 = new CatalogReleaseInput
+                {
+                    SourcePostId = gh[0].SourcePostId, SourceUrl = gh[0].SourceUrl, Title = gh[0].Title,
+                    TitleKey = gh[0].TitleKey, Version = "v0.6.6", DownloadUrl = gh[0].DownloadUrl,
+                    Sha256 = gh[0].Sha256, PublishedAt = gh[0].PublishedAt, ModifiedAt = gh[0].ModifiedAt, RawJson = gh[0].RawJson
+                };
+                Check(db.UpsertGameRelease(s1.Id, ghV2) == 1, "CatalogDb.UpsertGameRelease updates row when version changes");
+
+                // SyncAllAsync with 304 Not Modified and 429 retry + CatalogUpdated gating
+                var prevFeed = FeedFetcher.TestTransport;
+                bool prevSkipBackoff = FeedFetcher.SkipBackoffDelayForTest;
+                int catalogEvents = 0;
+                Action<int> onUpd = n => { if (n > 0) catalogEvents += n; };
+                CatalogSync.CatalogUpdated += onUpd;
+                try
+                {
+                    FeedFetcher.SkipBackoffDelayForTest = true;
+                    int calls = 0;
+                    FeedFetcher.TestTransport = (uri, inm, ct) =>
+                    {
+                        calls++;
+                        if (calls == 1) return Task.FromResult((System.Net.HttpStatusCode.TooManyRequests, "", (string?)null, (TimeSpan?)TimeSpan.FromSeconds(1)));
+                        return Task.FromResult((System.Net.HttpStatusCode.NotModified, "", (string?)"\"etag-1\"", (TimeSpan?)null));
+                    };
+                    var sync304 = CatalogSync.SyncAllAsync(db).GetAwaiter().GetResult();
+                    Check(calls == 2 && sync304.ChangedCount == 0 && sync304.Errors.Count == 0 && catalogEvents == 0,
+                        "CatalogSync backs off on 429, handles 304 Not Modified without parsing body, and does not emit CatalogUpdated when changed_count == 0");
+                }
+                finally
+                {
+                    CatalogSync.CatalogUpdated -= onUpd;
+                    FeedFetcher.TestTransport = prevFeed;
+                    FeedFetcher.SkipBackoffDelayForTest = prevSkipBackoff;
+                }
+
+                db.DeleteSource(s1.Id);
+                Check(db.CountReleases() == 0 && db.CountSyncStates() == 0, "CatalogDb PRAGMA foreign_keys cascades deletes across sync_state and game_release");
+
+                // Update integrity: VerifySha256, BackupUserSaves -> .backups, ExtractZipSafe + zip-slip guard
+                string updDir = Path.Combine(box, "updgame");
+                string savesDir = Path.Combine(updDir, "saves");
+                Directory.CreateDirectory(savesDir);
+                File.WriteAllText(Path.Combine(savesDir, "slot1.sav"), "save-payload");
+                string payloadFile = Path.Combine(box, "payload.bin");
+                File.WriteAllBytes(payloadFile, System.Text.Encoding.UTF8.GetBytes("recomp-bytes"));
+                string expectedHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("recomp-bytes"))).ToLowerInvariant();
+                Check(CatalogSync.VerifySha256(payloadFile, expectedHash, out _) && !CatalogSync.VerifySha256(payloadFile, new string('0', 64), out _),
+                    "CatalogSync.VerifySha256 enforces SHA-256 digest match");
+
+                string? backup = CatalogSync.BackupUserSaves(updDir);
+                Check(backup != null && backup.Contains(".backups") && File.ReadAllText(Path.Combine(backup, "saves", "slot1.sav")) == "save-payload",
+                    "CatalogSync.BackupUserSaves backs up user saves into .backups before extraction");
+
+                string goodZip = Path.Combine(box, "good.zip");
+                using (var z = System.IO.Compression.ZipFile.Open(goodZip, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    var e = z.CreateEntry("bin/game.exe");
+                    using var sw = new StreamWriter(e.Open());
+                    sw.Write("new-exe");
+                }
+                CatalogSync.ExtractZipSafe(goodZip, updDir);
+                Check(File.ReadAllText(Path.Combine(updDir, "bin", "game.exe")) == "new-exe",
+                    "CatalogSync.ExtractZipSafe extracts valid archive into target folder");
+
+                string evilZip = Path.Combine(box, "evil.zip");
+                using (var z = System.IO.Compression.ZipFile.Open(evilZip, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    var e = z.CreateEntry("../escape.txt");
+                    using var sw = new StreamWriter(e.Open());
+                    sw.Write("bad");
+                }
+                bool blockedSlip = false;
+                try { CatalogSync.ExtractZipSafe(evilZip, updDir); } catch (InvalidDataException) { blockedSlip = true; }
+                Check(blockedSlip, "CatalogSync.ExtractZipSafe refuses zip-slip traversal entries");
+            }
         }
         finally { try { Directory.Delete(box, true); } catch (IOException) { } }
         Console.WriteLine(_bad == 0 ? "ALL PASS" : _bad + " FAILED");

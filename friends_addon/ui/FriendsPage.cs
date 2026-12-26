@@ -63,6 +63,7 @@ namespace OpenSmash.Launcher
             _h = host; _link = link; _press = Click; _motion = new Beat(host.Window, Moved);
             BufferedGraphicsManager.Current.MaximumBuffer = new Size(3840, 2160);   // (kept from picture to picture, not made anew)
             RefreshMotionPreference();
+            InitCatalog();
             Microsoft.Win32.UserPreferenceChangedEventHandler onPref = (_, _) =>
             {
                 RefreshMotionPreference();
@@ -77,6 +78,7 @@ namespace OpenSmash.Launcher
                 _air?.Dispose(); _airBig?.Dispose();
                 foreach (var f in _fonts.Values) f.Dispose(); _fonts.Clear();
                 DisposeGamesResources();
+                DisposeCatalogResources();
             };
         }
 
@@ -214,6 +216,13 @@ namespace OpenSmash.Launcher
                 _h.Redraw();
                 _h.Window.Update();
             }
+            else if (e.KeyCode is Keys.OemOpenBrackets or Keys.OemCloseBrackets && _card.Length == 0 && _screen is "games" or "catalog" or "downloads")
+            {
+                var tabs = new[] { "games", "catalog", "downloads" };
+                int idx = Array.IndexOf(tabs, _screen);
+                string next = tabs[(idx + (e.KeyCode == Keys.OemOpenBrackets ? tabs.Length - 1 : 1)) % tabs.Length];
+                Click("fr:gtab:" + next);
+            }
             else if (e.KeyCode is Keys.Apps or Keys.Delete or Keys.X) Menu(_focus, Cursor.Position);
             else if (e.KeyCode is Keys.Enter or Keys.Space) Click("fr:ok");
         }
@@ -332,6 +341,7 @@ namespace OpenSmash.Launcher
             else if (id == "fr:kartmod") _note = _kartMod is { } kart ? kart.Words().Why : "";
             else if (id == "fr:kartback") KartBack();
             else if (id.StartsWith("fr:kart") && id != "fr:kartnotes") PlayKart(row?.Name ?? "");
+            else if (CatalogClick(id)) { }
             else if (id.StartsWith("fr:game")) GameClick(id);
             else if (id.StartsWith("fr:web:") && GameLibrary.More.Any(m => m.Repo == id[7..]))
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/" + id[7..] + "/releases/latest") { UseShellExecute = true })?.Dispose(); _note = "Opened in your browser. When it is set up, press Look Again."; }

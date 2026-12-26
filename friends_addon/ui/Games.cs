@@ -513,7 +513,7 @@ namespace OpenSmash.Launcher
 
         void Games(Graphics g)
         {
-            Title(g, "Games");
+            GamesTopBar(g, "games");
             if (_games.Count == 0)
             {
                 Words(g, _looking || _looked == default ? "Looking for your games..." : "No games found. Add one yourself.", 30, Look.Soft, X(200), Y(330), 1200 * _u, 60 * _u);
@@ -558,7 +558,7 @@ namespace OpenSmash.Launcher
                 {
                     bool mark = Marked(p.Id) && _card.Length == 0;
                     float by = Size(p.Id, n++, .03f), hop = _starting == p.Game!.Id ? Hop() : 0;
-                    Scaled(g, x, y, size, size, by, () => { Lifted(g, x, y - hop, size, size, 12 * _u, mark ? .8f : 0, !HasOpaqueCover(p.Game!, size)); Cover(g, p.Game!, x, y - hop, size, 12 * _u); });
+                    Scaled(g, x, y, size, size, by, () => { Lifted(g, x, y - hop, size, size, 12 * _u, mark ? .8f : 0, !HasOpaqueCover(p.Game!, size)); Cover(g, p.Game!, x, y - hop, size, 12 * _u); DrawLibraryProgressOverlay(g, p.Game!, x, y - hop, size, 12 * _u); });
                     Words(g, p.Game!.Name, 23, mark ? Look.Blue : Look.Ink, x - 6 * _u, y + size + 12 * _u, size + 12 * _u, 32 * _u);
                     Words(g, p.Id.StartsWith("fr:game:last") ? Ago(p.Game.Played) : p.Game.Newer.Length > 0 ? "Update is out" : KindOf(p.Game), 19, p.Game.Newer.Length > 0 && !p.Id.StartsWith("fr:game:last") ? Look.Green : Look.Soft, x, y + size + 43 * _u, size, 26 * _u);
                     float a = Math.Max(y, Y(140)), b = Math.Min(y + size, Y(826));
@@ -642,7 +642,7 @@ namespace OpenSmash.Launcher
         void GameClick(string id)
         {
             if (id == "fr:gamescan") { _coverRetryAfter.Clear(); LookForGames(true); return; }
-            if (id == "fr:gamemore") { _screen = "more"; _slide = 0; return; }
+            if (id == "fr:gamemore") { _screen = "catalog"; _slide = 0; ReloadCatalogFromSqlite(); return; }
             if (id == "fr:gameadd")
             {
                 using var ask = new OpenFileDialog { Title = "Add a game", Filter = "Games|*.exe;*.lnk;*.xci;*.nsp", DereferenceLinks = false };

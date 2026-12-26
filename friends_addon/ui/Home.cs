@@ -361,15 +361,18 @@ namespace OpenSmash.Launcher
             bool guide = _link.Connected && v.State.Length > 0 && (!v.GuideSeen || _guide > 0);
             var row = _card.Length > 0 ? Rows(v).FirstOrDefault(r => Who(r) == _card) : null;
             var game = _screen == "games" ? _games.FirstOrDefault(o => "game:" + o.Id == _card) : null;
-            if (_card.Length > 0 && row == null && game == null) { _card = ""; _more = false; }
+            bool setup = _card.StartsWith("setup:") && _setupRelease != null;
+            if (_card.Length > 0 && row == null && game == null && !setup) { _card = ""; _more = false; }
             var (wanted, waits, trouble) = _h.Account;
             _busy = _h.Waits != null;
             _gate = wanted || _busy;
-            if (_h.Waits is { } at) { guide = true; _card = ""; row = null; game = null; Wait(g, at); }
-            else if (wanted) { guide = true; _card = ""; row = null; game = null; SignIn(g, waits, trouble); }
+            if (_h.Waits is { } at) { guide = true; _card = ""; row = null; game = null; setup = false; Wait(g, at); }
+            else if (wanted) { guide = true; _card = ""; row = null; game = null; setup = false; SignIn(g, waits, trouble); }
             else if (guide) Guide(g, v);
             else if (_screen == "options") Options(g, v);
             else if (_screen == "games") Games(g);
+            else if (_screen == "catalog") Catalog(g);
+            else if (_screen == "downloads") Downloads(g);
             else if (_screen == "steamguide") SteamGuide(g);
             else if (_screen.Length > 0 || _tab != 0) Sheet(g, v);
             else Home(g, v);
@@ -380,9 +383,10 @@ namespace OpenSmash.Launcher
                 FriendCard(g, v, row);
             }
             if (game != null && !guide) { PaintMarkerOf(g, false); GameCard(g, game); }
+            if (setup && !guide) { PaintMarkerOf(g, false); EasySetupCard(g); }
             Marker();
             PaintMarkerOf(g, true);
-            Foot(g, v, row != null || game != null);
+            Foot(g, v, row != null || game != null || setup);
             string says = _note.Length > 0 ? _note : v.Message.Length > 0 ? v.Message : !_link.Connected ? "Starting Friends..." : "";
             Bubble(g, says);
             g.Restore(state);
@@ -689,6 +693,7 @@ namespace OpenSmash.Launcher
                     if (v.UpdateTo.Length > 0 || v.Update.Length > 0) all.Add(new("fr:update", v.Update switch { "checking" => "Checking for Updates...", "loading" => "Loading " + v.UpdatePercent + "%", "installing" => "Installing...", _ => "Update Friends to " + v.UpdateTo }, "Your friends and settings stay", "New", Glyph: "down", Ink: Look.Red));
                     int news = _games.Count(o => o.Newer.Length > 0);
                     all.Add(new("fr:go:updates", "Updates", news > 0 ? "New versions are out" : "Friends and all your games", news > 0 ? news + " new" : "", Glyph: "down", Ink: Look.Green));
+                    all.Add(new("fr:sources", "Manage Sources", "Custom GitHub, RSS, and JSON game feeds", Glyph: "down", Ink: Look.Blue));
                     all.Add(new("fr:voice", "Mic & Sound", "Choose your microphone and speakers", Glyph: "mic", Ink: Color.FromArgb(0, 137, 220)));
                     all.Add(new("fr:tab:5", "Friends Settings", "Who sees you, sounds, voice chat, notices", Glyph: "people", Ink: Look.Green));
                     all.Add(new("fr:tab:4", "Best Setup", "The best settings for this PC", Glyph: "star", Ink: Color.FromArgb(245, 160, 0)));

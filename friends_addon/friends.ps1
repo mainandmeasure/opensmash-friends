@@ -437,7 +437,9 @@ if (-not $can) {   # (a tab with no companion behind it does nothing)
     exit 3
 }
 
-try { . "$addon\shortcuts.ps1"; $did = @(Set-Shortcuts $addon $root); if ($did) { Write-Log "now open this launcher: $($did -join ', ')" } } catch { Write-Log "the shortcuts: $_" }
+# Resolving a shell link can block for minutes. Never scan when reopening from
+# this companion, and on a cold start dispatch the requested UI before maintenance.
+$repairLinks = -not (Get-Process -Name OpenSmash.Friends -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app })
 $show = if ($automatic) { '--show --reopen' } else { '--show' }
 Wait-Reopen
 if (Get-Process OpenSmash -ErrorAction SilentlyContinue) {   # (open already: its window comes to the front)
@@ -449,9 +451,14 @@ if (Get-Process OpenSmash -ErrorAction SilentlyContinue) {   # (open already: it
 if ($may -match '^go (\S+)') { $env:OSF_KEEP = '1'; $env:OSF_UPDATE_OK = $Matches[1] } elseif ($may -and $may -ne 'own') { $env:OSF_KEEP = '1'; $env:OSF_UPDATE_OK = ''; $env:OPENSMASH_FORCED_UPDATE = '0' }
 $env:OPENSMASH_FRIENDS_APP = $app; $env:OPENSMASH_FRIENDS_ROOT = $root; $env:OPENSMASH_FRIENDS_ADDON = $addon
 if ($Play) { $env:OSF_PLAY = '1' }
-if (-not $why) { Start-Process $app "--root `"$root`" --addon `"$addon`""; Wait-Reopen; Start-Process $tabbed -WorkingDirectory $root; return }
-# (no launcher with Friends now: our own window has everything, and starts Smash. Only an update of OpenSmash's own needs its launcher:
-# that works minimized, our window says what goes on, and the companion opens the new one after it)
-Wait-Reopen
-Start-Process $app "--root `"$root`" --addon `"$addon`" --no-tab `"$($why -replace '["\\]', '')`" $show"
-if ($why -eq 'the OpenSmash update is not finished') { Wait-Reopen; Start-Process $official -WorkingDirectory $root -WindowStyle Minimized }
+if (-not $why) { Start-Process $app "--root `"$root`" --addon `"$addon`""; Wait-Reopen; Start-Process $tabbed -WorkingDirectory $root }
+else {
+    # (no launcher with Friends now: our own window has everything, and starts Smash. Only an update of OpenSmash's own needs its launcher:
+    # that works minimized, our window says what goes on, and the companion opens the new one after it)
+    Wait-Reopen
+    Start-Process $app "--root `"$root`" --addon `"$addon`" --no-tab `"$($why -replace '["\\]', '')`" $show"
+    if ($why -eq 'the OpenSmash update is not finished') { Wait-Reopen; Start-Process $official -WorkingDirectory $root -WindowStyle Minimized }
+}
+if ($repairLinks) {
+    try { . "$addon\shortcuts.ps1"; $did = @(Set-Shortcuts $addon $root); if ($did) { Write-Log "now open this launcher: $($did -join ', ')" } } catch { Write-Log "the shortcuts: $_" }
+}

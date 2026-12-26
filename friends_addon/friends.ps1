@@ -24,7 +24,18 @@ function Wait-Reopen { while ($automatic -and (Test-Game)) { Start-Sleep 1 } }
 $addon = $PSScriptRoot
 $root = Split-Path -Parent $addon   # (put inside the OpenSmash folder, or beside its downloads folder)
 if (-not (Test-Path (Join-Path $root 'tools\install_opensmash.ps1'))) { $root = Join-Path $root 'downloads\OpenSmash' }
-$env:PATH += ";$env:ProgramFiles\dotnet"
+$x64Dotnet = @(
+    (Join-Path $env:ProgramFiles 'dotnet'),
+    $env:DOTNET_ROOT,
+    (Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet')
+) | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'dotnet.exe')) }
+$x86Dotnet = if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'dotnet' } else { '' }
+$firstDotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+if ($firstDotnet -and $x86Dotnet -and $firstDotnet.Source.StartsWith("$x86Dotnet\", 'OrdinalIgnoreCase')) {
+    $prefer = $x64Dotnet | Where-Object { -not $_.TrimEnd('\').Equals($x86Dotnet.TrimEnd('\'), 'OrdinalIgnoreCase') } | Select-Object -First 1
+    if ($prefer) { $env:PATH = "$prefer;$env:PATH" }
+}
+foreach ($d in $x64Dotnet) { $env:PATH += ";$d" }
 $env:MSBUILDDISABLENODEREUSE = '1'
 $official = Join-Path $root 'OpenSmash.exe'
 # (a build output folder of the launcher's own: started from there it works in $root, and its updater also updates $official)

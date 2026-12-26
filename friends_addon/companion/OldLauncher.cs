@@ -15,6 +15,17 @@ namespace OpenSmash.Launcher
     {
         const int Fresh = 20;   // seconds: one that is open longer may be at work
 
+        // Judge freshness when first seen, even if the game lasts longer than Fresh.
+        static (int Id, DateTime First) _waiting;
+        public static bool WaitForGame(int process)
+        {
+            if (!OurGames.Others()) return false;
+            if (_waiting.Id != process) _waiting = (process, DateTime.UtcNow);
+            return true;
+        }
+        internal static bool FreshAt(int process, DateTime start, DateTime now) =>
+            (_waiting.Id == process && start <= _waiting.First ? _waiting.First : now) - start <= TimeSpan.FromSeconds(Fresh);
+
         /// <summary>Friends is set up here, and its start script puts the launcher with Friends in place</summary>
         public static bool Ours(string addon) => File.Exists(Path.Combine(addon, "friends.ps1")) && !File.Exists(Path.Combine(addon, "restored.txt"));
 
@@ -77,7 +88,8 @@ namespace OpenSmash.Launcher
             try
             {
                 using var p = Process.GetProcessById(process);
-                if (!atWork && DateTime.Now - p.StartTime > TimeSpan.FromSeconds(Fresh)) return false;
+                if (!atWork && !FreshAt(process, p.StartTime.ToUniversalTime(), DateTime.UtcNow)) return false;
+                _waiting = default;
                 var hidden = new HashSet<nint>();
                 for (int i = 0; i < 40 && !p.HasExited;)
                 {   // (its window may still be on its way: each one that comes is taken. A game that begins meanwhile is not disturbed: it goes on after it)
@@ -85,13 +97,16 @@ namespace OpenSmash.Launcher
                     i++;
                     foreach (var w in Windows(process))
                     {
+                        if (OurGames.Any()) break;
                         if (hidden.Add(w)) ShowWindow(w, 0);
                         PostMessage(w, 0x10, 0, 0);
                     }
                     await Task.Delay(200);
                 }
                 if (p.HasExited) return true;
-                foreach (var w in hidden) ShowWindow(w, OurGames.Any() ? 7 : 5);   // (7: in the taskbar, not over the game)
+                while (OurGames.Any() && !p.HasExited) await Task.Delay(1000);
+                if (p.HasExited) return true;
+                foreach (var w in hidden) if (GetWindowThreadProcessId(w, out int owner) != 0 && owner == process) ShowWindow(w, OurGames.Any() ? 7 : 5);
                 return false;
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return true; }   // (gone)

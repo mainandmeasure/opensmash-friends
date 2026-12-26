@@ -280,7 +280,7 @@ namespace OpenSmash.FriendsCore
         /// <summary>why a new version cannot go in right now; "" when nothing is in the way. alone: nobody asked for it, so OpenSmash is closed, was opened a moment ago (then it opens again, up to date) or nobody is at the PC</summary>
         string InTheWay(bool alone)
         {
-            if (Playing() || _starting) return "It is installed after the game.";
+            if (_starting || OurGames.Any() || _game != null && Playing()) return "It is installed after the game.";
             if (Talk.State != CallState.None) return "It is installed after the call.";
             if (_modsBusy) return Mods.Name + " is being prepared: try again when it is done.";
             if (LauncherBusy() || File.Exists(Path.Combine(_root, "config", "update-game-build.pending"))) return "OpenSmash is busy or its own update is not finished: try again in a moment.";
@@ -443,6 +443,7 @@ namespace OpenSmash.FriendsCore
             try { why = Ota.Unpack(PackageFile(r), r, Stage(r)); }   // (once more from the signed package: nobody changed a file since)
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { why = e.Message; }
             if (why.Length > 0) { Message = "Friends " + r.Version + " was not installed: " + why + "."; _ready = false; _release = null; _updateAt = DateTime.UtcNow + UpdateAgain; return; }
+            if (OurGames.Any()) return;   // a game may have started while the package was unpacked
             var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = _dir };
             foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", Path.Combine(Stage(r), "friends_addon", "update.ps1"), "-Auto", "-To", Addon }) psi.ArgumentList.Add(a);
             if (reopen) psi.ArgumentList.Add("-Reopen");

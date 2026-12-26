@@ -299,6 +299,7 @@ namespace OpenSmash.FriendsCore
             f.Code = code; f.By = ""; f.Theirs = ""; f.KnownAs = ""; f.Moved = 0;
             _keyed.RemoveWhere(k => k.StartsWith(f.Name + "|"));
             if (before == code) return;
+            ResetTennis(f, before);
             if (f.Claimed) { f.SteamId = 0; f.Claimed = false; }
             Release(before);
             if (before.Length > 0) NoReports(f);
@@ -403,6 +404,7 @@ namespace OpenSmash.FriendsCore
             }
             if (f == null) Data.List.Add(f = new Friend { Name = name });
             string before = f.Code;
+            if (before != code || q?.Kind == "key") ResetTennis(f, before);
             if (before != code && f.Claimed) { f.SteamId = 0; f.Claimed = false; }
             f.Came = false;
             bool request = _numbers.Remove(code, out var number);

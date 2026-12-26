@@ -62,6 +62,7 @@ namespace OpenSmash.FriendsCore
             if (says == "hosting" || f.Code.Length > 0 && IsHosting(f.Code)) return (0, "Hosting a lobby" + (_links.TryGetValue(f.Code, out var l) ? $"  ·  {l.Ping} ms" : ""), smash, "");
             if (says == "playing") return (0, InArena(f.Code) ? "In a Battle Arena" : "In a match", smash, "");
             if (Data.Online && f.By.Length == 0 && _kart.State(f.Code).Plays) return (0, "In Mario Kart", "", "");
+            if (Data.Online && f.By.Length == 0 && _tennis.State(f.Code).Plays) return (0, "In Mario Tennis Fever", "Mario Tennis Fever", "");
             var live = LiveOf(f);
             string told = f.Code.Length > 0 ? GameOf(f.Code) : "", shop = live is { App: not 0, Kind: 0 } ? _names?.Name(live.App) ?? "" : "";
             string art = live is { App: not 0, Kind: 0 } && (told.Length == 0 || string.Equals(told, shop, StringComparison.OrdinalIgnoreCase)) ? _names?.Art(live.App) ?? "" : "";

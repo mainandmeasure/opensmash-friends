@@ -26,15 +26,16 @@ namespace OpenSmash.Launcher
             if (!first)
             {
                 bool quit = args.Contains("--quit");
-                using var up = new FriendsClient(() => quit ? new FriendsCommand { Op = "tell", Silence = true, Root = Arg("--root") } : new FriendsCommand { Op = "who" }, () => { });
+                if (quit && OurGames.Any()) return 3;   // the running build may predate the receiver's check
+                using var up = new FriendsClient(() => quit && !OurGames.Any() ? new FriendsCommand { Op = "tell", Silence = true, Root = Arg("--root") } : new FriendsCommand { Op = "who" }, () => { });
                 for (int i = 0; i < 100 && !up.Connected && !quit; i++) Thread.Sleep(100);
                 if (!quit)
                 {
                     if (!up.Connected) return 1;
                     if (FriendsPlace.SameRoot(up.View.Root, Arg("--root")))
-                        return up.SendAsync(new FriendsCommand { Op = "tell", Root = Arg("--root"), Yes = args.Contains("--show"), Note = Arg("--no-tab"), Name = "started" }).Result ? 0 : 1;
+                        return up.SendAsync(new FriendsCommand { Op = "tell", Root = Arg("--root"), Yes = args.Contains("--show"), Note = Arg("--no-tab"), Name = args.Contains("--reopen") ? "reopen" : "started" }).Result ? 0 : 1;
                     // another OpenSmash folder's: it makes room unless it is in use (one list, one writer)
-                    if (!up.View.Free) return 3;
+                    if (!up.View.Free || OurGames.Any()) return 3;
                     up.SendAsync(new FriendsCommand { Op = "tell", Silence = true, Root = Arg("--root") }).Wait();
                 }
                 try { first = one.WaitOne(20000); } catch (AbandonedMutexException) { first = true; }
@@ -49,7 +50,7 @@ namespace OpenSmash.Launcher
             AppDomain.CurrentDomain.UnhandledException += (s, e) => { if (e.ExceptionObject is Exception x) up1?.Broke(x, "Friends stopped"); };
             Application.ThreadException += (s, e) => up1?.Broke(e.Exception, "Friends");
             using var app = up1 = new Companion(root, Arg("--addon"), Arg("--no-tab"));
-            if (args.Contains("--show")) app.ShowFriends();
+            if (args.Contains("--show")) app.ShowOnStart(args.Contains("--reopen"));
             Application.Run(app);
             return 0;
         }
@@ -63,7 +64,7 @@ namespace OpenSmash.Launcher
         }
     }
 
-    sealed class Companion : ApplicationContext, IFriendsShell, IFriendsLink, IFriendsFront, IGameMenuHost, IQuickHost
+    sealed partial class Companion : ApplicationContext, IFriendsShell, IFriendsLink, IFriendsFront, IGameMenuHost, IQuickHost
     {
         readonly string _root, _addon;
         readonly Engine _engine;
@@ -140,6 +141,7 @@ namespace OpenSmash.Launcher
             _kartTimer.Tick += (s, e) =>
             {
                 _engine.PollKart();
+                _engine.PollTennis();
                 if (Quiet || _engine.Data.KartExe is not { Length: > 0 } exe || exe == kartSounds) return;
                 kartSounds = exe;   // (once for each start and each copy of the game)
                 _ = Task.Run(() => Sounds.MakeKart(_root, _addon, FriendsPlace.Folder, exe));
@@ -175,9 +177,10 @@ namespace OpenSmash.Launcher
         bool _openLater;   // the old launcher is closed, and ours waits until the game that began meanwhile is over
         async Task Swap(int old, bool atWork = false)
         {
-            if (_swaps || GameChat.Smash() != 0 || OurGames.Others() || !OldLauncher.Ours(_addon) || !atWork && _engine.NoTab.Length > 0 && !OwnUpdate) return;   // (no launcher with Friends on this PC: this one is wanted)
+            if (_swaps || GameChat.Smash() != 0 || OldLauncher.WaitForGame(old) || !OldLauncher.Ours(_addon) || !atWork && _engine.NoTab.Length > 0 && !OwnUpdate) return;   // (no launcher with Friends on this PC: this one is wanted)
             if (!OldLauncher.Finished(_root, _addon))
             {
+                if (OurGames.Any()) return;
                 if (_updates == default) _updates = DateTime.UtcNow;
                 if (DateTime.UtcNow - _updates > Patience) return;
                 _engine.NoTab = Unfinished;
@@ -187,7 +190,7 @@ namespace OpenSmash.Launcher
                 return;
             }
             _swaps = true;
-            try { if (await OldLauncher.Close(old, atWork)) { if (OwnUpdate) return; if (OurGames.Any()) _openLater = true; else OpenLauncher(); } }   // (after an update TendUpdate opens ours; closing takes some seconds: a game may have begun meanwhile)
+            try { if (await OldLauncher.Close(old, atWork)) { if (OwnUpdate) return; if (OurGames.Any()) _openLater = true; else OpenLauncher(automatic: true); } }   // (after an update TendUpdate opens ours; closing takes some seconds: a game may have begun meanwhile)
             finally { _swaps = false; }
         }
 
@@ -197,12 +200,13 @@ namespace OpenSmash.Launcher
         static readonly TimeSpan Patience = TimeSpan.FromMinutes(15);   // (it may be waiting for an answer: then it is shown after all)
         bool OwnUpdate => _engine.NoTab == Unfinished;
         DateTime _updates, _again, _shown;
+        bool _showUpdateLater, _showOnExit;
         void TendUpdate()
         {
             if (_updates == default) _updates = DateTime.UtcNow;
             var old = OldLauncher.Running(_root, _addon);
-            if (OldLauncher.Finished(_root, _addon)) { if (old.Count > 0) Run(Swap(old[0], true)); else if (!_swaps && !OurGames.Any()) { _updates = default; _engine.NoTab = ""; OpenLauncher(); } }
-            else if (old.Count == 0) { if (!_swaps && !OurGames.Any() && DateTime.UtcNow - _again > TimeSpan.FromMinutes(1)) { _again = DateTime.UtcNow; if (_updates < DateTime.UtcNow - TimeSpan.FromSeconds(20)) OpenLauncher(); } }   // (it was closed half way: it goes on)
+            if (OldLauncher.Finished(_root, _addon)) { if (old.Count > 0) Run(Swap(old[0], true)); else if (!_swaps && !OurGames.Any()) { _updates = default; _engine.NoTab = ""; OpenLauncher(automatic: true); } }
+            else if (old.Count == 0) { if (!_swaps && !OurGames.Any() && DateTime.UtcNow - _again > TimeSpan.FromMinutes(1)) { _again = DateTime.UtcNow; if (_updates < DateTime.UtcNow - TimeSpan.FromSeconds(20)) OpenLauncher(automatic: true); } }   // (it was closed half way: it goes on)
             else if (DateTime.UtcNow - _updates is var since && since > Patience && _shown != _updates && !OurGames.Any()) { _shown = _updates; OldLauncher.Away(old[0], false); }   // (once)
         }
 
@@ -387,8 +391,10 @@ namespace OpenSmash.Launcher
             _engine.Tick();
             TellPort();
             _gameIcon.Look();
+            if (_showOnExit && !OurGames.Any()) ShowOnStart(true);
+            if (_showUpdateLater && !OurGames.Any()) { _showUpdateLater = false; if (OwnUpdate && !OldLauncher.Finished(_root, _addon)) ShowFriends(); }
             if (OwnUpdate) { _openLater = false; TendUpdate(); }   // (it opens ours itself)
-            else { if (_openLater && !_swaps && !OurGames.Any()) { _openLater = false; if (!LauncherRuns()) OpenLauncher(); } _updates = default; if (OldLauncher.Running(_root, _addon) is { Count: > 0 } old) Run(Swap(old[0])); }   // (one that did not come to the front)
+            else { if (_openLater && !_swaps && !OurGames.Any()) { _openLater = false; if (!LauncherRuns()) OpenLauncher(automatic: true); } _updates = default; if (OldLauncher.Running(_root, _addon) is { Count: > 0 } old) Run(Swap(old[0])); }   // (one that did not come to the front)
             if (_steamFix.State == "restart") Run(SteamAlone());
             Run(LookAtSteam(false));
             Run(LookAtGames());
@@ -397,7 +403,7 @@ namespace OpenSmash.Launcher
             if (_tidy && _window == null) { _tidy = false; GC.Collect(2, GCCollectionMode.Aggressive, true, true); }   // (Steam's and the game's files were read: their memory goes back)
             if (_engine.Net.Result == "checking" && !_checking) Run(Check());
             // TRAY off: Friends closes with the launcher
-            if (_engine.Data.Tray || _openLater || _swaps || _keepAgain || OwnUpdate || _steamFix.Busy || _window != null || !_sawLauncher || _server.Clients.Any(c => c.IsLauncher) || LauncherRuns()) { _lonely = 0; return; }
+            if (_engine.Data.Tray || _showOnExit || _openLater || _swaps || _keepAgain || OwnUpdate || _steamFix.Busy || _window != null || !_sawLauncher || _server.Clients.Any(c => c.IsLauncher) || LauncherRuns()) { _lonely = 0; return; }
             if (++_lonely >= 2) ExitThread();
         }
 
@@ -436,10 +442,10 @@ namespace OpenSmash.Launcher
                 case "tell" when client.Role is ClientRole.New or ClientRole.Handoff:
                     client.Role = ClientRole.Handoff;
                     bool same = FriendsPlace.SameRoot(c.Root, _root);
-                    if (c.Silence && (same || Free())) { ExitThread(); return; }   // (its own setup or removal; or another folder's Friends takes over one that is not in use)
+                    if (c.Silence && _engine.CanReplaceCompanion(same, LauncherOpen())) { ExitThread(); return; }
                     if (c.Silence || !same) { _server.Close(client); break; }
                     if (c.Name.Length > 0) { _engine.NoTab = c.Note; _sawLauncher = false; Run(Check()); }
-                    if (c.Yes) ShowFriends();
+                    if (c.Yes) ShowOnStart(c.Name == "reopen");
                     Status(client);
                     break;
                 case not ("who" or "hello" or "busy" or "public" or "answer" or "tell") when client.IsLauncher: _tidy |= c.Op == "enter"; Run(_engine.Do(c, client)); break;
@@ -448,10 +454,9 @@ namespace OpenSmash.Launcher
         }
 
         bool LauncherOpen() => _server.Clients.Any(c => c.IsLauncher);
-        bool Free() => _engine.View().Free && !_server.Clients.Any(c => c.IsLauncher);
 
         // All that a second start or the setup needs: no friend, address, code or invite is in it.
-        void Status(FriendsServer.Client client) => _server.Send(client, new FriendsView { Root = _root, Free = Free() });
+        void Status(FriendsServer.Client client) => _server.Send(client, new FriendsView { Root = _root, Free = _engine.CanReplaceCompanion(false, LauncherOpen()) });
 
         void Push(FriendsServer.Client client)
         {
@@ -507,8 +512,18 @@ namespace OpenSmash.Launcher
         }
         public bool Walk(bool host, string says) => _gameMenu?.Lead(host, says) == true;
 
+        // A second start can spend several seconds connecting to the running companion.
+        public void ShowOnStart(bool automatic)
+        {
+            if (automatic && OurGames.Any()) { _showOnExit = true; return; }
+            ShowFriends();
+        }
+
         public void ShowFriends()
         {
+            _showOnExit = false;
+            if (OwnUpdate && OurGames.Any()) { _showUpdateLater = true; return; }
+            _showUpdateLater = false;
             if (_server?.Clients.FirstOrDefault(c => c.IsLauncher) is { } launcher)
             {
                 AllowSetForegroundWindow(-1);
@@ -540,8 +555,10 @@ namespace OpenSmash.Launcher
             Changed();
         }
 
-        void OpenLauncher()
+        void OpenLauncher() => OpenLauncher(automatic: false);
+        void OpenLauncher(bool automatic)
         {
+            if (automatic && OurGames.Any()) { _openLater = true; return; }
             if (_server.Clients.FirstOrDefault(c => c.IsLauncher) is { } launcher)
             {
                 AllowSetForegroundWindow(-1);
@@ -557,6 +574,7 @@ namespace OpenSmash.Launcher
             {
                 psi.FileName = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
                 foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script }) psi.ArgumentList.Add(a);
+                if (automatic) psi.Environment["OSF_REOPEN"] = "1";
             }
             else psi.FileName = Path.Combine(_root, "OpenSmash.exe");
             try { Process.Start(psi)?.Dispose(); }
@@ -826,11 +844,12 @@ namespace OpenSmash.Launcher
         {
             if (Quiet || DateTime.UtcNow - _gamesLooked < TimeSpan.FromHours(6) || OurGames.Any() || SteamPlace.Running() != 0) return;
             _gamesLooked = DateTime.UtcNow;
-            string root = _root, kart = _engine.View().KartExe;
+            var view = _engine.View();
+            string root = _root, kart = view.KartExe, tennis = view.TennisExe;
             var news = await Task.Run(async () =>
             {
                 var library = new GameLibrary(FriendsPlace.Folder);
-                var games = library.Look(root, kart).Where(g => g.Kind == "Recomp").ToList();
+                var games = library.Look(root, kart, tennis).Where(g => g.Kind == "Recomp").ToList();
                 await Updates.Look(games);
                 return games.Where(g => g.Id != "smash" && library.FirstToldOf(g)).ToList();   // (Smash's own launcher tells and installs its updates)
             });

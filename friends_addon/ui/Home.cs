@@ -555,6 +555,7 @@ namespace OpenSmash.Launcher
 
             var acts = _more ? Choices(r).Where(c => c.Id.Length > 0 && !Acts(v, r).Any(a => a.Id == c.Id && a.Id is not ("fr:edit" or "fr:fav"))).ToList() : Acts(v, r).Where(a => a.Id is not ("fr:edit" or "fr:fav")).ToList();
             if (_tab == 0 && !r.Open) acts.RemoveAll(a => a.Id == "fr:join");   // (nothing to join: no button that only says so)
+            if (!_more && _tab == 0 && r.Game == "Mario Tennis Fever" && Tennis.Executable(v.TennisExe)) acts.Insert(0, ("fr:tennis", "Open Mario Tennis Fever"));
             if (!_more && _tab == 0 && (r.Game == KartName || r.Doing == "In Mario Kart") && v.KartExe.Length > 0) acts.Insert(0, ("fr:kart", "Hop In"));
             if (!_more && _tab == 0) acts.Insert(acts.Count - 1, ("fr:more", "More"));
             const float w = 600, line = 74;

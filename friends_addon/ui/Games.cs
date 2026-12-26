@@ -32,8 +32,8 @@ namespace OpenSmash.Launcher
             _looking = true;
             string root = _h.Root;
             var library = Library;
-            string kart = _link.View.KartExe;
-            Task.Run(() => library.Look(root, kart)).ContinueWith(t =>
+            string kart = _link.View.KartExe, tennis = _link.View.TennisExe;
+            Task.Run(() => library.Look(root, kart, tennis)).ContinueWith(t =>
             {
                 void Take() { _looking = false; _looked = DateTime.UtcNow; if (t.IsCompletedSuccessfully) { _games = t.Result; Newer(_games); } else _note = "Your games could not be read"; _h.Redraw(); }
                 try { if (_h.Window.IsHandleCreated && !_h.Window.IsDisposed) _h.Window.BeginInvoke(new Action(Take)); else _looking = false; } catch (InvalidOperationException) { _looking = false; }
@@ -358,6 +358,17 @@ namespace OpenSmash.Launcher
             Library.SetEmulator(game.Kind, ask.FileName);
             foreach (var o in _games.Where(o => o.Kind == game.Kind)) o.Emulator = ask.FileName;
             return true;
+        }
+
+        void PlayTennis()
+        {
+            string exe = _link.View.TennisExe;
+            using var install = TennisInstall.Open(exe);
+            if (install == null) { _note = "Could not verify the Tennis installation."; return; }
+            if (TennisInstall.InUse()) { _note = "Tennis is already running."; return; }
+            using var game = install.Start();
+            if (game != null) Library.WasPlayed("recomp|mario tennis fever");
+            else _note = "Mario Tennis Fever did not start.";
         }
 
         const string KartName = "Mario Kart World";

@@ -67,6 +67,10 @@ function Get-Launchers($root) {
     })
 }
 
+function Test-Game { [bool](Get-Process ssbu, mkw, mtf-recomp -ErrorAction SilentlyContinue) }
+# Once replacement has begun, finish it after play, even on the way back.
+function Wait-Game { while (Test-Game) { Start-Sleep 1 } }
+
 # A match is never closed: this waits for its end.
 function Close-Launcher($root) {
     $said = ''
@@ -75,7 +79,7 @@ function Close-Launcher($root) {
         if ($Panel -and (Test-SetupClosed)) { return $false }
         $launchers = @(Get-Launchers $root)
         $why = ''
-        if (Get-Process ssbu -ErrorAction SilentlyContinue) { $why = 'Smash is running: this goes on by itself when you have closed the game.' }
+        if (Test-Game) { $why = 'A game is running: this goes on by itself when you have closed the game.' }
         elseif (-not $launchers) { return $true }
         else {
             $busy = @($launchers | ForEach-Object { Get-CimInstance Win32_Process -Filter "ParentProcessId=$($_.Id)" } | Where-Object Name -NotIn 'msedgewebview2.exe', 'OpenSmash.Friends.exe', 'conhost.exe')
@@ -86,7 +90,14 @@ function Close-Launcher($root) {
                     $asked = $true
                     continue
                 }
-                if ($i -lt 3) { foreach ($l in $launchers) { [void]$l.CloseMainWindow(); [void]$l.WaitForExit(8000) } ; if (-not (Get-Launchers $root)) { continue } }
+                if ($i -lt 3) {
+                    foreach ($l in $launchers) {
+                        if (Test-Game) { return $false }
+                        [void]$l.CloseMainWindow(); [void]$l.WaitForExit(8000)
+                        if ($Auto -and $Reopen) { Wait-Game }   # keep the reopen request if play began during close
+                    }
+                    if (-not (Get-Launchers $root)) { continue }
+                }
                 $why = 'OpenSmash is still open: close it, and this goes on by itself.'
             }
         }
@@ -131,8 +142,8 @@ function Get-Root($addon) { $up = [IO.Path]::GetDirectoryName($addon); if (Test-
 
 # The companion that runs out of this folder ends: when asked, and one that hangs too.
 function Close-Friends($folder) {
-    if (Test-Path -LiteralPath "$folder\app\OpenSmash.Friends.dll") { try { $q = Start-Process dotnet "`"$folder\app\OpenSmash.Friends.dll`" --quit --root `"$(Get-Root $folder)`"" -WindowStyle Hidden -PassThru; if (-not $q.WaitForExit(25000)) { $q.Kill() } } catch { } }
-    foreach ($p in Get-Process OpenSmash.Friends -ErrorAction SilentlyContinue) { if ($p.Path -and $p.Path.StartsWith("$folder\app\", 'OrdinalIgnoreCase')) { $p.Kill(); [void]$p.WaitForExit(5000) } }   # (one that hangs)
+    if (Test-Path -LiteralPath "$folder\app\OpenSmash.Friends.dll") { try { Wait-Game; $q = Start-Process dotnet "`"$folder\app\OpenSmash.Friends.dll`" --quit --root `"$(Get-Root $folder)`"" -WindowStyle Hidden -PassThru; if (-not $q.WaitForExit(25000)) { $q.Kill() } } catch { } }
+    foreach ($p in Get-Process OpenSmash.Friends -ErrorAction SilentlyContinue) { if ($p.Path -and $p.Path.StartsWith("$folder\app\", 'OrdinalIgnoreCase')) { Wait-Game; $p.Kill(); [void]$p.WaitForExit(5000) } }   # (one that hangs)
 }
 
 # The built companion of the version before, when another one is there now. The one that runs is closed for it.
@@ -143,7 +154,7 @@ function Restore-App($folder, $safe) {
     $is = Test-Path -LiteralPath "$folder\app"
     if ($none -contains 'app') { if (-not $is) { return } }
     elseif (-not (Test-Path -LiteralPath "$safe\app") -or ($is -and (Get-Stamp "$safe\app") -eq (Get-Stamp "$folder\app"))) { return }
-    if (Get-Process ssbu -ErrorAction SilentlyContinue) { throw 'a game runs: it is put back at the next start' }
+    if (!$Auto -and (Test-Game)) { throw 'a game runs: it is put back at the next start' }
     Close-Friends $folder
     if ($none -contains 'app') { Remove-Item -LiteralPath "$folder\app" -Recurse -Force; return }
     if (Test-Path -LiteralPath "$folder\app.back") { Remove-Item -LiteralPath "$folder\app.back" -Recurse -Force }
@@ -228,7 +239,7 @@ function Test-Startup($place, $root, $mark) {
         }
         if (-not $why -and -not $ok) { $why = 'it was built, but did not start' }
     } catch { $why = "it did not start: $_" }
-    if ($why -and $started -and -not $started.HasExited) { try { $started.Kill(); [void]$started.WaitForExit(5000) } catch { } }
+    if ($why -and $started -and -not $started.HasExited) { try { Wait-Game; $started.Kill(); [void]$started.WaitForExit(5000) } catch { } }
     $why
 }
 
@@ -281,7 +292,7 @@ if ($Recover -or $Back) {
     # (friends.ps1 holds the lock already when it asks)
     if (-not $part) { $whole = Enter 'OpenSmashFriendsUpdate' 0; if (-not $whole) { 'Friends is being set up by another window.'; exit 3 } }
     $env:OSF_SETUP = $null
-    if (Get-Process ssbu -ErrorAction SilentlyContinue) { 'Close the game first.'; exit 1 }
+    if (Test-Game) { 'Close the game first.'; exit 1 }
     if ($Back) {
         if (Get-Launchers (Get-Root $here)) { 'Close OpenSmash first.'; exit 1 }
         # (a setup that was stopped half way is taken back first, unless it is this very way back: that is only finished)
@@ -348,7 +359,7 @@ if ($Auto) {   # (Friends looked at all this a moment ago; it can have changed s
     $all = Enter 'OpenSmashFriendsUpdate' 1000   # (first: beside a running setup the version in place says nothing)
     if (-not $all) { 'Friends is being set up already. Nothing was changed.'; Tell 'later' $new 'another setup runs'; exit 3 }
     $root = Get-Root $place
-    $wait = if ($new -le $old) { 'it is not newer' } elseif (Get-Process ssbu -ErrorAction SilentlyContinue) { 'a game runs' }
+    $wait = if ($new -le $old) { 'it is not newer' } elseif (Test-Game) { 'a game runs' }
         elseif (Test-Path -LiteralPath "$root\config\update-game-build.pending") { 'the OpenSmash update is not finished' }
         elseif ((Get-Launchers $root) -and -not $Reopen) { 'OpenSmash is open' }
         elseif ($(if ($env:OPENSMASH_FRIENDS_DISK) { [long]$env:OPENSMASH_FRIENDS_DISK } else { try { (New-Object IO.DriveInfo([IO.Path]::GetPathRoot($place))).AvailableFreeSpace } catch { [long]::MaxValue } }) -lt 500MB) { 'there is not enough free disk space' }
@@ -399,26 +410,27 @@ if ($Auto) {
     $why = ''; $again = $false
     $b = Build-Placed $place; $said = $b.Said; $code = $b.Code
     $line = "$($said | Select-Object -Last 1)"
-    if ($code -notin 0, 2 -or $said -match '^(the companion before is kept|no companion)' -or ($hadTab -and $said -match '^no tab')) { $why = "it did not build here: $line"; $again = $line -match 'did not finish|a game|still running|not whole|is put in place' }
+    if ($said -match '^the companion before is kept: a game started$') { $why = 'a game started' }
+    elseif ($code -notin 0, 2 -or $said -match '^(the companion before is kept|no companion)' -or ($hadTab -and $said -match '^no tab')) { $why = "it did not build here: $line"; $again = $line -match 'did not finish|a game|still running|not whole|is put in place' }
     $mark = "$data\started.txt"
     if (-not $why) { $why = Test-Startup $place $root $mark }
     if ($why) {
         $why
         $back = Undo $place $safe
-        Tell $(if ($again) { 'again' } else { 'failed' }) $new $(if ($back) { $why } else { "$why (the rest is put back at the next start)" })
+        Tell $(if ($why -eq 'a game started') { 'later' } elseif ($again) { 'again' } else { 'failed' }) $new $(if ($back) { $why } else { "$why (the rest is put back at the next start)" })
         if (-not $back) {   # (nothing is built or started out of a mixture; the official launcher is not a part of it)
             $all.ReleaseMutex()
-            if ($Reopen -and (Test-Path -LiteralPath "$root\OpenSmash.exe")) { Start-Process "$root\OpenSmash.exe" -WorkingDirectory $root }
+            if ($Reopen -and (Test-Path -LiteralPath "$root\OpenSmash.exe")) { Wait-Game; Start-Process "$root\OpenSmash.exe" -WorkingDirectory $root }
             exit 1
         }
         # (the version before: its tab again, then itself)
-        $null = Build-Placed $place
+        if ($why -ne 'a game started') { $null = Build-Placed $place }
         $runs = @(Get-Process OpenSmash.Friends -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$place\app\", 'OrdinalIgnoreCase') })
         if (-not $runs -and (Test-Path -LiteralPath "$place\app\OpenSmash.Friends.exe")) { Start-Process "$place\app\OpenSmash.Friends.exe" "--root `"$root`" --addon `"$place`"" }
     }
     else { Keep-Before $place; Tell 'done' $new ''; Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue }
     $all.ReleaseMutex()
-    if ($Reopen) { Start-Process powershell.exe "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$place\friends.ps1`"" -WindowStyle Hidden }
+    if ($Reopen) { Wait-Game; $env:OSF_REOPEN = '1'; Start-Process powershell.exe "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$place\friends.ps1`"" -WindowStyle Hidden }
     exit $(if ($why) { 1 } else { 0 })
 }
 $env:OSF_SETUP = $place   # (its calls of friends.ps1 are a part of this setup: they do not wait for its end)

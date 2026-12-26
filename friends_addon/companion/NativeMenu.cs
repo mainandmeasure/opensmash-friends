@@ -220,6 +220,7 @@ namespace OpenSmash.Launcher
                 {
                     StageScreen = e[1] is "select" or "bgm" ? e[1] : "";
                     if (e[1] == "picked") Tv?.StageSelect(true);
+                    else if (e[1] is "random" or "cancel") Tv?.StageSelect(false);
                 }
             }
             if (_type is { There: false } t && Environment.TickCount64 - t.At > 1500) { _type = null; _link.Ask(""); _said = "Go to the main menu to write."; Show(); }

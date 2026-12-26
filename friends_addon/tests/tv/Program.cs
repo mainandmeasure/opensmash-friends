@@ -270,6 +270,11 @@ static class Program
         Check(tv.Second == live, "pre-existing live offer picked for Beside");
         liveOffer = null; Go(400);
         Check(tv.Second != live, "pre-existing live offer cleared on disconnect");
+        // M1 (case C): offer disappears right after first Fight() lookup during Arranged()
+        tv.Arranged(TvBoth.One); tv.Tune(ch1);
+        int fightCalls = 0; tv.Fight = () => ++fightCalls == 1 ? live : null;
+        tv.Arranged(TvBoth.Beside); Go(400);
+        Check(tv.Second != live, "transient offer during Arranged() still cleans up on disconnect");
         tv.Fight = () => null; tv.Remove(live);
         // H3: picked vs unpicked stage truth table (non-YouTube playing source vs custom YouTube music)
         tv.Move(TvPlace.Wall); tv.InMatches(true);

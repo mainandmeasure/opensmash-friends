@@ -184,9 +184,9 @@ namespace OpenSmash.Launcher
         public ITvSource? Second { get; private set; }
         TvBoth _bothLast = TvBoth.One;
 
-        IEnumerable<ITvSource> Others()   // (what can be beside the channel, the best first)
+        IEnumerable<ITvSource> Others(ITvSource? fight = null)   // (what can be beside the channel, the best first)
         {
-            var fight = Fight();
+            fight ??= Fight();
             return _channels.Where(c => c != Channel && !(c.Line && Channel.Line))
                 .OrderBy(c => c == fight ? 0 : c == _tube && Show.Now.Id.Length > 0 ? 1 : c == Scores ? 2 : 3);
         }
@@ -204,10 +204,11 @@ namespace OpenSmash.Launcher
             if (to == TvBoth.One) { var two = Second; Second = null; _film = 0; _secondAuto = false; if (two != null) Quit(two); else Look(Environment.TickCount64); }
             else if (Second == null)
             {
-                var picked = Others().FirstOrDefault();
+                var fight = Fight();
+                var picked = Others(fight).FirstOrDefault();
                 Take(picked);
                 if (Second == null) Both = TvBoth.One;
-                else if (picked == Fight()) { _secondAuto = true; _fight = picked; }
+                else if (fight != null && picked == fight) { _secondAuto = true; _fight = picked; }
             }
             if (_drawn) Arrange(before);
             Changed();

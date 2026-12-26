@@ -142,6 +142,23 @@ int main(void) {
     for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = x[4] = x[5] = 0; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
     for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = 0; x[4] = 30000; x[5] = 0; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
     CHECK((int32_t)x[4] == 30000, "tv_full: right stick belongs to game again after recentering");
+    /* M3: intermediate deflection (between D_NEAR=9000 and D_FAR=18000) stays suppressed on exit for both axes and signs */
+    {
+        const int cases[4][2] = { {12000, 0}, {-12000, 0}, {0, 12000}, {0, -12000} };
+        int ok_mid = 1;
+        for (int c = 0; c < 4; c++) {
+            fresh(); mem.tv_full = 1;
+            for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = 0; x[4] = (uint64_t)(int64_t)cases[c][0]; x[5] = (uint64_t)(int64_t)cases[c][1]; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
+            if (x[4] != 0 || x[5] != 0) ok_mid = 0;
+            mem.tv_full = 0;
+            for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = 0; x[4] = (uint64_t)(int64_t)cases[c][0]; x[5] = (uint64_t)(int64_t)cases[c][1]; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
+            if (x[4] != 0 || x[5] != 0) ok_mid = 0;
+            for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = x[4] = x[5] = 0; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
+            for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = 0; x[4] = (uint64_t)(int64_t)cases[c][0]; x[5] = (uint64_t)(int64_t)cases[c][1]; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
+            if ((int32_t)x[4] != cases[c][0] || (int32_t)x[5] != cases[c][1]) ok_mid = 0;
+        }
+        CHECK(ok_mid, "tv_full: intermediate right-stick deflections stay suppressed on exit until recentered");
+    }
     mem.tv_full = 1; fight = 1; CHECK(go(1, DB_RIGHT, 0, 0, 32) == DB_RIGHT, "tv_full: inactive during a match");
     puts(bad ? "SOMETHING FAILED" : "ALL PASS");
     return bad != 0;

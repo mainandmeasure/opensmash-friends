@@ -106,7 +106,7 @@ static void drop_step(uint64_t *x, int fight, uint32_t now) {   /* x: the contro
         int rfar = drop_far(rx, ry, drop.pad[k].rstick ? D_NEAR : D_FAR);
         int rfresh = rfar && !drop.pad[k].rstick;
         drop.pad[k].rstick = rfar;
-        if (rfar) drop.pad[k].rstick_eat = 1;
+        if (drop_far(rx, ry, D_NEAR)) drop.pad[k].rstick_eat = 1;
         if (fresh & DB_B) drop_event(DE_BACK, now);
         else if (fresh & DB_LEFT) drop_event(DE_LEFT, now);
         else if (fresh & DB_RIGHT) drop_event(DE_RIGHT, now);

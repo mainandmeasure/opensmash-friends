@@ -113,11 +113,13 @@ function Copy-Sources($to, [string[]]$folders) {
     }
 }
 
-function Install-File($from, $to) {   # one rename: the whole new file or the old one
+function Install-File($from, $to, [switch]$GuardGame) {   # one rename: the whole new file or the old one
     New-Item -ItemType Directory (Split-Path $to) -Force | Out-Null
     Copy-Item $from "$to.new" -Force
-    if ((Get-Hash "$to.new") -ne (Get-Hash $from)) { throw [IO.IOException]"the copy of $(Split-Path -Leaf $to) is not whole" }
+    if ((Get-Hash "$to.new") -ne (Get-Hash $from)) { Remove-Item "$to.new" -Force -ErrorAction SilentlyContinue; throw [IO.IOException]"the copy of $(Split-Path -Leaf $to) is not whole" }
+    if ($GuardGame -and (Test-Game)) { Remove-Item "$to.new" -Force -ErrorAction SilentlyContinue; return $false }
     Move-Item "$to.new" $to -Force
+    if ($GuardGame) { return $true }
 }
 
 # app\built.txt: what the companion was built from, then each of its files with its hash, then "whole"
@@ -179,8 +181,14 @@ function Add-Route($folder) {
         Build-Route $stage
         $dll = Join-Path $stage 'osf_route.dll'
         if (-not (Test-Path $dll) -or (Test-Game)) { return }
-        $made = foreach ($f in 'menu.lua', 'osf_menu.dll', 'osf_lobby.dll', 'osf_route.dll') { Install-File (Join-Path $stage $f) (Join-Path $folder "route\$f"); (Get-Hash (Join-Path $stage $f)) + " route\$f" }
+        $made = @()
+        foreach ($f in 'menu.lua', 'osf_menu.dll', 'osf_lobby.dll', 'osf_route.dll') {
+            if (-not (Install-File (Join-Path $stage $f) (Join-Path $folder "route\$f") -GuardGame)) { return }
+            $made += (Get-Hash (Join-Path $stage $f)) + " route\$f"
+        }
+        if (Test-Game) { return }
         Set-Content "$list.new" (@($lines[0..($lines.Count - 2)] | Where-Object { $_ -notmatch ' route\\' }) + $made + 'whole') -Encoding UTF8
+        if (Test-Game) { Remove-Item "$list.new" -Force -ErrorAction SilentlyContinue; return }
         Move-Item "$list.new" $list -Force
         Write-Log 'the route was built: the compiler is there now'
     }
@@ -318,7 +326,7 @@ function Update-Tab {
     if ((Get-Hash $tabbed) -ne (Get-Hash $ready)) {
         if (Test-Game) { return 'it is added after the game is closed' }
         if ($running) { return 'it is put in place the next time a closed OpenSmash opens' }
-        Install-File $ready $tabbed
+        if (-not (Install-File $ready $tabbed -GuardGame)) { return 'it is added after the game is closed' }
         Write-Log "tab installed on $version"
     }
     return ''

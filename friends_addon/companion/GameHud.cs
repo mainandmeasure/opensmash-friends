@@ -302,9 +302,10 @@ namespace OpenSmash.Launcher
             if (!_dropShown) { menu.Sound = _dropped.Sound; menu.Leave = _dropped.Close; }
             bool open = _dropped.Open && _link.Phase == 0;
             bool tvFull = !open && _inArena && _link.Phase == 0 && !_link.TvPaged && Tv is { Place: TvPlace.Full, On: true };
-            bool stageVisible = !open && _inArena && _link.Phase == 0 && !_link.Paged && Tv is { Place: not TvPlace.Off } && menu.StageScreen is "select" or "bgm";
+            bool arenaSigns = arena && _inArena && _link.Phase == 0 && !_link.Paged;
+            bool stageVisible = !open && arenaSigns && Tv is { Place: not TvPlace.Off } && menu.StageScreen is "select" or "bgm";
             _dropped.TvFull(tvFull);
-            if (_link.Phase != 2 || Badge == null) { Badge?.Close(); _drop.Mouse(_dropped, open, arena, may, stageVisible); }
+            if (_link.Phase != 2 || Badge == null) { Badge?.Close(); _drop.Mouse(_dropped, open, arenaSigns, may, stageVisible); }
             foreach (var key in _dropped.Keys())
             {
                 if (menu.Open)

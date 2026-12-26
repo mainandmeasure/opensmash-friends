@@ -240,7 +240,20 @@ osf.patch["common/stage_select_actor3"] = function(m)
     if m[fn] then
       local orig = m[fn]
       m[fn] = function(self, ...)
-        pcall(osf.event, "stage", "picked")
+        local r = orig(self, ...)
+        pcall(function()
+          local isRandom = self and (self.is_random == true or self.stage_id == 0 or self.select_stage_id == 0 or tostring(self.stage_name or ""):lower():find("random", 1, true) ~= nil)
+          osf.event("stage", isRandom and "random" or "picked")
+        end)
+        return r
+      end
+    end
+  end
+  for _, fn in ipairs{"cancel_stage", "on_cancel", "func_cancel"} do
+    if m[fn] then
+      local orig = m[fn]
+      m[fn] = function(self, ...)
+        pcall(osf.event, "stage", "cancel")
         return orig(self, ...)
       end
     end

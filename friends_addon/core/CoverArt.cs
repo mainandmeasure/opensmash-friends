@@ -362,13 +362,31 @@ namespace OpenSmash.FriendsCore
             catch (JsonException) { return (result, FetchOutcome.Miss); }
         }
 
+        static int ParseRoman(string tok)
+        {
+            // Support Roman sequel numerals II..XXXIX (skip standalone "i" to avoid false positives on the pronoun "I")
+            if (tok.Length < 2 || tok.Length > 7) return 0;
+            int total = 0, prev = 0;
+            for (int i = tok.Length - 1; i >= 0; i--)
+            {
+                int val = tok[i] switch { 'i' => 1, 'v' => 5, 'x' => 10, _ => 0 };
+                if (val == 0) return 0;
+                total += val < prev ? -val : val;
+                prev = val;
+            }
+            if (total is < 2 or > 39) return 0;
+            // Verify canonical Roman form so arbitrary strings like "xixx" are not misread as numbers
+            string[] tens = { "", "x", "xx", "xxx" }, ones = { "", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix" };
+            return (tens[total / 10] + ones[total % 10]) == tok ? total : 0;
+        }
+
         static List<int> ExtractNumbers(string norm)
         {
             var nums = new List<int>();
             foreach (var tok in norm.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
                 if (int.TryParse(tok, out int n) && n is >= 1 and <= 99) nums.Add(n);
-                else if (tok switch { "ii" => 2, "iii" => 3, "iv" => 4, "v" => 5, "vi" => 6, "vii" => 7, "viii" => 8, "ix" => 9, "x" => 10, "xi" => 11, "xii" => 12, _ => 0 } is > 0 and int rn) nums.Add(rn);
+                else if (ParseRoman(tok) is > 0 and int rn) nums.Add(rn);
             }
             return nums;
         }
@@ -379,11 +397,10 @@ namespace OpenSmash.FriendsCore
             string pNorm = NormalizeForMatch(pageTitle);
             if (qNorm.Length == 0 || pNorm.Length == 0) return 0;
 
-            // Reject conflicting sequel/edition numbers (e.g., "Mario Kart 8" vs "Mario Kart 7" or base "Mario Kart")
+            // Enforce symmetric sequel/edition number compatibility (e.g., rejects Mario Kart 8 vs 7, FF XIII vs XIV, Super Mario Galaxy vs Galaxy 2, Mario Kart vs Mario Kart 8)
             var qNums = ExtractNumbers(qNorm);
             var pNums = ExtractNumbers(pNorm);
-            if (qNums.Count > 0 && !qNums.SequenceEqual(pNums)) return 0;
-            if (qNums.Count == 0 && pNums.Count > 0 && !pNorm.StartsWith(qNorm + " ", StringComparison.Ordinal)) return 0;
+            if (!qNums.SequenceEqual(pNums)) return 0;
 
             var qWords = qNorm.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             var pWords = pNorm.Split(' ', StringSplitOptions.RemoveEmptyEntries);

@@ -166,9 +166,11 @@ int main(void) {
     mem.tv_full = 0;
     for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = 0; x[4] = 12000; x[5] = 0; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
     CHECK((int32_t)x[4] == 12000, "tv_full: recentering while active clears suppression for post-exit stick");
-    /* N3: pending DP_MENU/DP_INVITE cleared when mouse target drops to 0 */
+    /* N3: pending DP_MENU and DP_INVITE cleared when mouse target drops to 0 */
     fresh(); mem.mouse = 2; drop_ask(DP_MENU, now); mem.mouse = 0; go(1, 0, 0, 0, 32);
     CHECK(!is_open() && drop.ask == 0, "N3: hidden arena signs clear pending DP_MENU request");
+    fresh(); mem.mouse = 2; drop_ask(DP_INVITE, now); mem.mouse = 0; go(1, 0, 0, 0, 32);
+    CHECK(!is_open() && drop.ask == 0, "N3: hidden arena signs clear pending DP_INVITE request");
     mem.tv_full = 1; fight = 1; CHECK(go(1, DB_RIGHT, 0, 0, 32) == DB_RIGHT, "tv_full: inactive during a match");
     puts(bad ? "SOMETHING FAILED" : "ALL PASS");
     return bad != 0;

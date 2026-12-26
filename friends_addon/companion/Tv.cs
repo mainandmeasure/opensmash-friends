@@ -160,7 +160,7 @@ namespace OpenSmash.Launcher
         /// <summary>custom arena music (YouTube track actively playing)</summary>
         public bool CustomMusic => Place != TvPlace.Off && Channel == _tube && Show.Now.Id.Length > 0 && Channel.Plays;
         internal bool MatchUsesTv => Place != TvPlace.Off && Matches && CustomMusic;
-        bool MatchKeepsSession(long now) => MatchUsesTv || (Place != TvPlace.Off && Matches && Channel == _tube && Show.Now.Id.Length > 0 && Show.Now.Playing && now <= _aloneGraceUntil);
+        bool MatchKeepsSession(long now) => MatchUsesTv || (Place != TvPlace.Off && Matches && Channel == _tube && !_tube.Troubled && Show.Now.Id.Length > 0 && Show.Now.Playing && now <= _aloneGraceUntil);
         void Hear() { Channel.Volume = Heard(Volume); if (Second is { } two) two.Volume = 0; }   // (only one of two is heard)
         internal static int Heard(int volume) => volume * Loudest / 100;
 

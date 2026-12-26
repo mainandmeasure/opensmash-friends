@@ -46,7 +46,8 @@ namespace OpenSmash.Launcher
 
         public TvPicture? Newest => _still ?? _page?.Newest;
         public int Volume { get => _volume; set { value = Math.Clamp(value, 0, 100); if (value == _volume) return; _volume = value; _said = -1; } }
-        public bool Plays => _on && _ready && _volume > 0 && _show.Now is { Playing: true, Id: { Length: > 0 } id } && _began == id;
+        public bool Plays => _on && _ready && _page is { Trouble.Length: 0 } && _volume > 0 && _show.Now is { Playing: true, Id: { Length: > 0 } id } && _began == id;
+        internal bool Troubled => _page is { Trouble.Length: > 0 };
         public void Start() { _on = true; Tick(); }
         public void Stop() { _on = false; Shut(); }
         void Shut() { _page?.Dispose(); _page = null; _ready = false; _said = -1; Title = _began = ""; }
@@ -62,7 +63,7 @@ namespace OpenSmash.Launcher
                 _page = _open(Heard);
                 if (_page == null) { Card("YOUTUBE", "It is not in this version yet"); return; }
             }
-            if (_page.Trouble.Length > 0) { Card("YOUTUBE", _page.Trouble); return; }
+            if (_page.Trouble.Length > 0) { _ready = false; _began = ""; Card("YOUTUBE", _page.Trouble); return; }
             if (_failed == now.Id) Card("NOT HERE", "This video cannot be shown on a TV"); else if (_page.Newest == null) Card("YOUTUBE", "One moment..."); else (_still, _card) = (null, "");
             if (!_ready || _said == _show.Turn) return;
             _said = _show.Turn;

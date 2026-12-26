@@ -289,6 +289,15 @@ static class Program
         Check(!tv.MatchUsesTv, "picked stage with non-custom source does not mute game music without audible replacement");
         tv.InMatches(false); Check(!tv.MatchUsesTv, "Matches off uses game music");
         tv.InMatches(true); ch1.Playing = false; tv.StageSelect(false);
+        // H3: YouTube browser trouble mid-match restores game music to 100 without manual TV restart
+        copied = "https://youtu.be/" + A; tv.Paste(); Go(300);
+        var activePage = pages[^1];
+        activePage.Says("{\"is\":\"ready\"}"); activePage.Says("{\"is\":\"title\",\"id\":\"" + A + "\",\"title\":\"Match track\"}");
+        Go(400); Check(Music() == 0, "YouTube playback mutes game music");
+        Go(250, false, 1); Check(Music() == 0 && !activePage.Gone, "YouTube stays audio-only in match");
+        activePage.Trouble = "browser exited";
+        Go(500, false, 2);
+        Check(Music() == 100 && activePage.Gone, "YouTube browser trouble mid-match restores game music to 100");
         tv.Move(TvPlace.Wall); Go(100);
         Check(tv.Place == TvPlace.Wall && tv.Both == TvBoth.One && tv.Second == null, "B back returns to Wall single-channel");
         tv.Remove(ch1);

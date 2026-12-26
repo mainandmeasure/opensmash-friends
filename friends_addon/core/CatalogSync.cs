@@ -79,11 +79,11 @@ namespace OpenSmash.FriendsCore
 
         public static void CancelDownload(string gameId)
         {
-            if (ActiveTasks.TryRemove(gameId, out var d))
+            // Keep ActiveTasks and ActiveByDir reservations until the owning worker finishes cleanup in finally
+            if (ActiveTasks.TryGetValue(gameId, out var d))
             {
                 try { d.Cts?.Cancel(); } catch (ObjectDisposedException) { }
-                d.Done = true;
-                d.Stage = "Canceled";
+                d.Stage = "Canceling...";
                 DownloadProgress?.Invoke(d);
             }
         }
@@ -112,11 +112,11 @@ namespace OpenSmash.FriendsCore
                     var outcome = await FeedFetcher.FetchSourceAsync(src.Url, src.Kind, src.Etag, ct).ConfigureAwait(false);
                     if (outcome.NotModified)
                     {
-                        await Task.Run(() => db.RecordSyncOk(src.Id, outcome.Etag, null), ct).ConfigureAwait(false);
+                        await Task.Run(() => db.RecordSyncOk(src.Id, outcome.Etag, null, src.Url, src.Kind), ct).ConfigureAwait(false);
                     }
                     else
                     {
-                        int changed = await Task.Run(() => db.CommitFeedSync(src.Id, outcome.Items, outcome.Etag, outcome.Cursor), ct).ConfigureAwait(false);
+                        int changed = await Task.Run(() => db.CommitFeedSync(src.Id, outcome.Items, outcome.Etag, outcome.Cursor, src.Url, src.Kind), ct).ConfigureAwait(false);
                         totalChanged += changed;
                     }
                 }
@@ -124,7 +124,7 @@ namespace OpenSmash.FriendsCore
                 {
                     if (ct.IsCancellationRequested) throw;
                     string msg = ex.Message;
-                    await Task.Run(() => db.RecordSyncError(src.Id, msg), CancellationToken.None).ConfigureAwait(false);
+                    await Task.Run(() => db.RecordSyncError(src.Id, msg, src.Url, src.Kind), CancellationToken.None).ConfigureAwait(false);
                     errors.Add($"{src.Name}: {msg}");
                 }
             }
@@ -189,7 +189,10 @@ namespace OpenSmash.FriendsCore
             if (targets.Count == 0) return null;
 
             string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff") + "-" + Guid.NewGuid().ToString("N")[..6];
-            string backupDir = Path.Combine(gameDir, ".backups", stamp);
+            string backupsRoot = Path.Combine(gameDir, ".backups");
+            string backupDir = Path.Combine(backupsRoot, stamp);
+            if (HasReparsePointUnder(gameDir, backupDir))
+                throw new InvalidDataException("Refused reparse-point backup destination: " + backupsRoot);
             if (Directory.Exists(backupDir)) throw new IOException("Backup directory already exists: " + backupDir);
             Directory.CreateDirectory(backupDir);
             foreach (string src in targets)
@@ -233,9 +236,11 @@ namespace OpenSmash.FriendsCore
 
             string stageExtract = Path.Combine(Path.GetTempPath(), "osf-extract-" + Guid.NewGuid().ToString("N")[..10]);
             string stageRollback = Path.Combine(Path.GetTempPath(), "osf-rollback-" + Guid.NewGuid().ToString("N")[..10]);
-            var stagedFiles = new List<(string RelPath, string StagedFile)>();
+            var stagedFiles = new List<(string CanonRel, string StagedFile)>();
+            var seenCanon = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var replacedBackups = new List<(string DestFile, string BackupFile)>();
             var createdFiles = new List<string>();
+            bool rollbackFailed = false;
 
             try
             {
@@ -262,7 +267,11 @@ namespace OpenSmash.FriendsCore
                         if (!targetPath.StartsWith(targetRoot, StringComparison.OrdinalIgnoreCase))
                             throw new InvalidDataException("Refused path traversal entry in archive: " + entry.FullName);
 
-                        if (IsProtectedUserPath(entry.FullName)) continue;   // protect user saves & .backups
+                        // Evaluate protected user paths on the CANONICAL relative path (blocking ./saves/..., a/../saves/...)
+                        string canonRel = Path.GetRelativePath(targetRoot, targetPath);
+                        if (canonRel == "." || canonRel.StartsWith(".."))
+                            throw new InvalidDataException("Refused path traversal entry in archive: " + entry.FullName);
+                        if (IsProtectedUserPath(canonRel)) continue;
 
                         if (entry.FullName.EndsWith("/") || entry.FullName.EndsWith("\\"))
                         {
@@ -270,29 +279,31 @@ namespace OpenSmash.FriendsCore
                         }
                         else
                         {
+                            if (!seenCanon.Add(canonRel))
+                                throw new InvalidDataException("Refused duplicate archive destination: " + canonRel);
                             Directory.CreateDirectory(Path.GetDirectoryName(stagedPath)!);
                             entry.ExtractToFile(stagedPath, overwrite: true);
-                            stagedFiles.Add((rel, stagedPath));
+                            stagedFiles.Add((canonRel, stagedPath));
                         }
                     }
                 }
 
                 // Pre-flight reparse-point check across all destination paths before mutating targetDir
-                foreach (var (rel, _) in stagedFiles)
+                foreach (var (canonRel, _) in stagedFiles)
                 {
                     ct.ThrowIfCancellationRequested();
-                    string destPath = Path.GetFullPath(Path.Combine(targetRoot, rel));
+                    string destPath = Path.GetFullPath(Path.Combine(targetRoot, canonRel));
                     if (HasReparsePointUnder(targetDir, destPath))
-                        throw new InvalidDataException("Refused reparse-point target path: " + rel);
+                        throw new InvalidDataException("Refused reparse-point target path: " + canonRel);
                 }
 
                 // Phase 2: Publish staged files into targetDir with rollback tracking
                 Directory.CreateDirectory(stageRollback);
                 int idx = 0;
-                foreach (var (rel, stagedFile) in stagedFiles)
+                foreach (var (canonRel, stagedFile) in stagedFiles)
                 {
                     ct.ThrowIfCancellationRequested();
-                    string destPath = Path.GetFullPath(Path.Combine(targetRoot, rel));
+                    string destPath = Path.GetFullPath(Path.Combine(targetRoot, canonRel));
                     Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
                     if (File.Exists(destPath))
                     {
@@ -306,25 +317,29 @@ namespace OpenSmash.FriendsCore
                     }
                     File.Copy(stagedFile, destPath, overwrite: true);
                 }
+                ct.ThrowIfCancellationRequested();
             }
             catch
             {
-                // Roll back partial publication so targetDir is left clean
+                // Roll back partial publication so targetDir is left clean; preserve stageRollback if any restore fails
                 foreach (string created in createdFiles)
                 {
-                    try { if (File.Exists(created)) File.Delete(created); } catch { }
+                    try { if (File.Exists(created)) File.Delete(created); } catch { rollbackFailed = true; }
                 }
                 for (int i = replacedBackups.Count - 1; i >= 0; i--)
                 {
                     var (destFile, backupFile) = replacedBackups[i];
-                    try { if (File.Exists(backupFile)) File.Copy(backupFile, destFile, overwrite: true); } catch { }
+                    try { if (File.Exists(backupFile)) File.Copy(backupFile, destFile, overwrite: true); } catch { rollbackFailed = true; }
                 }
                 throw;
             }
             finally
             {
                 try { if (Directory.Exists(stageExtract)) Directory.Delete(stageExtract, true); } catch { }
-                try { if (Directory.Exists(stageRollback)) Directory.Delete(stageRollback, true); } catch { }
+                if (!rollbackFailed)
+                {
+                    try { if (Directory.Exists(stageRollback)) Directory.Delete(stageRollback, true); } catch { }
+                }
             }
         }
 
@@ -371,7 +386,8 @@ namespace OpenSmash.FriendsCore
             string downloadUrl,
             string? expectedSha256,
             string gameDir,
-            CancellationToken externalCt = default)
+            CancellationToken externalCt = default,
+            string? setupConfigJson = null)
         {
             if (!FeedFetcher.IsSafeDownloadUrl(downloadUrl, allowLoopbackHttp: false))
                 throw new InvalidOperationException("Download URL must use HTTPS.");
@@ -459,6 +475,14 @@ namespace OpenSmash.FriendsCore
                     cts.Token.ThrowIfCancellationRequested();
                     string? bk = BackupUserSaves(canonicalDir);
                     ExtractZipSafe(stagedArchive, canonicalDir, cts.Token);
+                    if (!string.IsNullOrEmpty(setupConfigJson))
+                    {
+                        cts.Token.ThrowIfCancellationRequested();
+                        string cfgPath = Path.Combine(canonicalDir, "osf-setup.json");
+                        if (HasReparsePointUnder(canonicalDir, cfgPath))
+                            throw new InvalidDataException("Refused reparse-point setup config path.");
+                        File.WriteAllText(cfgPath, setupConfigJson);
+                    }
                     return bk;
                 }, cts.Token).ConfigureAwait(false);
 
@@ -467,8 +491,6 @@ namespace OpenSmash.FriendsCore
                 state.Eta = "Done";
                 state.Done = true;
                 DownloadProgress?.Invoke(state);
-                ActiveTasks.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(gameId, state));
-                ActiveByDir.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(canonicalDir, state));
 
                 if (db != null)
                 {
@@ -482,12 +504,12 @@ namespace OpenSmash.FriendsCore
                 state.Error = ex.Message;
                 state.Done = true;
                 DownloadProgress?.Invoke(state);
-                ActiveTasks.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(gameId, state));
-                ActiveByDir.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(canonicalDir, state));
                 throw;
             }
             finally
             {
+                ActiveTasks.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(gameId, state));
+                ActiveByDir.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(canonicalDir, state));
                 try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
             }
         }

@@ -285,6 +285,8 @@ namespace OpenSmash.Launcher
             if (name.Length == 0 || url.Length == 0) { _errorLabel.Text = "Please enter both a source name and URL."; return; }
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             { _errorLabel.Text = "Feed URL must start with https://"; return; }
+            if (kind == "github_releases" && FeedFetcher.TrustedGitHubApiRepo(url) == null)
+            { _errorLabel.Text = "GitHub sources must use https://api.github.com/repos/owner/repo/releases"; return; }
 
             try
             {

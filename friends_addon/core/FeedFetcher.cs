@@ -239,8 +239,44 @@ namespace OpenSmash.FriendsCore
         public static string? RepoSlugFromUrl(string? url)
         {
             if (string.IsNullOrWhiteSpace(url)) return null;
-            var m = Regex.Match(url, @"github\.com/(?:repos/)?([^/]+/[^/?#]+)", RegexOptions.IgnoreCase);
-            return m.Success ? m.Groups[1].Value : null;
+            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return null;
+            if (uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort) return null;
+            string[] segs = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase) && segs.Length >= 3 && segs[0].Equals("repos", StringComparison.OrdinalIgnoreCase))
+                return segs[1] + "/" + segs[2];
+            if (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) && segs.Length >= 2)
+                return segs[0] + "/" + segs[1];
+            return null;
+        }
+
+        /// <summary>
+        /// Strictly validates a configured GitHub Releases API URL (https://api.github.com/repos/owner/repo/releases)
+        /// and returns its canonical "owner/repo" slug, or null if the URL is not an exact trusted GitHub API releases endpoint.
+        /// </summary>
+        public static string? TrustedGitHubApiRepo(string? apiUrl)
+        {
+            if (string.IsNullOrWhiteSpace(apiUrl)) return null;
+            if (!Uri.TryCreate(apiUrl.Trim(), UriKind.Absolute, out var uri)) return null;
+            if (uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort) return null;
+            if (!uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase)) return null;
+            string[] segs = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segs.Length != 4 || !segs[0].Equals("repos", StringComparison.OrdinalIgnoreCase) || !segs[3].Equals("releases", StringComparison.OrdinalIgnoreCase))
+                return null;
+            if (!Regex.IsMatch(segs[1], @"\A[A-Za-z0-9_.-]{1,60}\z") || !Regex.IsMatch(segs[2], @"\A[A-Za-z0-9_.-]{1,100}\z"))
+                return null;
+            return segs[1] + "/" + segs[2];
+        }
+
+        /// <summary>True only when a release asset download URL points to a trusted GitHub release asset host over HTTPS.</summary>
+        public static bool IsTrustedGitHubAssetUrl(string? url)
+        {
+            if (!IsSafeHttpsUrl(url)) return false;
+            var uri = new Uri(url!.Trim());
+            if (!uri.IsDefaultPort) return false;
+            return uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Equals("objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Equals("release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase)
+                || uri.Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase);
         }
 
         static readonly (string Token, string GameTitle)[] KnownRecompTitles =

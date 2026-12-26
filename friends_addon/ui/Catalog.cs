@@ -43,9 +43,17 @@ namespace OpenSmash.Launcher
                 if (_disposed) return null;
                 if (_catalogDb != null) return _catalogDb;
                 var db = CatalogDb.OpenInFolder(FriendsPlace.Folder);
-                db.SeedDefaultsIfEmpty();
-                _catalogDb = db;
-                return _catalogDb;
+                try
+                {
+                    db.SeedDefaultsIfEmpty();
+                    _catalogDb = db;
+                    return _catalogDb;
+                }
+                catch
+                {
+                    db.Dispose();
+                    throw;
+                }
             }
         }
 
@@ -128,12 +136,12 @@ namespace OpenSmash.Launcher
         async void TriggerCatalogSync(bool silent = false)
         {
             if (_catalogSyncing) return;
-            var db = TryGetCatalogStore();
-            if (db == null) return;
             _catalogSyncing = true;
             if (!silent) { _note = "Checking custom feeds and updates..."; _h.Redraw(); }
             try
             {
+                var db = TryGetCatalogStore();
+                if (db == null) return;
                 var summary = await CatalogSync.SyncAllAsync(db);
                 if (!silent) LookForGames(true);
                 // Only reload visible Catalog grid when changed_count > 0
@@ -342,7 +350,7 @@ namespace OpenSmash.Launcher
                 bool upd = ig != null && !string.IsNullOrEmpty(r.Version) && r.Version != "Latest" && GameLibrary.IsNewer(r.Version, ig.Version);
                 return _catalogFilter switch
                 {
-                    "verified" => !string.IsNullOrEmpty(r.Sha256) || r.SourceKind == "github_releases",
+                    "verified" => !string.IsNullOrEmpty(r.Sha256),
                     "installed" => inst,
                     "updates" => upd,
                     _ => true
@@ -445,7 +453,7 @@ namespace OpenSmash.Launcher
 
             // Header + action buttons
             Words(g, "Downloads & Recompilation", 32, Look.Ink, X(82), Y(150), 760 * _u, 44 * _u, 0);
-            Words(g, "Active tasks, safe updates, and asset preparation. Downloads are staged and verified.", 19, Look.Soft, X(82), Y(194), 860 * _u, 28 * _u, 0, false);
+            Words(g, "Active tasks, staged updates, and asset preparation. SHA-256 checksums are verified when published.", 19, Look.Soft, X(82), Y(194), 920 * _u, 28 * _u, 0, false);
 
             float btnY = Y(158), btnH = 44 * _u;
             float checkW = 210 * _u, pauseW = 148 * _u;
@@ -492,12 +500,17 @@ namespace OpenSmash.Launcher
                     Words(g, $"{d.Stage}  \u2022  {(int)Math.Round(d.Percent)}%  \u2022  {d.Speed}  \u2022  {d.Eta}", 18, Look.Soft, X(x0 + 106), yy + 44 * _u, 900 * _u, 24 * _u, 0, false);
 
                     // Badges on right
-                    if (d.HashVerified || d.SafeUpdate)
+                    if (d.HashVerified)
                     {
-                        string ptxt = d.HashVerified ? "\u2713 Hash Verified" : "\u2713 Safe Update";
                         float pw = 158 * _u;
                         Fill(g, Look.BadgeGreenBg, X(x0 + w - 280), yy + 14 * _u, pw, 28 * _u, 14 * _u);
-                        Words(g, ptxt, 16, Look.Green, X(x0 + w - 280), yy + 14 * _u, pw, 28 * _u);
+                        Words(g, "\u2713 Hash Verified", 16, Look.Green, X(x0 + w - 280), yy + 14 * _u, pw, 28 * _u);
+                    }
+                    else if (d.SafeUpdate)
+                    {
+                        float pw = 166 * _u;
+                        Fill(g, Look.BadgeCyanBg, X(x0 + w - 288), yy + 14 * _u, pw, 28 * _u, 14 * _u);
+                        Words(g, "SHA-256 Expected", 15, Look.Blue, X(x0 + w - 288), yy + 14 * _u, pw, 28 * _u);
                     }
 
                     // Progress bar
@@ -664,8 +677,9 @@ namespace OpenSmash.Launcher
             DrawMiniSwitch(g, "fr:setupctrl", "Enable Controller Support", _setupController, rx, cfgY + 34 * _u, 320 * _u);
             DrawMiniSwitch(g, "fr:setuphd", "Install HD Asset Pack", _setupHdPack, rx + 340 * _u, cfgY + 34 * _u, 300 * _u);
 
-            // Progress bar
-            var prog = CatalogSync.ProgressOf(rel.TitleKey);
+            // Progress bar (uses same SafeFolderSlug operation ID as StartEasySetupDownload)
+            string setupOpId = FeedFetcher.SafeFolderSlug(string.IsNullOrEmpty(rel.TitleKey) ? gameTitle : rel.TitleKey, rel.Id);
+            var prog = CatalogSync.ProgressOf(setupOpId);
             float prY = cfgY + 86 * _u;
             float pct = prog != null ? (float)prog.Percent : 0f;
             Words(g, prog?.Stage ?? (string.IsNullOrEmpty(rel.DownloadUrl) ? "Ready to open release or stage local setup" : "Ready to download, verify SHA-256, back up saves & extract"), 18, Look.Ink, rx, prY, rw - 70 * _u, 26 * _u, 0, false);
@@ -775,14 +789,23 @@ namespace OpenSmash.Launcher
                 }
                 return true;
             }
-            if (id == "fr:setupdest")
+            if (id == "fr:setupdest" && _setupRelease is { } destRel)
             {
-                using var dlg = new FolderBrowserDialog { Description = "Choose setup destination folder", UseDescriptionForTitle = true };
-                if (dlg.ShowDialog(_h.Window) == DialogResult.OK) _setupDest = dlg.SelectedPath;
+                using var dlg = new FolderBrowserDialog { Description = "Choose setup parent folder (a dedicated game subfolder will be used)", UseDescriptionForTitle = true };
+                if (dlg.ShowDialog(_h.Window) == DialogResult.OK)
+                {
+                    string slug = FeedFetcher.SafeFolderSlug(string.IsNullOrEmpty(destRel.TitleKey) ? FeedFetcher.ResolveGameTitle(destRel) : destRel.TitleKey, destRel.Id);
+                    string chosen = Path.GetFullPath(dlg.SelectedPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    bool emptyOrOwned = !Directory.Exists(chosen) || !Directory.EnumerateFileSystemEntries(chosen).Any() || File.Exists(Path.Combine(chosen, "osf-setup.json"));
+                    _setupDest = (string.Equals(Path.GetFileName(chosen), slug, StringComparison.OrdinalIgnoreCase) && emptyOrOwned)
+                        ? chosen
+                        : Path.Combine(chosen, slug);
+                }
                 return true;
             }
             if (id == "fr:setupgo" && _setupRelease is { } setupRel)
             {
+                if (_setupRomVerifying) { _note = "Wait a moment for the local SHA-256 digest to finish."; return true; }
                 StartEasySetupDownload(setupRel);
                 if (_setupMinimize) { _card = ""; _screen = "games"; }
                 return true;
@@ -819,12 +842,13 @@ namespace OpenSmash.Launcher
                 _note = $"No verified source repository configured for {game.Name}.";
                 return;
             }
-            // Bind automatic executable replacement strictly to the game's verified GitHub repo AND a provided SHA-256 digest
+            // Bind automatic executable replacement strictly to the configured trusted GitHub API repository
+            // (custom_source.url), a trusted GitHub release asset URL, AND a provided SHA-256 digest
             var rel = _catalogRows.FirstOrDefault(r =>
                 r.SourceKind == "github_releases"
-                && string.Equals(FeedFetcher.RepoSlugFromUrl(r.SourceUrl), repo, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(FeedFetcher.TrustedGitHubApiRepo(r.SourceFeedUrl), repo, StringComparison.OrdinalIgnoreCase)
                 && !string.IsNullOrEmpty(r.Sha256)
-                && FeedFetcher.IsSafeHttpsUrl(r.DownloadUrl)
+                && FeedFetcher.IsTrustedGitHubAssetUrl(r.DownloadUrl)
                 && r.DownloadUrl!.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
             if (rel?.DownloadUrl is { Length: > 0 } dlUrl)
             {
@@ -846,10 +870,23 @@ namespace OpenSmash.Launcher
         {
             string gameTitle = FeedFetcher.ResolveGameTitle(rel);
             string parentDir = Path.GetFullPath(Path.GetDirectoryName(_h.Root) ?? _h.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            string dest = string.IsNullOrWhiteSpace(_setupDest) ? "" : Path.GetFullPath(_setupDest).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string slug = FeedFetcher.SafeFolderSlug(string.IsNullOrEmpty(rel.TitleKey) ? gameTitle : rel.TitleKey, rel.Id);
+            string dest = string.IsNullOrWhiteSpace(_setupDest) ? "" : Path.GetFullPath(_setupDest).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             if (dest.Length == 0 || string.Equals(dest, parentDir, StringComparison.OrdinalIgnoreCase) || string.Equals(dest, Path.GetPathRoot(dest)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
                 dest = Path.Combine(parentDir, slug);
+
+            // Refuse to extract into an unrelated non-empty directory that does not belong to this game
+            if (Directory.Exists(dest) && Directory.EnumerateFileSystemEntries(dest).Any())
+            {
+                string existingCfg = Path.Combine(dest, "osf-setup.json");
+                bool ownedByThisGame = File.Exists(existingCfg) && File.ReadAllText(existingCfg).Contains($"\"slug\": \"{slug}\"", StringComparison.OrdinalIgnoreCase);
+                if (!ownedByThisGame)
+                {
+                    _note = "Destination folder is not empty. Choose an empty folder or subfolder.";
+                    _h.Redraw();
+                    return;
+                }
+            }
 
             string romPath = _setupRomPath, romSha = _setupRomSha;
             bool ctrl = _setupController, hdPack = _setupHdPack;
@@ -858,11 +895,9 @@ namespace OpenSmash.Launcher
             {
                 try
                 {
-                    await CatalogSync.ApplyGameUpdateAsync(TryGetCatalogStore(), slug, gameTitle, _setupGame?.Cover ?? "", rel.DownloadUrl, rel.Sha256, dest);
-                    // Persist user's Easy Setup configuration & ROM reference into the installed child folder
-                    string cfgPath = Path.Combine(dest, "osf-setup.json");
                     string cfgJson = System.Text.Json.JsonSerializer.Serialize(new
                     {
+                        slug,
                         game = gameTitle,
                         source_url = rel.SourceUrl,
                         version = rel.Version,
@@ -872,7 +907,7 @@ namespace OpenSmash.Launcher
                         hd_asset_pack = hdPack,
                         configured_at = DateTime.UtcNow.ToString("O")
                     }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-                    await Task.Run(() => File.WriteAllText(cfgPath, cfgJson));
+                    await CatalogSync.ApplyGameUpdateAsync(TryGetCatalogStore(), slug, gameTitle, _setupGame?.Cover ?? "", rel.DownloadUrl, rel.Sha256, dest, setupConfigJson: cfgJson);
                     _note = !string.IsNullOrEmpty(rel.Sha256)
                         ? $"{gameTitle} installed & hash verified."
                         : $"{gameTitle} installed (no upstream SHA-256 published).";

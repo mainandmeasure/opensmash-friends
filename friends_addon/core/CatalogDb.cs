@@ -56,6 +56,7 @@ namespace OpenSmash.FriendsCore
         public long SourceId { get; set; }
         public string SourceName { get; set; } = "";
         public string SourceKind { get; set; } = "";
+        public string SourceFeedUrl { get; set; } = "";
         public string SourcePostId { get; set; } = "";
         public string SourceUrl { get; set; } = "";
         public string Title { get; set; } = "";
@@ -520,6 +521,18 @@ namespace OpenSmash.FriendsCore
             return GetSourceLocked(id)!;
         }
 
+        static bool UrlsEqual(string a, string b)
+        {
+            if (Uri.TryCreate(a, UriKind.Absolute, out var ua) && Uri.TryCreate(b, UriKind.Absolute, out var ub))
+            {
+                return string.Equals(ua.Scheme, ub.Scheme, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(ua.Host, ub.Host, StringComparison.OrdinalIgnoreCase)
+                    && ua.Port == ub.Port
+                    && string.Equals(ua.PathAndQuery, ub.PathAndQuery, StringComparison.Ordinal);
+            }
+            return string.Equals(a, b, StringComparison.Ordinal);
+        }
+
         public CustomSourceRow? UpdateSource(long id, string name, string url, string kind, bool enabled)
         {
             if (!IsValidKind(kind)) throw new ArgumentException("Invalid feed kind: " + kind);
@@ -529,8 +542,8 @@ namespace OpenSmash.FriendsCore
                 var prev = GetSourceLocked(id);
                 if (prev == null) return null;
                 string cleanUrl = url.Trim();
-                bool identityChanged = !string.Equals(prev.Url, cleanUrl, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(prev.Kind, kind, StringComparison.OrdinalIgnoreCase);
+                bool identityChanged = !UrlsEqual(prev.Url, cleanUrl)
+                    || !string.Equals(prev.Kind, kind, StringComparison.Ordinal);
 
                 string now = DateTime.UtcNow.ToString("O");
                 Exec("BEGIN IMMEDIATE;");
@@ -598,12 +611,18 @@ namespace OpenSmash.FriendsCore
             }
         }
 
-        /// <summary>Records a successful sync. Preserves existing etag/cursor if null is passed.</summary>
-        public void RecordSyncOk(long sourceId, string? etag, string? cursor)
+        /// <summary>Records a successful sync. Preserves existing etag/cursor if null is passed. Validates expected source identity when provided.</summary>
+        public void RecordSyncOk(long sourceId, string? etag, string? cursor, string? expectedUrl = null, string? expectedKind = null)
         {
             lock (_gate)
             {
                 if (_disposed) return;
+                if (expectedUrl != null || expectedKind != null)
+                {
+                    var cur = GetSourceLocked(sourceId);
+                    if (cur == null || (expectedUrl != null && !UrlsEqual(cur.Url, expectedUrl)) || (expectedKind != null && cur.Kind != expectedKind))
+                        return;
+                }
                 string now = DateTime.UtcNow.ToString("O");
                 nint stmt = Prepare(@"
                     INSERT INTO sync_state (source_id, last_ok_at, last_error, etag, cursor)
@@ -625,12 +644,18 @@ namespace OpenSmash.FriendsCore
             }
         }
 
-        /// <summary>Records a failed sync WITHOUT overwriting valid etag, cursor, or last_ok_at.</summary>
-        public void RecordSyncError(long sourceId, string error)
+        /// <summary>Records a failed sync WITHOUT overwriting valid etag, cursor, or last_ok_at. Validates expected source identity when provided.</summary>
+        public void RecordSyncError(long sourceId, string error, string? expectedUrl = null, string? expectedKind = null)
         {
             lock (_gate)
             {
                 if (_disposed) return;
+                if (expectedUrl != null || expectedKind != null)
+                {
+                    var cur = GetSourceLocked(sourceId);
+                    if (cur == null || (expectedUrl != null && !UrlsEqual(cur.Url, expectedUrl)) || (expectedKind != null && cur.Kind != expectedKind))
+                        return;
+                }
                 nint stmt = Prepare(@"
                     INSERT INTO sync_state (source_id, last_error)
                     VALUES (?1, ?2)
@@ -726,7 +751,7 @@ namespace OpenSmash.FriendsCore
             finally { sqlite3_finalize(stmt); }
         }
 
-        public int CommitFeedSync(long sourceId, IReadOnlyList<CatalogReleaseInput> items, string? etag, string? cursor)
+        public int CommitFeedSync(long sourceId, IReadOnlyList<CatalogReleaseInput> items, string? etag, string? cursor, string? expectedUrl = null, string? expectedKind = null)
         {
             lock (_gate)
             {
@@ -735,6 +760,15 @@ namespace OpenSmash.FriendsCore
                 Exec("BEGIN IMMEDIATE;");
                 try
                 {
+                    if (expectedUrl != null || expectedKind != null)
+                    {
+                        var cur = GetSourceLocked(sourceId);
+                        if (cur == null || (expectedUrl != null && !UrlsEqual(cur.Url, expectedUrl)) || (expectedKind != null && cur.Kind != expectedKind))
+                        {
+                            Exec("ROLLBACK;");
+                            return 0;
+                        }
+                    }
                     if (items.Count > 0)
                     {
                         // Remove placeholder seed row once live releases arrive for this source
@@ -773,7 +807,7 @@ namespace OpenSmash.FriendsCore
                 var list = new List<CatalogReleaseRow>();
                 // Group releases so each GitHub repo / project appears as ONE clean card with its newest release
                 nint stmt = Prepare(@"
-                    SELECT r.id, r.source_id, s.name, s.kind, r.source_post_id, r.source_url,
+                    SELECT r.id, r.source_id, s.name, s.kind, s.url, r.source_post_id, r.source_url,
                            r.title, r.title_key, r.version, r.download_url, r.sha256,
                            r.published_at, r.modified_at, r.cover_url, r.raw_json, r.first_seen_at
                     FROM game_release r
@@ -791,18 +825,19 @@ namespace OpenSmash.FriendsCore
                             SourceId = ColLong(stmt, 1),
                             SourceName = ColStr(stmt, 2) ?? "",
                             SourceKind = ColStr(stmt, 3) ?? "",
-                            SourcePostId = ColStr(stmt, 4) ?? "",
-                            SourceUrl = ColStr(stmt, 5) ?? "",
-                            Title = ColStr(stmt, 6) ?? "",
-                            TitleKey = ColStr(stmt, 7) ?? "",
-                            Version = ColStr(stmt, 8),
-                            DownloadUrl = ColStr(stmt, 9),
-                            Sha256 = ColStr(stmt, 10),
-                            PublishedAt = ColStr(stmt, 11),
-                            ModifiedAt = ColStr(stmt, 12),
-                            CoverUrl = ColStr(stmt, 13),
-                            RawJson = ColStr(stmt, 14) ?? "{}",
-                            FirstSeenAt = ColStr(stmt, 15) ?? "",
+                            SourceFeedUrl = ColStr(stmt, 4) ?? "",
+                            SourcePostId = ColStr(stmt, 5) ?? "",
+                            SourceUrl = ColStr(stmt, 6) ?? "",
+                            Title = ColStr(stmt, 7) ?? "",
+                            TitleKey = ColStr(stmt, 8) ?? "",
+                            Version = ColStr(stmt, 9),
+                            DownloadUrl = ColStr(stmt, 10),
+                            Sha256 = ColStr(stmt, 11),
+                            PublishedAt = ColStr(stmt, 12),
+                            ModifiedAt = ColStr(stmt, 13),
+                            CoverUrl = ColStr(stmt, 14),
+                            RawJson = ColStr(stmt, 15) ?? "{}",
+                            FirstSeenAt = ColStr(stmt, 16) ?? "",
                         };
                         // For github_releases sources (one repo per source), collapse all tags under one project card;
                         // for multi-game feeds (rss/json_feed), keep every distinct game entry without capping.

@@ -565,6 +565,44 @@ static class GamesTests
                 var stAfterEdit = seedDb.GetSyncState(editSrc.Id);
                 Check(stAfterEdit != null && stAfterEdit.Etag == null && stAfterEdit.Cursor == null && !seedDb.ListCatalog().Any(r => r.SourceId == editSrc.Id),
                     "CatalogDb.UpdateSource clears stale releases and sync_state when source URL changes");
+
+                // QA R2 regression checks: trusted GitHub API slug, canonical protected saves & duplicate ZIP entries, stale mid-fetch commit guard
+                Check(FeedFetcher.TrustedGitHubApiRepo("https://api.github.com/repos/Zelda64Recomp/Zelda64Recomp/releases") == "Zelda64Recomp/Zelda64Recomp"
+                    && FeedFetcher.TrustedGitHubApiRepo("https://evil.example/github.com/repos/a/b/releases") == null
+                    && FeedFetcher.TrustedGitHubApiRepo("https://api.github.com/repos/a/b/releases/latest") == null
+                    && FeedFetcher.IsTrustedGitHubAssetUrl("https://github.com/a/b/releases/download/v1/x.zip")
+                    && !FeedFetcher.IsTrustedGitHubAssetUrl("https://evil.example/a/b/x.zip"),
+                    "FeedFetcher.TrustedGitHubApiRepo and IsTrustedGitHubAssetUrl strictly validate GitHub hosts and paths");
+
+                string dotSaveZip = Path.Combine(box, "dotsave.zip");
+                using (var z = System.IO.Compression.ZipFile.Open(dotSaveZip, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    using (var sw = new StreamWriter(z.CreateEntry("./saves/slot1.sav").Open())) sw.Write("clobbered");
+                    using (var sw = new StreamWriter(z.CreateEntry("bin/ok.txt").Open())) sw.Write("ok");
+                }
+                CatalogSync.ExtractZipSafe(dotSaveZip, liveDir);
+                Check(File.ReadAllText(Path.Combine(liveDir, "saves", "slot1.sav")) == "my-precious-save"
+                    && File.ReadAllText(Path.Combine(liveDir, "bin", "ok.txt")) == "ok",
+                    "CatalogSync.ExtractZipSafe protects canonical ./saves/ paths from archive overwrite");
+
+                string dupZip = Path.Combine(box, "dup.zip");
+                using (var z = System.IO.Compression.ZipFile.Open(dupZip, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    using (var sw = new StreamWriter(z.CreateEntry("bin/dup.txt").Open())) sw.Write("first");
+                    using (var sw = new StreamWriter(z.CreateEntry("bin/./dup.txt").Open())) sw.Write("second");
+                }
+                bool dupBlocked = false;
+                try { CatalogSync.ExtractZipSafe(dupZip, liveDir); } catch (InvalidDataException) { dupBlocked = true; }
+                Check(dupBlocked && !File.Exists(Path.Combine(liveDir, "bin", "dup.txt")),
+                    "CatalogSync.ExtractZipSafe rejects duplicate canonical archive destinations before publication");
+
+                // Stale mid-fetch CommitFeedSync with old expectedUrl is discarded cleanly
+                int staleCommitted = seedDb.CommitFeedSync(editSrc.Id, new[]
+                {
+                    new CatalogReleaseInput { SourcePostId = "stale-1", SourceUrl = "https://github.com/old/repo/releases/tag/v1", Title = "Stale", TitleKey = "stale", RawJson = "{}" }
+                }, "\"etag-stale\"", "c-stale", expectedUrl: "https://api.github.com/repos/OLD/repo/releases", expectedKind: "github_releases");
+                Check(staleCommitted == 0 && !seedDb.ListCatalog().Any(r => r.SourceId == editSrc.Id),
+                    "CatalogDb.CommitFeedSync discards stale results when source URL changed mid-fetch");
             }
         }
         finally { try { Directory.Delete(box, true); } catch (IOException) { } }

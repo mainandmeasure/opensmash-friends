@@ -363,15 +363,26 @@ namespace OpenSmash.Launcher
                 int cmp = a.Line.At.CompareTo(b.Line.At);
                 return cmp != 0 ? cmp : a.Line.Born.CompareTo(b.Line.Born);
             });
-            // Deduplicate identical broadcast outgoing copies sent within 2 seconds across group members
+            // Deduplicate ONLY fan-out copies across DISTINCT peers from the same group broadcast, never repeated messages to the same peer
+            var seenBroadcastPeers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in merged)
             {
-                if (item.Line.Mine && _timelineCache.Count > 0)
+                if (item.Line.Mine && !item.Line.State.StartsWith("not") && _timelineCache.Count > 0)
                 {
                     var prev = _timelineCache[^1];
-                    if (prev.Line.Mine && prev.Line.Text == item.Line.Text && Math.Abs((item.Line.At - prev.Line.At).TotalSeconds) <= 2.0 && !item.Line.State.StartsWith("not"))
+                    bool sameBroadcast = prev.Line.Mine
+                        && !prev.Line.State.StartsWith("not")
+                        && prev.Line.Text == item.Line.Text
+                        && Math.Abs(item.Line.Born - prev.Line.Born) <= 150
+                        && !seenBroadcastPeers.Contains(item.Peer);
+                    if (sameBroadcast)
+                    {
+                        seenBroadcastPeers.Add(item.Peer);
                         continue;
+                    }
                 }
+                seenBroadcastPeers.Clear();
+                if (item.Line.Mine) seenBroadcastPeers.Add(item.Peer);
                 _timelineCache.Add(item);
             }
             return _timelineCache;

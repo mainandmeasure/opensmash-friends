@@ -223,6 +223,38 @@ static class Program
         tv.Me = () => "P1"; tv.Scores.Told("P1", 2); told.Clear(); Go(700); Check(told.Count(t => t == "2 2") == 1, "one's own wins are told, once");
         tv.Step(0, false, 0); Check(!tv.On && tv.Show.Now.Id == "", "the game ended: all of it");
         var n = Tv.Noise(.5f); int top = 0; for (int i = 44; i < n.Length; i += 2) top = Math.Max(top, Math.Abs((int)BitConverter.ToInt16(n, i))); Check(n.Length == 44 + 22050 * 420 / 1000 * 2 && top is > 500 and < 9000, "the static's sound is a quiet one: " + top);
+
+        // two channels at once: beside, stacked, pop-out, swap (primary audio only), disconnect fallback, match cleanup
+        Go(400);
+        var ch1 = new Colour { Newest = Colour.Of(640, 360, 1, 20, 40, 200) };
+        var ch2 = new Colour { Newest = Colour.Of(640, 360, 1, 200, 40, 20) };
+        tv.Add(ch1); tv.Add(ch2); tv.Tune(ch1); tv.Move(TvPlace.Full); Go(400);
+        Check(tv.Place == TvPlace.Full && tv.Both == TvBoth.One && tv.Second == null, "full screen starts single-channel");
+        tv.Around(1); Go(450);
+        Check(tv.Both == TvBoth.Beside && tv.Second != null && tv.Channel.Volume > 0 && tv.Second.Volume == 0, "beside: two channels, primary audio only");
+        Check(v.ReadInt32(16) == 8 && v.ReadInt32(56) != 0, "beside writes 8 sprites and populates second film");
+        tv.Around(1); Go(100); Check(tv.Both == TvBoth.Stacked, "d-pad right cycles to stacked");
+        tv.Around(1); Go(100); Check(tv.Both == TvBoth.PopOut, "d-pad right cycles to pop-out");
+        var beforeMain = tv.Channel; var beforeSec = tv.Second!; int s1 = ch1.Starts, s2 = ch2.Starts;
+        tv.Swap(); Go(100);
+        Check(tv.Channel == beforeSec && tv.Second == beforeMain && tv.Channel.Volume > 0 && tv.Second.Volume == 0 && ch1.Starts == s1 && ch2.Starts == s2, "swap exchanges primary/secondary and audio without restarting");
+        tv.PopOut(); Go(100);
+        Check(tv.Both == TvBoth.One && tv.Second == null && v.ReadInt32(56) == 0, "pop-out toggle returns to one channel and clears second film");
+        tv.PopOut(); Go(200);
+        Check(tv.Both == TvBoth.PopOut && tv.Second != null, "pop-out toggle re-enables pop-out");
+        // match cleanup resets two-channel state
+        Go(150, true, 1);
+        Check(!tv.On && tv.Second == null && tv.Both == TvBoth.One && v.ReadInt32(56) == 0, "match start cleans up second channel and layout");
+        Go(500, true, 0);
+        tv.Watch(); Go(200);
+        Check(tv.Place == TvPlace.Full && tv.Both == TvBoth.PopOut && tv.Second != null, "Watch restores last two-channel layout");
+        // source disconnect when second is removed
+        var curSec = tv.Second!;
+        if (curSec != tv.Scores && curSec.Name == "Test") { tv.Remove(curSec); Check(tv.Second != curSec, "disconnected second source is replaced or cleared"); }
+        tv.Move(TvPlace.Wall); Go(100);
+        Check(tv.Place == TvPlace.Wall && tv.Both == TvBoth.One && tv.Second == null, "B back returns to Wall single-channel");
+        tv.Remove(ch1); tv.Remove(ch2);
+        tv.Step(0, false, 0);
     }
 
     static void Web()

@@ -33,9 +33,22 @@ namespace OpenSmash.Launcher
             GameLoud(pill);
             string Mark(TvPlace p, string name) => tv.Place == p ? name + " \u2713" : name;
             pill("tvwall", Mark(TvPlace.Wall, "Wall"), () => tv.Move(TvPlace.Wall), 3);
-            pill("tvfull", Mark(TvPlace.Full, "Full"), () => tv.Move(TvPlace.Full), 3);
+            pill("tvfull", Mark(TvPlace.Full, "Full"), tv.Watch, 3);
             pill("tvcorner", Mark(TvPlace.Corner, "Corner"), () => tv.Move(TvPlace.Corner), 3);
             pill("tvoff", "Off", () => tv.Move(TvPlace.Off), 3);
+            if (tv.Place == TvPlace.Full)
+            {
+                string BothMark(TvBoth b, string name) => tv.Both == b ? name + " \u2713" : name;
+                pill("tvone", BothMark(TvBoth.One, "One"), () => tv.Arranged(TvBoth.One), 5);
+                pill("tvbeside", BothMark(TvBoth.Beside, "Beside"), () => tv.Arranged(TvBoth.Beside), 5);
+                pill("tvstack", BothMark(TvBoth.Stacked, "Stacked"), () => tv.Arranged(TvBoth.Stacked), 5);
+                pill("tvpop", BothMark(TvBoth.PopOut, "Pop-out"), () => tv.Arranged(TvBoth.PopOut), 5);
+                if (tv.Second is { } second)
+                {
+                    card("tvsecond", "Second", second.Name, "Seen without sound; D-pad Up swaps", "Next", tv.NextSecond);
+                    pill("tvswap", "Swap Sound", tv.Swap, 6);
+                }
+            }
             _sub = "TV " + tv.Volume + ", game " + tv.Game;
         }
         void GameLoud(AddPill pill)

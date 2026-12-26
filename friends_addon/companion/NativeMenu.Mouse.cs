@@ -80,7 +80,23 @@ sealed partial class DropPanel
         _pointer = MenuInput.At(point);
         bool moved = point != _lastPoint;
         _lastPoint = point;
-        if (!open || !_open) return;
+        if (!open)
+        {
+            if (arena && _menu.Tv is { Place: not TvPlace.Off } tv && _menu.StageScreen is "select" or "bgm")
+            {
+                int clickStage = link.Click();
+                if (clickStage != 0)
+                {
+                    PointF ps = MenuInput.At(clickStage);
+                    if (_menu.StageScreen == "select" && Math.Abs(ps.X - (-715)) < 155 && Math.Abs(ps.Y - (-335)) < 27)
+                    { tv.InMatches(!tv.Matches); link.Sound(2); }
+                    else if (_menu.StageScreen == "bgm" && Math.Abs(ps.X - (-720)) < 120 && Math.Abs(ps.Y - 225) < 32)
+                    { tv.InMatches(true); tv.StageSelect(true); link.Sound(2); }
+                }
+            }
+            return;
+        }
+        if (!_open) return;
         int click = link.Click(), steps = link.Wheel();
         if (_drawTurn != _menu.Turn) return; // a different page or a changed list
         PointF p = click != 0 ? MenuInput.At(click) : _pointer;

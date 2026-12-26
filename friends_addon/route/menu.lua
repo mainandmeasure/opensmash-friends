@@ -218,3 +218,46 @@ osf.patch["menu/main/main_menu_layer_online"] = function(m)
     return r
   end
 end
+
+-- Stage select & Select Music: tell the companion so it can draw the red "Arena TV" banner above Randomize Music
+-- and the "TV" tile under "All" in Select Music, and track whether a stage was picked.
+osf.patch["common/stage_select_actor3"] = function(m)
+  if m.initialize then
+    local init = m.initialize
+    m.initialize = function(self, ...)
+      pcall(osf.event, "stage", "select")
+      return init(self, ...)
+    end
+  end
+  if m.finalize then
+    local fin = m.finalize
+    m.finalize = function(self, ...)
+      pcall(osf.event, "stage", "end")
+      return fin(self, ...)
+    end
+  end
+  if m.update_stage_preview_bgm_select then
+    local bgm = m.update_stage_preview_bgm_select
+    m.update_stage_preview_bgm_select = function(self, ...)
+      pcall(osf.event, "stage", "select")
+      return bgm(self, ...)
+    end
+  end
+end
+
+osf.patch["common/stage_select_bgm3"] = function(m)
+  if m.initialize then
+    local init = m.initialize
+    m.initialize = function(self, ...)
+      pcall(osf.event, "stage", "bgm")
+      return init(self, ...)
+    end
+  end
+  if m.finalize then
+    local fin = m.finalize
+    m.finalize = function(self, ...)
+      pcall(osf.event, "stage", "select")
+      return fin(self, ...)
+    end
+  end
+end

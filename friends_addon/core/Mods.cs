@@ -337,5 +337,22 @@ namespace OpenSmash.FriendsCore
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { Message = Mods.Name + ": " + e.Message; }
             finally { _modsBusy = false; }
         }
+
+        /// <summary>host-only toggle from inside an arena: switches Mods and auto-restarts straight back into the arena so friends get the same mods</summary>
+        async Task HostArenaMods(IFriendsFront front)
+        {
+            if (ArenaState is not { Host: true }) { Message = "Only the arena host can switch Mods."; return; }
+            if (_updating == "installing") { Message = "Friends is being updated: try again in a minute."; return; }
+            if (_starting || _modsBusy) { Message = Mods.Name + " is still being prepared."; return; }
+            if (LauncherBusy()) { Message = "OpenSmash is busy. Try again in a moment."; return; }
+            bool next = !Data.Mods;
+            if (next && !Mods.Known(_root)) { Message = "This OpenSmash has no " + Mods.Name + " yet: update it in the launcher first."; return; }
+            Data.Mods = next;
+            Save();
+            Message = next ? "Turning " + Mods.Name + " on and restarting the arena..." : "Turning Mods off and restarting the arena...";
+            Changed();
+            bool started = await StartRoom(true, "", "", "", front, over: new Replaced(_ours, "") { Whoever = _ours == null });
+            if (!started) { Data.Mods = !next; Save(); Changed(); }
+        }
     }
 }

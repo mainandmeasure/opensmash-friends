@@ -12,12 +12,12 @@ using OpenSmash.FriendsCore;
 
 namespace OpenSmash.Launcher
 {
-    enum DropKey { Up = 1, Down, Left, Right, Yes, Back, Previous, Next, More }
+    enum DropKey { Up = 1, Down, Left, Right, Yes, Back, Previous, Next, More, Pop }
 
     /// <summary>the memory shared with route\drop.c</summary>
     sealed partial class DropLink : IDisposable
     {
-        const int Events = 32, Head = 64, Scene_ = Head + Events * 4, Vote = Scene_ + 32, Size = Vote + 4;
+        const int Events = 32, Head = 64, Scene_ = Head + Events * 4, Vote = Scene_ + 32, TvWatch = Vote + 4, Size = TvWatch + 4;
         MemoryMappedFile? _file;
         MemoryMappedViewAccessor? _view;
         int _process, _seen, _close;
@@ -51,6 +51,8 @@ namespace OpenSmash.Launcher
         public bool Panel => _view?.ReadInt32(44) is not null and not 0;
         /// <summary>ZL opens it too</summary>
         public void Rematch(bool ask) => _view?.Write(Vote, ask ? 1 : 0);
+        /// <summary>full-screen TV watch mode: D-pad layout/swap, right stick pop-out, B back</summary>
+        public void TvFull(bool on) => _view?.Write(TvWatch, on ? 1 : 0);
         public void Zl(bool on) => _view?.Write(40, on ? 1 : 0);
         public void Sound(int which) => _view?.Write(32, which);
         /// <summary>the main menu's first screen, where the game shows NEWS</summary>
@@ -136,6 +138,54 @@ namespace OpenSmash.Launcher
             Number(to, -960 + 443 + 118, 540 - 18, 34, waiting);
             Number(to, 914, -66, 46, waiting);
         }
+        /// <summary>Stage select red "Arena TV" above Randomize Music, and Select Music "TV" tile under "All"</summary>
+        public void StageSign(List<HudSprite> to, string stageScreen, Tv tv)
+        {
+            if (tv.Place == TvPlace.Off) return;
+            if (stageScreen == "select")
+            {
+                int slot = Row("stagetv|" + tv.Matches, () => ArenaTvOf(tv.Matches));
+                to.Add(Sign(slot, -715, -335, 310, 54));
+            }
+            else if (stageScreen == "bgm")
+            {
+                int slot = Row("musictv|" + tv.Matches, () => MusicTvOf(tv.Matches));
+                to.Add(Sign(slot, -720, 225, 240, 64));
+            }
+        }
+
+        static Bitmap ArenaTvOf(bool on) => Sheet(310, 54, g =>
+        {
+            using var back = new SolidBrush(on ? Color.FromArgb(236, 214, 34, 42) : Color.FromArgb(224, 96, 36, 40));
+            using var edge = new Pen(on ? Color.White : Color.FromArgb(200, 230, 230, 235), 2.5f);
+            g.FillRectangle(back, 2, 2, 306, 50);
+            g.DrawRectangle(edge, 2, 2, 306, 50);
+            using var iconPen = new Pen(Color.White, 2.4f);
+            g.DrawRectangle(iconPen, 16, 15, 28, 20);
+            g.DrawLine(iconPen, 24, 39, 36, 39);
+            g.DrawLine(iconPen, 23, 15, 19, 9);
+            g.DrawLine(iconPen, 37, 15, 41, 9);
+            using var font = Theme.Body(22, true);
+            using var fmt = new StringFormat { LineAlignment = StringAlignment.Center };
+            g.DrawString(on ? "Arena TV   ON" : "Arena TV   OFF", font, Brushes.White, new RectangleF(56, 0, 246, 54), fmt);
+        });
+
+        static Bitmap MusicTvOf(bool on) => Sheet(240, 64, g =>
+        {
+            using var back = new SolidBrush(on ? Color.FromArgb(240, 214, 34, 42) : Color.FromArgb(230, 38, 42, 52));
+            using var edge = new Pen(on ? Color.White : Color.FromArgb(200, 180, 188, 200), 2.5f);
+            g.FillRectangle(back, 2, 2, 236, 60);
+            g.DrawRectangle(edge, 2, 2, 236, 60);
+            using var iconPen = new Pen(Color.White, 2.6f);
+            g.DrawRectangle(iconPen, 18, 19, 32, 22);
+            g.DrawLine(iconPen, 27, 46, 41, 46);
+            g.DrawLine(iconPen, 26, 19, 21, 11);
+            g.DrawLine(iconPen, 42, 19, 47, 11);
+            using var font = Theme.Body(24, true);
+            using var fmt = new StringFormat { LineAlignment = StringAlignment.Center };
+            g.DrawString(on ? "TV  \u2713" : "TV", font, Brushes.White, new RectangleF(64, 0, 168, 64), fmt);
+        });
+
         void Number(List<HudSprite> to, float x, float y, float side, int n)
         {
             string text = n > 9 ? "9+" : n.ToString();

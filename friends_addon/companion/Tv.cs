@@ -11,6 +11,8 @@ using OpenSmash.FriendsCore;
 namespace OpenSmash.Launcher
 {
     enum TvPlace { Off, Wall, Full, Corner }
+    /// <summary>over the whole screen: one channel, or two at once</summary>
+    enum TvBoth { One, Beside, Stacked, PopOut }
 
     sealed class Tv : IDisposable
     {
@@ -30,8 +32,11 @@ namespace OpenSmash.Launcher
         TvSprite[] _sprites = Array.Empty<TvSprite>();
         Thread? _pump;
         volatile bool _runs;
-        volatile ITvSource? _seen;     // the one whose pictures are shown now
-        long _staticUntil, _offAt, _tick;
+        // whose pictures are shown now, by film: the channel's is film _film, the second one's is the other. null: static. (one object, so that the pictures' thread never sees half of a change)
+        sealed record Seen(ITvSource? Film0, ITvSource? Film1, bool Two) { public ITvSource? At(int film) => film == 0 ? Film0 : Film1; }
+        volatile Seen _seen = new(null, null, false);
+        int _film;
+        long _staticUntil, _static2Until, _offAt, _tick;
         int _game, _turn;
         bool _drawn, _on, _alone;       // (_alone: it is heard and not seen, in a match)
         int _music = 100;
@@ -58,7 +63,7 @@ namespace OpenSmash.Launcher
         public Action Changed { get; set; } = () => { };
         /// <summary>it is seen now</summary>
         public bool On => _on;
-        internal bool Showing => _seen != null;
+        internal bool Showing => _seen.At(_film) != null;
 
         /// <param name="page">opens the unseen browser with that page: null when this build has none</param>
         public Tv(bool quiet, Action<string> tell, Func<string> clipboard, Func<(uint, Near.Scene, IReadOnlyDictionary<int, string>)> who, Func<string, Func<int>, Action<string>, ITvPage?> page, Func<long>? clock = null)
@@ -72,7 +77,19 @@ namespace OpenSmash.Launcher
 
         /// <summary>one more channel: a live match, a friend's screen, a replay</summary>
         public void Add(ITvSource source) { if (!_channels.Contains(source)) _channels.Add(source); Changed(); }
-        public void Remove(ITvSource source) { if (source == Scores || source == _tube || !_channels.Remove(source)) return; if (Channel == source) Tune(Scores); source.Stop(); Changed(); }
+        public void Remove(ITvSource source)
+        {
+            if (source == Scores || source == _tube || !_channels.Remove(source)) return;
+            var before = Now;
+            if (Channel == source) Tune(Scores);
+            if (Second == source)
+            {
+                Take(Others().FirstOrDefault());
+                if (Second == null && Both != TvBoth.One) { Both = TvBoth.One; _film = 0; Look(Environment.TickCount64); if (_drawn) Arrange(before); }
+            }
+            source.Stop();
+            Changed();
+        }
 
         // ---- the remote
 
@@ -80,11 +97,18 @@ namespace OpenSmash.Launcher
         public void Tune(ITvSource to)
         {
             if (to == Channel || !_channels.Contains(to)) return;
+            if (to == Second) { Swap(); return; }
+            var before = Now;
             _byItself = false;
             Channel.Stop();
             Channel = to;
             Hear();
             if (_on) { Static(); to.Start(); }
+            if (Second is { Line: true } && to.Line)
+            {
+                Take(Others().FirstOrDefault());
+                if (Second == null && Both != TvBoth.One) { Both = TvBoth.One; _film = 0; Look(Environment.TickCount64); if (_drawn) Arrange(before); }
+            }
             Changed();
         }
         /// <summary>a friend's match, or the screen that they share, that can be watched now: it comes on by itself where the scoreboard was, and goes when it is over</summary>
@@ -96,7 +120,8 @@ namespace OpenSmash.Launcher
         void LookToFight()
         {
             var now = Fight();
-            if (now != null && Place != TvPlace.Off && (_fight == null && Channel == Scores || _byItself && now != _fight && Channel == _fight)) { Tune(now); _byItself = true; }
+            if (now != null && now != _fight && Second is { } two && now != Channel && now != two && (two == Scores || two.Line) && !Channel.Line) Take(now);   // (two at once: the match goes beside what is on)
+            else if (now == null || now != Second) if (now != null && Place != TvPlace.Off && (_fight == null && Channel == Scores || _byItself && now != _fight && Channel == _fight)) { Tune(now); _byItself = true; }
             else if (now == null && _byItself) { _byItself = false; if (Channel == _fight) Tune(Scores); }
             _fight = now ?? (_byItself ? _fight : null);
         }
@@ -114,22 +139,105 @@ namespace OpenSmash.Launcher
         }
         public void PlayPause() { Show.PlayPause(); Changed(); }
         public void Skip() { Show.Skip(); Changed(); }
-        public bool Tube => Channel == _tube;
+        public bool Tube => Channel == _tube || Second == _tube;
         public string Title => Tube ? _tube.Title : "";
         public void Louder(int by) { Volume = Math.Clamp(Volume + by, 0, 100); Hear(); Chosen(); Changed(); }
         public void GameLouder(int by) { Game = Math.Clamp(Game + by, 0, 100); Chosen(); Changed(); }
         public void InMatches(bool on) { Matches = on; Chosen(); Changed(); }
-        void Hear() => Channel.Volume = Heard(Volume);
+        /// <summary>whether a specific stage was picked (false = unpicked/random stage: uses Arena TV only while custom arena music plays)</summary>
+        public bool StagePicked { get; private set; }
+        public void StageSelect(bool picked) { if (StagePicked == picked) return; StagePicked = picked; Changed(); }
+        /// <summary>custom arena music (YouTube or shared audio) is actively playing</summary>
+        public bool CustomMusic => Place != TvPlace.Off && Channel != Scores && Channel.Plays;
+        internal bool MatchUsesTv => Place != TvPlace.Off && Matches && (StagePicked ? Channel.Plays : CustomMusic);
+        void Hear() { Channel.Volume = Heard(Volume); if (Second is { } two) two.Volume = 0; }   // (only one of two is heard)
         internal static int Heard(int volume) => volume * Loudest / 100;
 
         public void Move(TvPlace to)
         {
-            if (to == Place) return;
+            if (to == Place && Both == TvBoth.One) return;
             var was = Place;
-            Place = to;
+            var before = Now;
+            var two = Second;
+            (Place, Both, Second, _film) = (to, TvBoth.One, null, 0);
+            if (two != null) Quit(two); else Look(Environment.TickCount64);
             if (to != TvPlace.Off) _back = to == TvPlace.Full ? TvPlace.Wall : to;   // (after a match it does not cover the arena)
-            if (_arena != 0 && _drawn) { Arrange(was, to); if (to == TvPlace.Off) { _offAt = Environment.TickCount64 + MoveMs; Channel.Stop(); } else if (was == TvPlace.Off) { Static(); Channel.Start(); } }
+            if (_arena != 0 && _drawn) { Arrange(before); if (to == TvPlace.Off) { _offAt = Environment.TickCount64 + MoveMs; Channel.Stop(); } else if (was == TvPlace.Off) { Static(); Channel.Start(); } }
             Changed();
+        }
+
+        // ---- two at once: over the whole screen, beside each other, one above the other, or one in the corner of the other
+
+        public TvBoth Both { get; private set; }
+        /// <summary>the other one of two: seen, and not heard. null: there is one only</summary>
+        public ITvSource? Second { get; private set; }
+        TvBoth _bothLast = TvBoth.One;
+
+        IEnumerable<ITvSource> Others()   // (what can be beside the channel, the best first)
+        {
+            var fight = Fight();
+            return _channels.Where(c => c != Channel && !(c.Line && Channel.Line))
+                .OrderBy(c => c == fight ? 0 : c == _tube && Show.Now.Id.Length > 0 ? 1 : c == Scores ? 2 : 3);
+        }
+        /// <summary>over the whole screen, as it was watched last</summary>
+        public void Watch() { if (Place != TvPlace.Full) Move(TvPlace.Full); Arranged(_bothLast); }
+        /// <summary>the next way to see them, or the one before</summary>
+        public void Around(int by) => Arranged((TvBoth)(((int)Both + by + 4) % 4));
+        /// <summary>pop-out on or off (right stick while watching full screen)</summary>
+        public void PopOut() => Arranged(Both == TvBoth.PopOut ? TvBoth.One : TvBoth.PopOut);
+        public void Arranged(TvBoth to)
+        {
+            if (to == Both || Place != TvPlace.Full) return;
+            var before = Now;
+            _bothLast = Both = to;
+            if (to == TvBoth.One) { var two = Second; Second = null; _film = 0; if (two != null) Quit(two); else Look(Environment.TickCount64); }
+            else if (Second == null) { Take(Others().FirstOrDefault()); if (Second == null) Both = TvBoth.One; }
+            if (_drawn) Arrange(before);
+            Changed();
+        }
+        /// <summary>they change their places, and the other one is heard. Neither of them begins anew</summary>
+        public void Swap()
+        {
+            if (Second is not { } two) return;
+            var before = Now;
+            _byItself = false;
+            (Second, Channel, _film) = (Channel, two, 1 - _film);
+            (_staticUntil, _static2Until) = (_static2Until, _staticUntil);
+            Hear();
+            if (_drawn) Arrange(before);
+            Changed();
+        }
+        /// <summary>something else beside the channel</summary>
+        public void NextSecond()
+        {
+            if (Second is not { } two) return;
+            var all = _channels.Where(c => c != Channel && !(c.Line && Channel.Line)).ToList();
+            if (all.Count == 0) return;
+            var to = all[(all.IndexOf(two) + 1) % all.Count];
+            if (to != two) Take(to);
+            Changed();
+        }
+        void Take(ITvSource? two)
+        {
+            if (two == Second) return;
+            Second?.Stop();
+            Second = two;
+            if (two == null) { Look(Environment.TickCount64); return; }
+            two.Volume = 0;
+            _static2Until = Environment.TickCount64 + StaticMs;
+            Look(Environment.TickCount64);
+            if (_on) two.Start();
+        }
+        void Quit(ITvSource two) { two.Stop(); Look(Environment.TickCount64); }
+        void Look(long now)
+        {
+            ITvSource? one = now >= _staticUntil ? Channel : null, two = now >= _static2Until ? Second : null;
+            var next = _film == 0 ? new Seen(one, two, Second != null) : new Seen(two, one, Second != null);
+            if (next == _seen) return;
+            bool wasTwo = _seen.Two;
+            _seen = next;
+            if (!next.Two && wasTwo) _link.OneFilm();
+            _wake.Set();
         }
 
         /// <summary>a friend says that they have just won here</summary>
@@ -159,7 +267,7 @@ namespace OpenSmash.Launcher
             bool linked = _link.Attach(game);
             if (!wanted || !linked)
             {
-                if (linked && !_there && (_on || _alone) && Matches && Place != TvPlace.Off && Channel.Plays && _who().Arena is not 0 and var room && room == _arena) { if (_on) Alone(); }
+                if (linked && !_there && (_on || _alone) && MatchUsesTv && _who().Arena is not 0 and var room && room == _arena) { if (_on) Alone(); }
                 else if (_on || _alone) Leave();
                 if (_there || _alone) Late(now);
                 Loud();
@@ -171,7 +279,7 @@ namespace OpenSmash.Launcher
             Loud();
             if (Show.Turn != _turn) { _turn = Show.Turn; Changed(); }
             if (Place == TvPlace.Off) return;
-            if (_seen != Channel && now >= _staticUntil) { _seen = Channel; _wake.Set(); }
+            Look(now);
         }
         void Late(long now)   // (four times a second)
         {
@@ -180,7 +288,7 @@ namespace OpenSmash.Launcher
             Show.Tick();
             if (_there && Me() is { Length: > 0 } me && Scores.Wins.GetValueOrDefault(me) is > 0 and < 1000 and var wins && (wins != _said || now - _saidAt >= 10000)) { (_said, _saidAt) = (wins, now); _tell("2 " + wins); }
             if (_on) LookToFight();
-            if ((_on || _alone) && Channel == _tube && Place != TvPlace.Off) _tube.Tick();
+            if ((_on || _alone) && Tube && Place != TvPlace.Off) _tube.Tick();
         }
 
         void Come()
@@ -188,7 +296,7 @@ namespace OpenSmash.Launcher
             _on = true;
             Place = Place == TvPlace.Off ? TvPlace.Off : _back;
             if (!_drawn) { using var b = Around(); _link.Picture(1, b); _drawn = true; }
-            Arrange(TvPlace.Off, Place);
+            Arrange((TvPlace.Off, TvBoth.One, _film));
             if (!_alone) { Static(); Hear(); Channel.Start(); }   // (else it plays already)
             _alone = false;
             _runs = true;
@@ -206,7 +314,8 @@ namespace OpenSmash.Launcher
         /// <summary>the game's music gives way to what plays here, in a moment and not at once</summary>
         void Loud()
         {
-            int to = (_on || _alone) && Place != TvPlace.Off && Channel.Plays ? 0 : 100;
+            bool mute = _on ? Place != TvPlace.Off && Channel.Plays : _alone && MatchUsesTv;
+            int to = mute ? 0 : 100;
             _music = to < _music ? Math.Max(to, _music - 20) : Math.Min(to, _music + 10);
             _link.Loud(_music, Game);
         }
@@ -214,6 +323,7 @@ namespace OpenSmash.Launcher
         void Leave()
         {
             _alone = false;
+            StagePicked = false;
             if (_byItself) { _byItself = false; Channel.Stop(); Channel = Scores; }
             _fight = null;
             Unseen();
@@ -222,11 +332,13 @@ namespace OpenSmash.Launcher
         void Unseen()
         {
             _on = false; _runs = false;
-            _link.On(false);
             _wake.Set();
             _pump?.Join(500);
             _pump = null;
-            _seen = null; _drawn = false; _offAt = 0;   // (the game's side may be another one next time: the frame is said again)
+            _link.On(false);
+            Second?.Stop();
+            (Second, Both, _film) = (null, TvBoth.One, 0);   // (after a match it is on the wall again, and one)
+            _seen = new(null, null, false); _drawn = false; _offAt = 0;   // (the game's side may be another one next time: the frame is said again)
             StopNoise();
         }
 
@@ -240,23 +352,45 @@ namespace OpenSmash.Launcher
             _ => (WallX, ScreenY + 340, ScreenWide, ScreenHigh, 1, RoomY + 340)
         };
 
-        void Arrange(TvPlace from, TvPlace to)
+        (TvPlace Place, TvBoth Both, int Film) Now => (Place, Both, _film);
+
+        /// <summary>where a film is: its middle and its size</summary>
+        internal static (float X, float Y, float Wide, float High) Where((TvPlace Place, TvBoth Both, int Film) at, int film)
+        {
+            var p = At(at.Place);
+            bool main = film == at.Film;
+            return at.Both switch
+            {
+                TvBoth.Beside => (main ? -480 : 480, 0, 944, 531),
+                TvBoth.Stacked => (0, main ? 270 : -270, 944, 531),
+                TvBoth.PopOut when !main => (690, -372, 480, 270),
+                _ => main ? (p.X, p.Y, p.Wide, p.High) : (1240, -372, 480, 270)   // (out at the right side)
+            };
+        }
+
+        void Arrange((TvPlace Place, TvBoth Both, int Film) from)
         {
             uint now = (uint)Environment.TickCount;
-            var (a, b) = (At(from), At(to));
-            uint swing = to == TvPlace.Full ? 0u : 1u;   // (over the whole screen nothing swings: its edge would be seen)
-            TvSprite One(int image, uint colour, float ax, float ay, float aw, float ah, float bx, float by, float bw, float bh, float aa = 1, float ba = 1) => new()
-            { FromX = ax, FromY = ay, FromWide = aw, FromHigh = ah, ToX = bx, ToY = by, ToWide = bw, ToHigh = bh, At = now, Ms = MoveMs, Swing = swing, Colour = colour, Image = image, FromAlpha = aa, ToAlpha = ba };
-            var all = new[]
+            var to = Now;
+            var (a, b) = (At(from.Place), At(to.Place));
+            bool two = from.Both != TvBoth.One || to.Both != TvBoth.One;
+            uint swing = to.Place == TvPlace.Full && !two ? 0u : 1u;   // (over the whole screen nothing swings: its edge would be seen. Two have something dark behind them)
+            TvSprite One(int image, uint colour, float ax, float ay, float aw, float ah, float bx, float by, float bw, float bh) => new()
+            { FromX = ax, FromY = ay, FromWide = aw, FromHigh = ah, ToX = bx, ToY = by, ToWide = bw, ToHigh = bh, At = now, Ms = MoveMs, Swing = swing, Colour = colour, Image = image, FromAlpha = 1, ToAlpha = 1 };
+            TvSprite Film(int film, int image, uint colour, float more) { var (f, t) = (Where(from, film), Where(to, film)); return One(image, colour, f.X, f.Y, f.Wide + more, f.High + more, t.X, t.Y, t.Wide + more, t.High + more); }
+            int main = to.Film, other = 1 - main;
+            int Image(int film) => film == 0 ? 0 : TvLink.Stills + 1;
+            const uint Dark = 0xff281c16, Gold = 0xff30a0ff, Black = 0xff000000, White = 0xffffffff;
+            var all = new List<TvSprite>
             {
-                One(-1, 0xff281c16, a.X, a.Y, a.Wide + 14, a.High + 14, b.X, b.Y, b.Wide + 14, b.High + 14),
-                One(-1, 0xff30a0ff, a.X, a.Y, a.Wide + 8, a.High + 8, b.X, b.Y, b.Wide + 8, b.High + 8),
-                One(-1, 0xff000000, a.X, a.Y, a.Wide, a.High, b.X, b.Y, b.Wide, b.High),
-                One(0, 0xffffffff, a.X, a.Y, a.Wide, a.High, b.X, b.Y, b.Wide, b.High),
-                One(1, 0xffffffff, WallX, a.RoomY, RoomWide, RoomHigh, WallX, b.RoomY, RoomWide, RoomHigh)
+                two ? One(-1, Dark, 0, 0, 2200, 1240, 0, 0, 2200, 1240) : One(-1, Dark, a.X, a.Y, a.Wide + 14, a.High + 14, b.X, b.Y, b.Wide + 14, b.High + 14),
+                Film(main, -1, Gold, 8), Film(main, -1, Black, 0), Film(main, Image(main), White, 0),
+                One(1, White, WallX, a.RoomY, RoomWide, RoomHigh, WallX, b.RoomY, RoomWide, RoomHigh)
             };
-            _sprites = all;
-            _link.Show(all);
+            if (two && to.Place != TvPlace.Full) { var d = all[0]; (d.ToX, d.ToY, d.ToWide, d.ToHigh) = (b.X, b.Y, b.Wide + 14, b.High + 14); all[0] = d; }
+            if (two) { all.Add(Film(other, -1, Gold, 8)); all.Add(Film(other, -1, Black, 0)); all.Add(Film(other, Image(other), White, 0)); }
+            _sprites = all.ToArray();
+            _link.Show(_sprites);
         }
 
         /// <summary>the stand it is on: two loudspeakers, the frame, and the row of lights under it (docs: arena-v6)</summary>
@@ -357,17 +491,23 @@ namespace OpenSmash.Launcher
 
         void Pump()
         {
-            object? last = null;
-            int serial = 0;
+            var last = new object?[2];
+            var serial = new int[2];
             uint dice = 0x2545F491;
             var snow = new byte[160 * 90 * 4];
             while (_runs)
             {
                 var (_, _, every) = _link.Told;
-                var from = _seen;
-                if (from == null) { Snow(snow, ref dice); _link.Film(new TvPicture(snow, 160, 90, 0)); last = null; }
-                else if (from.Newest is { } p && (last != from || p.Serial != serial)) { (last, serial) = (from, p.Serial); _link.Film(p); }
-                _wake.WaitOne(from == null ? Math.Max(45, every) : Math.Max(12, every / 2));
+                var seen = _seen;
+                bool snows = false;
+                for (int film = 0; film < 2; film++)
+                {
+                    if (!seen.Two && film != _film) { last[film] = null; continue; }
+                    var from = seen.At(film);
+                    if (from == null) { Snow(snow, ref dice); _link.Film(new TvPicture(snow, 160, 90, 0), film); last[film] = null; snows = true; }
+                    else if (from.Newest is { } p && (last[film] != from || p.Serial != serial[film])) { (last[film], serial[film]) = (from, p.Serial); _link.Film(p, film); }
+                }
+                _wake.WaitOne(snows ? Math.Max(45, every) : Math.Max(12, every / 2));
             }
         }
 
@@ -388,9 +528,8 @@ namespace OpenSmash.Launcher
 
         void Static()
         {
-            _seen = null;
             _staticUntil = Environment.TickCount64 + StaticMs;
-            _wake.Set();
+            Look(Environment.TickCount64);
             if (_quiet || Volume == 0) return;
             StopNoise();
             _noise = new SoundPlayer(new MemoryStream(Noise(Heard(Volume) / 100f)));

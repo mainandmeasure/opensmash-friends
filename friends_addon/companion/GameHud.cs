@@ -195,7 +195,12 @@ namespace OpenSmash.Launcher
             if ((phase is 0 or 2 ? _rows(game, phase == 0) : null) is { } rows && (rows.Count > 0 || _signs || phase == 2 && Badge != null))
             {
                 var sprites = new List<HudSprite>();
-                if (_signs) _drop!.Signs(sprites, _dropped.Top, _inArena, _pad(), Friends!.Waiting, _dropped.Panel);
+                if (_signs)
+                {
+                    _drop!.Signs(sprites, _dropped.Top, _inArena, _pad(), Friends!.Waiting, _dropped.Panel);
+                    if (_inArena && Tv != null && Friends.StageScreen.Length > 0) _drop.StageSign(sprites, Friends.StageScreen, Tv);
+                }
+                else if (Friends != null && (!_inArena || phase != 0)) Friends.ClearStageScreen();
                 sprites.AddRange(_panel);
                 int line = 0;
                 const int Speaking = 14, Muted = 15;
@@ -293,9 +298,27 @@ namespace OpenSmash.Launcher
             _drop ??= new DropPanel(_link, menu, Face);
             if (!_dropShown) { menu.Sound = _dropped.Sound; menu.Leave = _dropped.Close; }
             bool open = _dropped.Open && _link.Phase == 0;
+            bool tvFull = !open && _inArena && _link.Phase == 0 && Tv is { Place: TvPlace.Full };
+            _dropped.TvFull(tvFull);
             if (_link.Phase != 2 || Badge == null) { Badge?.Close(); _drop.Mouse(_dropped, open, arena, may); }
             foreach (var key in _dropped.Keys())
-                if (menu.Open && !_drop.Pad(key)) { _dropped.Close(); open = false; }
+            {
+                if (menu.Open)
+                {
+                    if (!_drop.Pad(key)) { _dropped.Close(); open = false; }
+                }
+                else if (tvFull && Tv is { Place: TvPlace.Full } tv)
+                {
+                    switch (key)
+                    {
+                        case DropKey.Left: tv.Around(-1); _dropped.Sound(1); break;
+                        case DropKey.Right: tv.Around(1); _dropped.Sound(1); break;
+                        case DropKey.Up: tv.Swap(); _dropped.Sound(4); break;
+                        case DropKey.Pop: tv.PopOut(); _dropped.Sound(2); break;
+                        case DropKey.Back: tv.Move(TvPlace.Wall); _dropped.Sound(3); break;
+                    }
+                }
+            }
             if (open && scene.Length > 0 && !main && !arena && !Others.Contains(scene)) { _dropped.Close(); open = false; }   // (the game went on to another screen)
             if (open && !_dropShown) { menu.Pressed(new[] { "open", Opens(_dropped.Page, arena, menu.Waiting) }); _dropped.Sound(2); }
             if (!open)

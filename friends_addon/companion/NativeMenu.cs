@@ -172,6 +172,9 @@ namespace OpenSmash.Launcher
         internal static int WaitingIn(FriendsView v) => v.Friends.Sum(f => f.Unread) + v.Recent.Count(r => r.Ask.Length > 0) + (v.InviteId.Length > 0 ? 1 : 0) + (v.Call == "Ringing" ? 1 : 0);
         /// <summary>the main menu is there: the way into an arena can be walked from it, and the game's keyboard answers</summary>
         public bool AtMenu { get; set; }
+        /// <summary>stage select / select music overlay state reported by route\menu.lua ("select", "bgm", or "")</summary>
+        public string StageScreen { get; private set; } = "";
+        internal void ClearStageScreen() => StageScreen = "";
         /// <summary>the game's keyboard is asked for: its presses are not the menu's meanwhile</summary>
         public bool Typing => _type != null;
         (string Key, long At, bool There)? _type;
@@ -210,7 +213,15 @@ namespace OpenSmash.Launcher
         void Poll()
         {
             if (!_link.Attach()) { if (Open) Pressed(new[] { "close" }); _poll.Interval = 1000; return; }
-            foreach (var e in _link.Pressed()) if (e[0] is "typing" or "typed") Pressed(e);
+            foreach (var e in _link.Pressed())
+            {
+                if (e[0] is "typing" or "typed") Pressed(e);
+                else if (e[0] == "stage" && e.Length >= 2)
+                {
+                    StageScreen = e[1] is "select" or "bgm" ? e[1] : "";
+                    if (e[1] == "picked") Tv?.StageSelect(true);
+                }
+            }
             if (_type is { There: false } t && Environment.TickCount64 - t.At > 1500) { _type = null; _link.Ask(""); _said = "Go to the main menu to write."; Show(); }
             if (_online.Length > 0 && Environment.TickCount64 >= _onlineUntil) { _online = ""; Show(); }
             if (_ask is { } q && DateTime.UtcNow > q.Until) { Answer(false); Show(); }

@@ -20,5 +20,7 @@ namespace OpenSmash.Launcher
         int Volume { get; set; }
         /// <summary>it makes a sound now that stands for music, and goes on without its pictures</summary>
         bool Plays => false;
+        /// <summary>it comes over the line from a friend: only one of those at a time</summary>
+        bool Line => false;
     }
 }

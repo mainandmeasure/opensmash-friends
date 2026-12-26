@@ -8,7 +8,7 @@
 enum { D_EVENTS = 32, D_PADS = 8, D_AGAIN_MS = 380, D_NEXT_MS = 130, D_IDLE_MS = 120000, D_FAR = 18000, D_NEAR = 9000 };
 enum { DB_A = 1, DB_B = 2, DB_X = 4, DB_L = 1 << 6, DB_R = 1 << 7, DB_ZL = 1 << 8, DB_PLUS = 1 << 10, DB_MINUS = 1 << 11, DB_LEFT = 1 << 12, DB_UP = 1 << 13, DB_RIGHT = 1 << 14, DB_DOWN = 1 << 15,
        DB_WAYS = DB_LEFT | DB_UP | DB_RIGHT | DB_DOWN, DB_STICKS = 0xff << 16 };
-enum { DE_UP = 1, DE_DOWN, DE_LEFT, DE_RIGHT, DE_YES, DE_BACK, DE_PREV, DE_NEXT, DE_MORE };
+enum { DE_UP = 1, DE_DOWN, DE_LEFT, DE_RIGHT, DE_YES, DE_BACK, DE_PREV, DE_NEXT, DE_MORE, DE_POP };
 
 enum { DP_MINUS, DP_INBOX, DP_INVITE, DP_ARENA, DP_FRIENDS, DP_MENU };
 
@@ -29,11 +29,12 @@ typedef struct DropShared {
     volatile LONG event[D_EVENTS];
     char scene[32];             /* ours: the game's own name of what is on the screen */
     volatile LONG vote;         /* the companion's: a rematch is asked for, - answers it */
+    volatile LONG tv_full;      /* the companion's: full-screen TV watch mode (D-pad layout/swap, right stick pop-out, B back) */
 } DropShared;
 
 static struct {
     DropShared *shared;
-    struct { uint64_t pad; uint32_t was, eat, sticks; } pad[D_PADS];   /* eat: held as it closed, not the game's until let go */
+    struct { uint64_t pad; uint32_t was, eat, sticks; int rstick; } pad[D_PADS];   /* eat: held as it closed, not the game's until let go */
     uint64_t owner, last;       /* last: the controller that pressed A last */
     volatile LONG ask;          /* something of the game's own opens it (DP_), 0: nothing */
     uint32_t was, moved, again, ask_at;
@@ -50,7 +51,7 @@ static void drop_event(int what, uint32_t now) {
     drop.moved = now;
 }
 static int drop_there(uint32_t now) { DropShared *s = drop.shared; return s && s->there_at && (int32_t)(now - (uint32_t)s->there_at) < 3000; }
-static int drop_wanted(void) { return drop_there((uint32_t)GetTickCount64()) && (drop.shared->may || drop.ask || drop.owner || drop.shared->open & 1); }
+static int drop_wanted(void) { return drop_there((uint32_t)GetTickCount64()) && (drop.shared->may || drop.shared->tv_full || drop.ask || drop.owner || drop.shared->open & 1); }
 /* a button of the game's own menus opens it there; 0: the companion is not there, and the game does what it always did */
 static int drop_ask(int page, uint32_t now) {
     if (!drop_there(now) || !drop.shared->may) return 0;
@@ -99,6 +100,21 @@ static void drop_step(uint64_t *x, int fight, uint32_t now) {   /* x: the contro
     x[1] &= ~(uint64_t)drop.pad[k].eat;
     if (drop.pad[k].sticks && (!drop_far(across, up, D_NEAR) || now - drop.pad[k].sticks > 600)) drop.pad[k].sticks = 0;
     if (drop.pad[k].sticks) { x[1] &= ~(uint64_t)DB_STICKS; x[2] = x[3] = 0; }
+    if (!fight && !drop.owner && s->tv_full && drop_there(now)) {
+        int rx = (int32_t)x[4], ry = (int32_t)x[5];
+        int rfar = drop_far(rx, ry, drop.pad[k].rstick ? D_NEAR : D_FAR);
+        int rfresh = rfar && !drop.pad[k].rstick;
+        drop.pad[k].rstick = rfar;
+        if (fresh & DB_LEFT) drop_event(DE_LEFT, now);
+        else if (fresh & DB_RIGHT) drop_event(DE_RIGHT, now);
+        else if (fresh & DB_UP) drop_event(DE_UP, now);
+        else if (rfresh) drop_event(DE_POP, now);
+        else if (fresh & DB_B) { drop_event(DE_BACK, now); drop.pad[k].eat |= DB_B; }
+        x[1] &= ~(uint64_t)(DB_LEFT | DB_RIGHT | DB_UP | DB_B);
+        x[4] = x[5] = 0;
+    } else {
+        drop.pad[k].rstick = 0;
+    }
     if (fresh & DB_A) drop.last = x[0];
     int page = -1;
     if (!fight && !drop.owner && s->may && s->zl && s->vote && (!drop.last || x[0] == drop.last)) page = DP_MINUS;

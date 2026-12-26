@@ -81,6 +81,15 @@ int main(void) {
     int m = makes; for (int i = 0; i < 100; i++) { put((uint8_t)i, 640, 360); tv_make(&ctx, now += 16); }
     CHECK(makes - m <= 20, "so it has a small part of the time only"); slow = 0;
     m = makes; tv->still[0].wide = 768; tv->still[0].high = 432; tv->still[0].turn = 2; tv_make(&ctx, now += 600); CHECK(makes == m + 1 && got_wide == 768 && tv_texture(TV_IMAGE + 1), "the frame around it");
+    /* two channels at once */
+    m = makes; put(50, 640, 360); tv_make(&ctx, now += 600); CHECK(makes == m + 1 && !tv_texture(TV_IMAGE + 3), "one channel: no second picture");
+    CHECK(offsetof(Tv, second) == 56 && offsetof(Tv, frame2) == offsetof(Tv, still) + 2 * (16 + 768 * 432 * 4), "the second one's place, as companion\\TvLink.cs has it");
+    for (int i = 0; i < 80; i++) { put(1, 640, 360); tv_make(&ctx, now += 600); }   /* (the cost of before is forgotten) */
+    TvFrame *f2 = &tv->frame2[0]; f2->wide = 640; f2->high = 360; memset(f2->rgba, 77, sizeof f2->rgba); f2->turn = 2; tv->second = 1;
+    m = makes; put(51, 640, 360); before = tv_texture(TV_IMAGE); tv_make(&ctx, now += 600); CHECK(makes == m + 1, "two are new: one in a frame"); tv_make(&ctx, now += 16);
+    CHECK(makes == m + 2 && tv_texture(TV_IMAGE + 3) && tv_texture(TV_IMAGE) != before && tv_texture(TV_IMAGE + 3) != tv_texture(TV_IMAGE), "both are there, each its own");
+    tv_make(&ctx, now += 600); CHECK(makes == m + 2, "nothing new at either: nothing is made");
+    tv->second = 0; CHECK(!tv_texture(TV_IMAGE + 3), "one again: the second is gone at once"); tv_make(&ctx, now += 600); tv->second = 1; CHECK(!tv_texture(TV_IMAGE + 3), "and nothing old comes back with the next"); tv->second = 0;
     /* how loud the game is */
     _Alignas(16) static uint8_t room[256 + 32 * 16]; Ctx *c = (Ctx *)room; float *v0 = (float *)(room + 256);
     memset(engine, 0, sizeof engine); c->x[0] = 4; *v0 = .5f; hooked(c, NULL); CHECK(engine[4] == .5f, "the game's own word goes through");

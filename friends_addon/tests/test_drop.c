@@ -114,6 +114,21 @@ int main(void) {
     fresh(); mem.may = 0; CHECK(!drop_ask(DP_INBOX, now), "nor on another screen");
     mem.sound = 2; CHECK(!strcmp(drop_sound(), "se_system_fixed") && !*drop_sound(), "a sound is played once");
     mem.sound = 99; CHECK(!*drop_sound(), "an unknown one never");
+    /* full-screen TV watch controls: D-pad layout/swap, right stick pop-out, B back */
+    fresh(); mem.tv_full = 1; n = mem.events;
+    CHECK(go(1, DB_RIGHT, 0, 0, 32) == 0 && last() == DE_RIGHT && mem.events == n + 1, "tv_full: D-pad right cycles layout and is eaten");
+    go(1, 0, 0, 0, 32); CHECK(go(1, DB_LEFT, 0, 0, 32) == 0 && last() == DE_LEFT, "tv_full: D-pad left cycles layout back");
+    go(1, 0, 0, 0, 32); CHECK(go(1, DB_UP, 0, 0, 32) == 0 && last() == DE_UP, "tv_full: D-pad up swaps channels");
+    go(1, 0, 0, 0, 32); n = mem.events;
+    for (uint32_t end = now + 48; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = 0; x[4] = 30000; x[5] = 0; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
+    CHECK(last() == DE_POP && mem.events == n + 1 && !x[4], "tv_full: right stick flick toggles pop-out once and is eaten");
+    for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = x[4] = x[5] = 0; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
+    for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = 0; x[4] = -30000; x[5] = 0; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
+    CHECK(last() == DE_POP && mem.events == n + 2, "tv_full: right stick re-triggers after returning to center");
+    go(1, 0, 0, 0, 32); CHECK(go(1, DB_B, 0, 0, 32) == 0 && last() == DE_BACK, "tv_full: B returns to Wall and is eaten");
+    mem.tv_full = 0; CHECK(go(1, DB_B, 0, 0, 32) == 0, "tv_full: held B stays eaten after closing");
+    go(1, 0, 0, 0, 32); CHECK(go(1, DB_B, 0, 0, 32) == DB_B, "tv_full: B belongs to the game again once released");
+    mem.tv_full = 1; fight = 1; CHECK(go(1, DB_RIGHT, 0, 0, 32) == DB_RIGHT, "tv_full: inactive during a match");
     puts(bad ? "SOMETHING FAILED" : "ALL PASS");
     return bad != 0;
 }

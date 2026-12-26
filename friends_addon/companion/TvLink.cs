@@ -21,7 +21,7 @@ namespace OpenSmash.Launcher
     sealed unsafe class TvLink : IDisposable
     {
         public const int Wide = 640, High = 360, StillWide = 768, StillHigh = 432, Stills = 2, Sprites = 8;
-        internal const int Head = 64, One = 60, Frames = Head + Sprites * One, Frame = 16 + Wide * High * 4, StillsAt = Frames + 2 * Frame, Still = 16 + StillWide * StillHigh * 4, Size = StillsAt + Stills * Still;
+        internal const int Head = 64, One = 60, Frames = Head + Sprites * One, Frame = 16 + Wide * High * 4, StillsAt = Frames + 2 * Frame, Still = 16 + StillWide * StillHigh * 4, Seconds = StillsAt + Stills * Still, Size = Seconds + 2 * Frame;
         readonly object _gate = new();   // (the pictures come from another thread than the rest)
         MemoryMappedFile? _file;
         MemoryMappedViewAccessor? _view;
@@ -56,7 +56,7 @@ namespace OpenSmash.Launcher
         public (int Taken, int CostUs, int EveryMs) Told => (Get(24), Get(28), Math.Clamp(Get(32), 33, 1000));
 
         public void Beat() { lock (_gate) if (_at != null) Put(8, Environment.TickCount); }
-        public void On(bool on) { lock (_gate) if (_at != null) { Put(8, Environment.TickCount); if (!on) Put(20, 0); Put(4, on ? 1 : 0); } }
+        public void On(bool on) { lock (_gate) if (_at != null) { Put(8, Environment.TickCount); if (!on) { Put(20, 0); Put(56, 0); } Put(4, on ? 1 : 0); } }
 
         /// <summary>how loud the game is on this PC, in hundredths of what its own options say: its music, and all of it. Said again within 3 seconds, or it is whole again</summary>
         public void Loud(int music, int game) { lock (_gate) if (_at != null) { Put(44, music); Put(48, game); Put(40, Environment.TickCount | 1); } }
@@ -77,14 +77,16 @@ namespace OpenSmash.Launcher
         }
 
         /// <summary>the next picture of the moving ones; one of another shape or size is fitted in, with black beside it</summary>
-        public void Film(TvPicture p)
+        /// <param name="which">0, or 1: the second of two channels at once (image Stills + 1)</param>
+        public void Film(TvPicture p, int which = 0)
         {
+            int newest = which == 0 ? 20 : 56, frames = which == 0 ? Frames : Seconds;
             if (p.Wide is < 1 or > 8192 || p.High is < 1 or > 8192 || p.Bgra.Length < (long)p.Wide * p.High * 4) return;
             lock (_gate)
             {
                 if (_at == null) return;
-                int place = *(int*)(_at + 20) == 1 ? 1 : 0;   // (never the one that is the newest)
-                byte* f = _at + Frames + place * Frame;
+                int place = *(int*)(_at + newest) == 1 ? 1 : 0;   // (never the one that is the newest)
+                byte* f = _at + frames + place * Frame;
                 int turn = *(int*)f & ~1;
                 Volatile.Write(ref *(int*)f, turn + 1);
                 Thread.MemoryBarrier();
@@ -94,9 +96,11 @@ namespace OpenSmash.Launcher
                     if (small) Copy((uint*)from, (uint*)(f + 16), p.Wide * p.High); else Fit((uint*)from, p.Wide, p.High, (uint*)(f + 16));
                 Thread.MemoryBarrier();
                 Volatile.Write(ref *(int*)f, turn + 2);
-                Put(20, place + 1);
+                Put(newest, place + 1);
             }
         }
+        /// <summary>there is one channel only, again</summary>
+        public void OneFilm() { lock (_gate) if (_at != null) Put(56, 0); }
         static void Copy(uint* a, uint* b, int n) { for (int i = 0; i < n; i++) b[i] = Turned(a[i]); }
         static uint Turned(uint c) => 0xff000000u | (c & 0xff00) | (c >> 16 & 255) | (c & 255) << 16;
 

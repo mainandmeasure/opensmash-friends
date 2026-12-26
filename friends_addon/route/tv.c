@@ -31,16 +31,19 @@ typedef struct Tv {
     volatile LONG loud_at;     /* the companion's tick for the next two: with none for 3 seconds the game is as loud as it wants to be */
     volatile LONG music, game; /* the companion's: how much of its music, and of all of it, in hundredths */
     volatile LONG loud_set;    /* ours: how often it was set */
-    LONG spare[2];
+    volatile LONG second;      /* the companion's: as newest, of the second film (two channels at once) */
+    LONG spare;
     TvSprite sprite[TV_SPRITES];
     TvFrame frame[2];
     TvStill still[TV_STILLS];
+    TvFrame frame2[2];         /* the second film's: image TV_STILLS + 1 */
 } Tv;
 static Tv *tv;
-static struct { uint64_t made[TV_KEPT][2]; int now, whole; LONG turn; int place; uint32_t at; float cost; } tv_film;
+typedef struct TvFilm { uint64_t made[TV_KEPT][2]; int now, whole; LONG turn; int place; uint32_t at; float cost; } TvFilm;
+static TvFilm tv_film, tv_film2;
 static struct { uint64_t made[2][2]; int now, whole; LONG turn; uint32_t since; } tv_stills[TV_STILLS];
 
-/* How loud the game is: it tells its sound engine for each kind (2 its sounds, 3 voices, 4 music, 5 films) at its start and in its own options.
+/* How loud the game is: it tells its sound engine for each kind (2 its sounds, 3 voices, 4 music, 5 the sounds of the stage) at its start and in its own options.
  * What it says is kept, and goes on as so much of it as the companion wants: on this PC only, nothing of it is saved, and the game's
  * options stay as they are. The game's own number for the kind is in x0, the loudness in s0 (0 to 1). */
 #define LOUD 0x71037375f0ull
@@ -118,13 +121,47 @@ static int tv_sprites(HudSprite *end, LONG phase, uint32_t now) {
 static uint64_t tv_texture(int image) {
     image -= TV_IMAGE;
     if (image == 0) return tv_film.whole ? hud_texture(tv_film.made[tv_film.now]) : 0;
+    if (image == TV_STILLS + 1) return tv_film2.whole && tv->second ? hud_texture(tv_film2.made[tv_film2.now]) : 0;
     if (image < 1 || image > TV_STILLS) return 0;
     return tv_stills[image - 1].whole ? hud_texture(tv_stills[image - 1].made[tv_stills[image - 1].now]) : 0;
 }
 
-/* the next picture, when there is one and its time has come. After the drawing: it is seen from the next frame on */
+static uint8_t tv_pixels[TV_STILL_WIDE * TV_STILL_HIGH * 4];
+/* a film's next picture, when there is one and its time has come; whether the graphics card had work with it */
+static int tv_next(Ctx *c, uint32_t now, TvFilm *film, TvFrame *frames, int place, int share) {
+    if (place < 0 || place > 1) return 0;
+    TvFrame *f = &frames[place];
+    LONG turn = f->turn;
+    MemoryBarrier();
+    int wide = f->wide, high = f->high, k = (film->now + 1) % TV_KEPT;
+    if (turn & 1 || (film->whole && place == film->place && turn == film->turn) || wide <= 0 || wide > TV_WIDE || high <= 0 || high > TV_HIGH) return 0;
+    uint32_t every = (uint32_t)(film->cost * share / 1000);
+    every = every < TV_LEAST_MS ? TV_LEAST_MS : every > TV_MOST_MS ? TV_MOST_MS : every;
+    tv->every_ms = (LONG)every;
+    if (film->at && now - film->at + 8 < every) return 0;   /* (+ 8: the frames of the game are not in step with it) */
+    memcpy(tv_pixels, f->rgba, (size_t)wide * high * 4);
+    MemoryBarrier();
+    if (f->turn != turn) return 0;   /* (it was written meanwhile: there is a newer one) */
+    LARGE_INTEGER a, b, hz;
+    QueryPerformanceFrequency(&hz);
+    QueryPerformanceCounter(&a);
+    int whole = hud_make(c, film->made[k], tv_pixels, wide, high);
+    QueryPerformanceCounter(&b);
+    float us = (float)((double)(b.QuadPart - a.QuadPart) * 1e6 / (double)hz.QuadPart);
+    if (us > 200000) us = 200000;   /* (the first of all makes the queue) */
+    film->cost += (us - film->cost) * .1f;
+    film->at = now | 1;
+    tv->cost_us = (LONG)film->cost;
+    if (!whole) return 1;
+    film->now = k; film->whole = 1; film->turn = turn; film->place = place;
+    InterlockedIncrement(&tv->taken);
+    return 1;
+}
+
+/* After the drawing: what is made here is seen from the next frame on. One in a frame; two films share the time that one has */
 static void tv_make(Ctx *c, uint32_t now) {
-    static uint8_t pixels[TV_STILL_WIDE * TV_STILL_HIGH * 4];
+    static int other;
+    uint8_t *const pixels = tv_pixels;
     for (int i = 0; i < TV_STILLS; i++) {
         TvStill *p = &tv->still[i];
         LONG turn = p->turn;
@@ -138,33 +175,11 @@ static void tv_make(Ctx *c, uint32_t now) {
         if (hud_make(c, tv_stills[i].made[k], pixels, wide, high)) { tv_stills[i].now = k; tv_stills[i].whole = 1; tv_stills[i].turn = turn; }
         return;
     }
-    int place = (int)tv->newest - 1;
-    if (place < 0 || place > 1) return;
-    TvFrame *f = &tv->frame[place];
-    LONG turn = f->turn;
-    MemoryBarrier();
-    int wide = f->wide, high = f->high, k = (tv_film.now + 1) % TV_KEPT;
-    if (turn & 1 || (tv_film.whole && place == tv_film.place && turn == tv_film.turn) || wide <= 0 || wide > TV_WIDE || high <= 0 || high > TV_HIGH) return;
-    uint32_t every = (uint32_t)(tv_film.cost * TV_SHARE / 1000);
-    every = every < TV_LEAST_MS ? TV_LEAST_MS : every > TV_MOST_MS ? TV_MOST_MS : every;
-    tv->every_ms = (LONG)every;
-    if (tv_film.at && now - tv_film.at + 8 < every) return;   /* (+ 8: the frames of the game are not in step with it) */
-    memcpy(pixels, f->rgba, (size_t)wide * high * 4);
-    MemoryBarrier();
-    if (f->turn != turn) return;   /* (it was written meanwhile: there is a newer one) */
-    LARGE_INTEGER a, b, hz;
-    QueryPerformanceFrequency(&hz);
-    QueryPerformanceCounter(&a);
-    int whole = hud_make(c, tv_film.made[k], pixels, wide, high);
-    QueryPerformanceCounter(&b);
-    float us = (float)((double)(b.QuadPart - a.QuadPart) * 1e6 / (double)hz.QuadPart);
-    if (us > 200000) us = 200000;   /* (the first of all makes the queue) */
-    tv_film.cost += (us - tv_film.cost) * .1f;
-    tv_film.at = now | 1;
-    tv->cost_us = (LONG)tv_film.cost;
-    if (!whole) return;
-    tv_film.now = k; tv_film.whole = 1; tv_film.turn = turn; tv_film.place = place;
-    InterlockedIncrement(&tv->taken);
+    const int two = tv->second != 0, share = TV_SHARE << two;
+    if (!two) { tv_film2.whole = 0; tv_next(c, now, &tv_film, tv->frame, (int)tv->newest - 1, share); return; }
+    other ^= 1;
+    for (int i = 0; i < 2; i++)
+        if (i ^ other ? tv_next(c, now, &tv_film2, tv->frame2, (int)tv->second - 1, share) : tv_next(c, now, &tv_film, tv->frame, (int)tv->newest - 1, share)) return;
 }
 
 static void tv_start(void) {

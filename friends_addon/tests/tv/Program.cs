@@ -248,12 +248,28 @@ static class Program
         Go(500, true, 0);
         tv.Watch(); Go(200);
         Check(tv.Place == TvPlace.Full && tv.Both == TvBoth.PopOut && tv.Second != null, "Watch restores last two-channel layout");
-        // source disconnect when second is removed
-        var curSec = tv.Second!;
-        if (curSec != tv.Scores && curSec.Name == "Test") { tv.Remove(curSec); Check(tv.Second != curSec, "disconnected second source is replaced or cleared"); }
+        // L1: explicitly select ch2 as secondary and assert removal fallback
+        for (int tries = 0; tries < 6 && tv.Second != ch2; tries++) tv.NextSecond();
+        Check(tv.Second == ch2, "explicitly selected ch2 as secondary channel");
+        tv.Remove(ch2);
+        Check(tv.Second != ch2, "disconnected second source is replaced or cleared");
+        // M1: live offer disappearing without Remove() collapses or replaces auto-selected secondary
+        var live = new Colour { Newest = Colour.Of(640, 360, 1, 10, 200, 10) };
+        tv.Add(live); tv.Tune(ch1); tv.Arranged(TvBoth.Beside);
+        for (int tries = 0; tries < 6 && tv.Second != tv.Scores; tries++) tv.NextSecond();
+        ITvSource? liveOffer = live; tv.Fight = () => liveOffer; Go(400);
+        Check(tv.Second == live, "live fight auto-placed as secondary");
+        liveOffer = null; Go(400);
+        Check(tv.Second != live, "disconnected live offer cleared from secondary without Remove");
+        tv.Fight = () => null; tv.Remove(live);
+        // H3: unpicked stage uses TV only during custom arena music; picked stage uses TV when Matches is on
+        tv.Move(TvPlace.Wall); tv.InMatches(true); tv.StageSelect(false);
+        Check(!tv.CustomMusic && !tv.MatchUsesTv, "unpicked stage with no custom music does not use TV");
+        tv.StageSelect(true); Check(!tv.MatchUsesTv, "picked stage with silent scoreboard still does not mute");
+        tv.StageSelect(false);
         tv.Move(TvPlace.Wall); Go(100);
         Check(tv.Place == TvPlace.Wall && tv.Both == TvBoth.One && tv.Second == null, "B back returns to Wall single-channel");
-        tv.Remove(ch1); tv.Remove(ch2);
+        tv.Remove(ch1);
         tv.Step(0, false, 0);
     }
 

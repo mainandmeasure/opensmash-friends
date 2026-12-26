@@ -26,7 +26,8 @@ namespace OpenSmash.Launcher
         MemoryMappedFile? _file;
         MemoryMappedViewAccessor? _view;
         byte* _at;
-        int _process;
+        int _process, _gen;
+        public int Gen => Volatile.Read(ref _gen);
         long _again;
 
         public bool Attach(int process)
@@ -56,7 +57,7 @@ namespace OpenSmash.Launcher
         public (int Taken, int CostUs, int EveryMs) Told => (Get(24), Get(28), Math.Clamp(Get(32), 33, 1000));
 
         public void Beat() { lock (_gate) if (_at != null) Put(8, Environment.TickCount); }
-        public void On(bool on) { lock (_gate) if (_at != null) { Put(8, Environment.TickCount); if (!on) { Put(20, 0); Put(56, 0); } Put(4, on ? 1 : 0); } }
+        public void On(bool on) { lock (_gate) if (_at != null) { Put(8, Environment.TickCount); if (!on) { _gen++; Put(20, 0); Put(56, 0); } Put(4, on ? 1 : 0); } }
 
         /// <summary>how loud the game is on this PC, in hundredths of what its own options say: its music, and all of it. Said again within 3 seconds, or it is whole again</summary>
         public void Loud(int music, int game) { lock (_gate) if (_at != null) { Put(44, music); Put(48, game); Put(40, Environment.TickCount | 1); } }
@@ -78,13 +79,15 @@ namespace OpenSmash.Launcher
 
         /// <summary>the next picture of the moving ones; one of another shape or size is fitted in, with black beside it</summary>
         /// <param name="which">0, or 1: the second of two channels at once (image Stills + 1)</param>
-        public void Film(TvPicture p, int which = 0)
+        /// <param name="gen">optional generation guard for film 1 to reject stale frames after OneFilm/On(false)</param>
+        public void Film(TvPicture p, int which = 0, int gen = -1)
         {
             int newest = which == 0 ? 20 : 56, frames = which == 0 ? Frames : Seconds;
             if (p.Wide is < 1 or > 8192 || p.High is < 1 or > 8192 || p.Bgra.Length < (long)p.Wide * p.High * 4) return;
             lock (_gate)
             {
                 if (_at == null) return;
+                if (which == 1 && gen >= 0 && gen != _gen) return;
                 int place = *(int*)(_at + newest) == 1 ? 1 : 0;   // (never the one that is the newest)
                 byte* f = _at + frames + place * Frame;
                 int turn = *(int*)f & ~1;
@@ -100,7 +103,7 @@ namespace OpenSmash.Launcher
             }
         }
         /// <summary>there is one channel only, again</summary>
-        public void OneFilm() { lock (_gate) if (_at != null) Put(56, 0); }
+        public void OneFilm() { lock (_gate) { _gen++; if (_at != null) Put(56, 0); } }
         static void Copy(uint* a, uint* b, int n) { for (int i = 0; i < n; i++) b[i] = Turned(a[i]); }
         static uint Turned(uint c) => 0xff000000u | (c & 0xff00) | (c >> 16 & 255) | (c & 255) << 16;
 

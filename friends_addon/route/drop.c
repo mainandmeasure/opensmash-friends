@@ -7,7 +7,7 @@
 
 enum { D_EVENTS = 32, D_PADS = 8, D_AGAIN_MS = 380, D_NEXT_MS = 130, D_IDLE_MS = 120000, D_FAR = 18000, D_NEAR = 9000 };
 enum { DB_A = 1, DB_B = 2, DB_X = 4, DB_L = 1 << 6, DB_R = 1 << 7, DB_ZL = 1 << 8, DB_PLUS = 1 << 10, DB_MINUS = 1 << 11, DB_LEFT = 1 << 12, DB_UP = 1 << 13, DB_RIGHT = 1 << 14, DB_DOWN = 1 << 15,
-       DB_WAYS = DB_LEFT | DB_UP | DB_RIGHT | DB_DOWN, DB_STICKS = 0xff << 16 };
+       DB_WAYS = DB_LEFT | DB_UP | DB_RIGHT | DB_DOWN, DB_STICKS = 0xff << 16, DB_RSTICK = 0xf << 20 };
 enum { DE_UP = 1, DE_DOWN, DE_LEFT, DE_RIGHT, DE_YES, DE_BACK, DE_PREV, DE_NEXT, DE_MORE, DE_POP };
 
 enum { DP_MINUS, DP_INBOX, DP_INVITE, DP_ARENA, DP_FRIENDS, DP_MENU };
@@ -101,6 +101,7 @@ static void drop_step(uint64_t *x, int fight, uint32_t now) {   /* x: the contro
     if (drop.pad[k].sticks && (!drop_far(across, up, D_NEAR) || now - drop.pad[k].sticks > 600)) drop.pad[k].sticks = 0;
     if (drop.pad[k].sticks) { x[1] &= ~(uint64_t)DB_STICKS; x[2] = x[3] = 0; }
     if (!fight && !drop.owner && s->tv_full && drop_there(now)) {
+        const uint32_t tv_mask = DB_LEFT | DB_RIGHT | DB_UP | DB_B;
         int rx = (int32_t)x[4], ry = (int32_t)x[5];
         int rfar = drop_far(rx, ry, drop.pad[k].rstick ? D_NEAR : D_FAR);
         int rfresh = rfar && !drop.pad[k].rstick;
@@ -109,8 +110,9 @@ static void drop_step(uint64_t *x, int fight, uint32_t now) {   /* x: the contro
         else if (fresh & DB_RIGHT) drop_event(DE_RIGHT, now);
         else if (fresh & DB_UP) drop_event(DE_UP, now);
         else if (rfresh) drop_event(DE_POP, now);
-        else if (fresh & DB_B) { drop_event(DE_BACK, now); drop.pad[k].eat |= DB_B; }
-        x[1] &= ~(uint64_t)(DB_LEFT | DB_RIGHT | DB_UP | DB_B);
+        else if (fresh & DB_B) drop_event(DE_BACK, now);
+        drop.pad[k].eat |= (b & (tv_mask | DB_RSTICK));
+        x[1] &= ~(uint64_t)(tv_mask | DB_RSTICK);
         x[4] = x[5] = 0;
     } else {
         drop.pad[k].rstick = 0;

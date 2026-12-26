@@ -79,7 +79,7 @@ function Invoke-Dotnet($what, $arguments, $exe = 'dotnet', [switch]$Any) {
     $null = $p.Handle   # (else its exit code is not kept)
     $end = ''; $since = [Diagnostics.Stopwatch]::StartNew()
     while (-not $p.WaitForExit(400)) {
-        if (Get-Process ssbu -ErrorAction SilentlyContinue) { $end = 'a game started' } elseif ($since.Elapsed.TotalSeconds -gt $limit) { $end = 'it took too long' }
+        if (Test-Game) { $end = 'a game started' } elseif ($since.Elapsed.TotalSeconds -gt $limit) { $end = 'it took too long' }
         if ($end) { & taskkill.exe /T /F /PID $p.Id 2>&1 | Out-Null; if (-not $p.WaitForExit(10000)) { $end += ', and it could not be ended' }; break }
     }
     if (-not $end) { $p.WaitForExit() }
@@ -172,7 +172,7 @@ function Add-Route($folder) {
     if (-not (Test-Path (Join-Path $root 'deps\llvm\bin\clang-cl.exe'))) { return }
     $failed = Join-Path $addon 'route.failed'
     if ((Test-Path $failed) -and (Get-Content $failed -TotalCount 1) -eq (Get-RouteKey)) { return }
-    if (Get-Process ssbu -ErrorAction SilentlyContinue) { return }
+    if (Test-Game) { return }
     $stage = Join-Path $addon 'work\route'
     try {
         if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
@@ -263,7 +263,7 @@ function Update-Tab {
         $source = Join-Path $root 'tools\source_version.txt'
         $source = if (Test-Path $source) { (Get-Content $source -TotalCount 1).Split(' ')[0] } else { '' }
         if ($state -and $state.version -and $state.version -ne $version -and $state.source -eq $source) { return 'the OpenSmash update is not finished' }
-        if (Get-Process ssbu -ErrorAction SilentlyContinue) { return 'it is added after the game is closed' }   # (no build beside a match)
+        if (Test-Game) { return 'it is added after the game is closed' }   # (no build beside a match)
         $no = Test-Dotnet
         if ($no) { return $no }
         Write-Log "building the tab onto $version"
@@ -389,7 +389,7 @@ try {
     if (Test-Path "$addon\build.log") { Remove-Item "$addon\build.log" -Force -ErrorAction SilentlyContinue }
     Wait-Reopen
     try { $lacks = Update-Companion } catch { $lacks = "$_" }
-    $deferred = $lacks -eq 'a game started'
+    $deferred = $lacks -eq 'a game started' -or (Test-Game)
     if ($lacks) { Write-Log "the companion was not updated: $lacks" }
     $can = Test-App (Split-Path $app)
     # (a way back to the version before that was finished just now: whether that also could be built)

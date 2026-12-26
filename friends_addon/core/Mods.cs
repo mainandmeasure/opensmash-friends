@@ -320,12 +320,12 @@ namespace OpenSmash.FriendsCore
         /// <summary>the switch on the page: the next private lobby hosted here</summary>
         async Task SwitchMods(IFriendsFront front)
         {
-            if (Data.Mods) { Data.Mods = false; Save(); Message = "The next lobby you host has your usual game."; return; }
             if (_updating == "installing") { Message = "Friends is being updated: try again in a minute."; return; }
             if (_starting || Playing()) { Message = "Close the game first."; return; }
+            if (_modsBusy) { Message = Mods.Name + " is still being prepared."; return; }
+            if (Data.Mods) { Data.Mods = false; Save(); Message = "The next lobby you host has your usual game."; return; }
             if (LauncherBusy()) { Message = "OpenSmash is busy. Try again in a moment."; return; }
             if (!Mods.Known(_root)) { Message = "This OpenSmash has no " + Mods.Name + " yet: update it in the launcher first."; return; }
-            if (_modsBusy) { Message = Mods.Name + " is still being prepared."; return; }
             _modsBusy = true;
             try
             {
@@ -345,14 +345,22 @@ namespace OpenSmash.FriendsCore
             if (_updating == "installing") { Message = "Friends is being updated: try again in a minute."; return; }
             if (_starting || _modsBusy) { Message = Mods.Name + " is still being prepared."; return; }
             if (LauncherBusy()) { Message = "OpenSmash is busy. Try again in a moment."; return; }
-            bool next = !Data.Mods;
+            bool original = Data.Mods;
+            bool next = !original;
             if (next && !Mods.Known(_root)) { Message = "This OpenSmash has no " + Mods.Name + " yet: update it in the launcher first."; return; }
             Data.Mods = next;
             Save();
             Message = next ? "Turning " + Mods.Name + " on and restarting the arena..." : "Turning Mods off and restarting the arena...";
             Changed();
-            bool started = await StartRoom(true, "", "", "", front, over: new Replaced(_ours, "") { Whoever = _ours == null });
-            if (!started) { Data.Mods = !next; Save(); Changed(); }
+            bool started = false;
+            try
+            {
+                started = await StartRoom(true, "", "", "", front, over: new Replaced(_ours, "") { Whoever = _ours == null });
+            }
+            finally
+            {
+                if (!started && Data.Mods == next) { Data.Mods = original; Save(); Changed(); }
+            }
         }
     }
 }

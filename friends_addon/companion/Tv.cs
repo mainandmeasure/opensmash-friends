@@ -33,10 +33,11 @@ namespace OpenSmash.Launcher
         Thread? _pump;
         volatile bool _runs;
         // whose pictures are shown now, by film: the channel's is film _film, the second one's is the other. null: static. (one object, so that the pictures' thread never sees half of a change)
-        sealed record Seen(ITvSource? Film0, ITvSource? Film1, bool Two) { public ITvSource? At(int film) => film == 0 ? Film0 : Film1; }
-        volatile Seen _seen = new(null, null, false);
+        sealed record Seen(ITvSource? Film0, ITvSource? Film1, bool Two, int Gen) { public ITvSource? At(int film) => film == 0 ? Film0 : Film1; }
+        volatile Seen _seen = new(null, null, false, 0);
         int _film;
-        long _staticUntil, _static2Until, _offAt, _tick;
+        long _staticUntil, _static2Until, _offAt, _tick, _aloneGraceUntil;
+        const long TrackGraceMs = 4500;
         int _game, _turn;
         bool _drawn, _on, _alone;       // (_alone: it is heard and not seen, in a match)
         int _music = 100;
@@ -116,14 +117,23 @@ namespace OpenSmash.Launcher
         /// <summary>the player's own name on the scoreboard</summary>
         public Func<string> Me { get; set; } = () => "";
         int _said; long _saidAt;
-        ITvSource? _fight; bool _byItself;
+        ITvSource? _fight; bool _byItself, _secondAuto;
         void LookToFight()
         {
             var now = Fight();
-            if (now != null && now != _fight && Second is { } two && now != Channel && now != two && (two == Scores || two.Line) && !Channel.Line) Take(now);   // (two at once: the match goes beside what is on)
+            if (now != null && now != _fight && Second is { } two && now != Channel && now != two && (two == Scores || two.Line) && !Channel.Line) { _secondAuto = true; Take(now); }   // (two at once: the match goes beside what is on)
+            else if (now == null && _secondAuto && Second is { } oldSec && oldSec == _fight)
+            {
+                _secondAuto = false;
+                var before = Now;
+                var fallback = Others().FirstOrDefault(c => c != oldSec);
+                Take(fallback);
+                if (Second == null && Both != TvBoth.One) { Both = TvBoth.One; _film = 0; Look(Environment.TickCount64); if (_drawn) Arrange(before); }
+                Changed();
+            }
             else if (now == null || now != Second) if (now != null && Place != TvPlace.Off && (_fight == null && Channel == Scores || _byItself && now != _fight && Channel == _fight)) { Tune(now); _byItself = true; }
             else if (now == null && _byItself) { _byItself = false; if (Channel == _fight) Tune(Scores); }
-            _fight = now ?? (_byItself ? _fight : null);
+            _fight = now ?? (_byItself || _secondAuto ? _fight : null);
         }
         public void Next() => Tune(_channels[(_channels.IndexOf(Channel) + 1) % _channels.Count]);
 
@@ -147,9 +157,10 @@ namespace OpenSmash.Launcher
         /// <summary>whether a specific stage was picked (false = unpicked/random stage: uses Arena TV only while custom arena music plays)</summary>
         public bool StagePicked { get; private set; }
         public void StageSelect(bool picked) { if (StagePicked == picked) return; StagePicked = picked; Changed(); }
-        /// <summary>custom arena music (YouTube or shared audio) is actively playing</summary>
-        public bool CustomMusic => Place != TvPlace.Off && Channel != Scores && Channel.Plays;
+        /// <summary>custom arena music (YouTube track actively playing)</summary>
+        public bool CustomMusic => Place != TvPlace.Off && Channel == _tube && Show.Now.Id.Length > 0 && Channel.Plays;
         internal bool MatchUsesTv => Place != TvPlace.Off && Matches && (StagePicked ? Channel.Plays : CustomMusic);
+        bool MatchKeepsSession(long now) => MatchUsesTv || (Place != TvPlace.Off && Matches && Channel == _tube && Show.Now.Id.Length > 0 && Show.Now.Playing && now <= _aloneGraceUntil);
         void Hear() { Channel.Volume = Heard(Volume); if (Second is { } two) two.Volume = 0; }   // (only one of two is heard)
         internal static int Heard(int volume) => volume * Loudest / 100;
 
@@ -232,11 +243,12 @@ namespace OpenSmash.Launcher
         void Look(long now)
         {
             ITvSource? one = now >= _staticUntil ? Channel : null, two = now >= _static2Until ? Second : null;
-            var next = _film == 0 ? new Seen(one, two, Second != null) : new Seen(two, one, Second != null);
-            if (next == _seen) return;
+            bool hasTwo = Second != null;
             bool wasTwo = _seen.Two;
+            if (!hasTwo && wasTwo) _link.OneFilm();
+            var next = _film == 0 ? new Seen(one, two, hasTwo, _link.Gen) : new Seen(two, one, hasTwo, _link.Gen);
+            if (next == _seen) return;
             _seen = next;
-            if (!next.Two && wasTwo) _link.OneFilm();
             _wake.Set();
         }
 
@@ -267,7 +279,8 @@ namespace OpenSmash.Launcher
             bool linked = _link.Attach(game);
             if (!wanted || !linked)
             {
-                if (linked && !_there && (_on || _alone) && MatchUsesTv && _who().Arena is not 0 and var room && room == _arena) { if (_on) Alone(); }
+                if (MatchUsesTv) _aloneGraceUntil = now + TrackGraceMs;
+                if (linked && !_there && (_on || _alone) && MatchKeepsSession(now) && _who().Arena is not 0 and var room && room == _arena) { if (_on) Alone(); }
                 else if (_on || _alone) Leave();
                 if (_there || _alone) Late(now);
                 Loud();
@@ -337,8 +350,8 @@ namespace OpenSmash.Launcher
             _pump = null;
             _link.On(false);
             Second?.Stop();
-            (Second, Both, _film) = (null, TvBoth.One, 0);   // (after a match it is on the wall again, and one)
-            _seen = new(null, null, false); _drawn = false; _offAt = 0;   // (the game's side may be another one next time: the frame is said again)
+            (Second, Both, _film, _secondAuto, StagePicked) = (null, TvBoth.One, 0, false, false);   // (after a match it is on the wall again, and one)
+            _seen = new(null, null, false, _link.Gen); _drawn = false; _offAt = 0;   // (the game's side may be another one next time: the frame is said again)
             StopNoise();
         }
 
@@ -504,8 +517,8 @@ namespace OpenSmash.Launcher
                 {
                     if (!seen.Two && film != _film) { last[film] = null; continue; }
                     var from = seen.At(film);
-                    if (from == null) { Snow(snow, ref dice); _link.Film(new TvPicture(snow, 160, 90, 0), film); last[film] = null; snows = true; }
-                    else if (from.Newest is { } p && (last[film] != from || p.Serial != serial[film])) { (last[film], serial[film]) = (from, p.Serial); _link.Film(p, film); }
+                    if (from == null) { Snow(snow, ref dice); _link.Film(new TvPicture(snow, 160, 90, 0), film, seen.Gen); last[film] = null; snows = true; }
+                    else if (from.Newest is { } p && (last[film] != from || p.Serial != serial[film])) { (last[film], serial[film]) = (from, p.Serial); _link.Film(p, film, seen.Gen); }
                 }
                 _wake.WaitOne(snows ? Math.Max(45, every) : Math.Max(12, every / 2));
             }

@@ -186,7 +186,7 @@ namespace OpenSmash.Launcher
             Tv?.Step(on ? game : 0, _inArena, on ? _link.Phase : 0);
             if (!on) { _shown = MutePanel.None; _panel.Clear(); _changed = true; return; }
             Tell(game);
-            if (Menu(game)) { _dropped.Target(0); Badge?.Close(); return; }
+            if (Menu(game)) { _dropped.TvFull(false); _dropped.Target(0); Badge?.Close(); return; }
             if (Drop(game) || TripCard()) return;
             bool signs = (_dropped.Top || _inArena && !_link.Paged) && _link.Phase == 0 && Friends != null;
             if (signs != _signs) { _signs = signs; _changed = true; }
@@ -298,7 +298,7 @@ namespace OpenSmash.Launcher
             _drop ??= new DropPanel(_link, menu, Face);
             if (!_dropShown) { menu.Sound = _dropped.Sound; menu.Leave = _dropped.Close; }
             bool open = _dropped.Open && _link.Phase == 0;
-            bool tvFull = !open && _inArena && _link.Phase == 0 && Tv is { Place: TvPlace.Full };
+            bool tvFull = !open && _inArena && _link.Phase == 0 && !_link.Paged && Tv is { Place: TvPlace.Full, On: true };
             _dropped.TvFull(tvFull);
             if (_link.Phase != 2 || Badge == null) { Badge?.Close(); _drop.Mouse(_dropped, open, arena, may); }
             foreach (var key in _dropped.Keys())
@@ -307,7 +307,7 @@ namespace OpenSmash.Launcher
                 {
                     if (!_drop.Pad(key)) { _dropped.Close(); open = false; }
                 }
-                else if (tvFull && Tv is { Place: TvPlace.Full } tv)
+                else if (tvFull && Tv is { Place: TvPlace.Full, On: true } tv)
                 {
                     switch (key)
                     {

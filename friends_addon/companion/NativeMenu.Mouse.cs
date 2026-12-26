@@ -75,7 +75,8 @@ sealed partial class DropPanel
     public void Mouse(DropLink link, bool open, bool arena, bool may)
     {
         if (!may || _menu.Typing || !link.Front) { link.Target(0); _pointer = MenuInput.At(0); return; }
-        link.Target(open ? -1 : arena ? 2 : link.Top ? 1 : 0);
+        int closedTarget = arena ? (_menu.Tv is { Place: not TvPlace.Off } && _menu.StageScreen == "select" ? -3 : _menu.Tv is { Place: not TvPlace.Off } && _menu.StageScreen == "bgm" ? -4 : 2) : link.Top ? 1 : 0;
+        link.Target(open ? -1 : closedTarget);
         int point = link.Position;
         _pointer = MenuInput.At(point);
         bool moved = point != _lastPoint;

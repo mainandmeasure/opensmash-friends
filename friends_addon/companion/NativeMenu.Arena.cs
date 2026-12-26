@@ -74,7 +74,7 @@ namespace OpenSmash.Launcher
                     bool modsOn = _host.View.Mods;
                     Add("mods", "Mods", modsOn ? "On" : "Off", () => Sure(
                         modsOn ? "Turn Mods off and restart the arena?" : "Turn Mods on (HewDraw Remix) and restart the arena?",
-                        () => { Leave?.Invoke(); _host.Do(new FriendsCommand { Op = "arenamods" }); }));
+                        () => _host.Do(new FriendsCommand { Op = "arenamods" })));
                 }
                 Add("copyroom", "Copy Room ID", "Copy", () => CopyCode(room));
             }

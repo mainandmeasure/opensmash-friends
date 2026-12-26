@@ -236,6 +236,15 @@ osf.patch["common/stage_select_actor3"] = function(m)
       return fin(self, ...)
     end
   end
+  for _, fn in ipairs{"decide_stage", "on_decide", "func_decide"} do
+    if m[fn] then
+      local orig = m[fn]
+      m[fn] = function(self, ...)
+        pcall(osf.event, "stage", "picked")
+        return orig(self, ...)
+      end
+    end
+  end
   if m.update_stage_preview_bgm_select then
     local bgm = m.update_stage_preview_bgm_select
     m.update_stage_preview_bgm_select = function(self, ...)

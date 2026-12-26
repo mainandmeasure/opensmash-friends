@@ -14,7 +14,12 @@ static int mouse_hit(LONG target, LONG point) {
     if (point <= 0) return 0;
     int x = ((point - 1) & 65535), y = (point - 1) >> 16;
     if (target == 1) return x >= 311 && x < 575 && y < 66;
-    if (target == 2) return y >= 851 && y < 913 && ((x >= 1376 && x < 1664) || (x >= 1672 && x < 1888));
+    if (target == 2 || target == -3 || target == -4) {
+        if (y >= 851 && y < 913 && ((x >= 1376 && x < 1664) || (x >= 1672 && x < 1888))) return 1;
+        if (target == -3) return x >= 90 && x < 400 && y >= 848 && y < 902;   /* Stage Select red Arena TV */
+        if (target == -4) return x >= 120 && x < 360 && y >= 283 && y < 347;  /* Select Music TV tile */
+        return 0;
+    }
     return target > 2 && abs(x - (target & 65535)) <= 28 && abs(y - (target >> 16)) <= 28;
 }
 
@@ -42,12 +47,13 @@ static LRESULT CALLBACK mouse_message(int code, WPARAM removed, LPARAM data) {
                     mouse_held = NULL;
                     if (mouse_hit(target, point)) {
                         mouse_held = m->hwnd;
-                        if (target == 1 || target == 2)
-                            drop_ask(target == 1 ? DP_FRIENDS : ((point - 1) & 65535) >= 1672 ? DP_INVITE : DP_MENU, (uint32_t)GetTickCount64());
+                        int px = (point - 1) & 65535;
+                        if (target == 1 || ((target == 2 || target == -3 || target == -4) && px >= 1376))
+                            drop_ask(target == 1 ? DP_FRIENDS : px >= 1672 ? DP_INVITE : DP_MENU, (uint32_t)GetTickCount64());
                         else InterlockedCompareExchange(&s->click, point, 0);
                         m->message = WM_NULL;
                     }
-                } else if (msg == WM_MOUSEWHEEL && target < 0) {
+                } else if (msg == WM_MOUSEWHEEL && (target == -1 || target == -2)) {
                     InterlockedExchangeAdd(&s->wheel, (SHORT)HIWORD(m->wParam));
                     m->message = WM_NULL;
                 }

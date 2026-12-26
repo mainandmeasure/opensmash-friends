@@ -128,6 +128,14 @@ int main(void) {
     go(1, 0, 0, 0, 32); CHECK(go(1, DB_B, 0, 0, 32) == 0 && last() == DE_BACK, "tv_full: B returns to Wall and is eaten");
     mem.tv_full = 0; CHECK(go(1, DB_B, 0, 0, 32) == 0, "tv_full: held B stays eaten after closing");
     go(1, 0, 0, 0, 32); CHECK(go(1, DB_B, 0, 0, 32) == DB_B, "tv_full: B belongs to the game again once released");
+    /* M3: held D-pad Right + B exit stays eaten, and right-stick digital bits are masked */
+    fresh(); mem.tv_full = 1;
+    CHECK(go(1, DB_RIGHT, 0, 0, 32) == 0, "tv_full: hold Right");
+    CHECK(go(1, DB_RIGHT | DB_B, 0, 0, 32) == 0 && last() == DE_BACK, "tv_full: simultaneous Right+B emits B and eats both");
+    mem.tv_full = 0; CHECK(go(1, DB_RIGHT, 0, 0, 32) == 0, "tv_full: held Right stays eaten after tv_full clears");
+    go(1, 0, 0, 0, 32); CHECK(go(1, DB_RIGHT, 0, 0, 32) == DB_RIGHT, "tv_full: Right belongs to game again after release");
+    fresh(); mem.tv_full = 1;
+    CHECK((go(1, DB_RSTICK, 0, 0, 32) & DB_RSTICK) == 0, "tv_full: right-stick digital direction bits are masked");
     mem.tv_full = 1; fight = 1; CHECK(go(1, DB_RIGHT, 0, 0, 32) == DB_RIGHT, "tv_full: inactive during a match");
     puts(bad ? "SOMETHING FAILED" : "ALL PASS");
     return bad != 0;

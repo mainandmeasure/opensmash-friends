@@ -106,7 +106,7 @@ static void drop_step(uint64_t *x, int fight, uint32_t now) {   /* x: the contro
         int rfar = drop_far(rx, ry, drop.pad[k].rstick ? D_NEAR : D_FAR);
         int rfresh = rfar && !drop.pad[k].rstick;
         drop.pad[k].rstick = rfar;
-        if (drop_far(rx, ry, D_NEAR)) drop.pad[k].rstick_eat = 1;
+        drop.pad[k].rstick_eat = drop_far(rx, ry, D_NEAR) ? 1 : 0;
         if (fresh & DB_B) drop_event(DE_BACK, now);
         else if (fresh & DB_LEFT) drop_event(DE_LEFT, now);
         else if (fresh & DB_RIGHT) drop_event(DE_RIGHT, now);
@@ -126,7 +126,8 @@ static void drop_step(uint64_t *x, int fight, uint32_t now) {   /* x: the contro
     int page = -1;
     if (!fight && !drop.owner && s->may && s->zl && s->vote && (!drop.last || x[0] == drop.last)) page = DP_MINUS;
     else if (drop.ask) {   /* (the one who pressed has it; is that controller gone, the next one) */
-        if (now - drop.ask_at > 1500 || fight) InterlockedExchange(&drop.ask, 0);
+        LONG pending = drop.ask;
+        if (now - drop.ask_at > 1500 || fight || (!s->mouse && (pending == DP_MENU || pending == DP_INVITE))) InterlockedExchange(&drop.ask, 0);
         else if (x[0] == drop.last || now - drop.ask_at > 300) page = InterlockedExchange(&drop.ask, 0);
     } else if (fresh & DB_MINUS && !(b & (DB_L | DB_R))) page = DP_MINUS;
     else if (fresh & DB_ZL && s->zl) page = DP_INVITE;

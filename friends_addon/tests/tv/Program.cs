@@ -275,14 +275,19 @@ static class Program
         int fightCalls = 0; tv.Fight = () => ++fightCalls == 1 ? live : null;
         tv.Arranged(TvBoth.Beside); Go(400);
         Check(tv.Second != live, "transient offer during Arranged() still cleans up on disconnect");
+        // M1 (case D): null initial Fight() snapshot in Arranged() does not trigger a second lookup
+        tv.Arranged(TvBoth.One); tv.Tune(ch1);
+        int nullFirstCalls = 0; tv.Fight = () => ++nullFirstCalls == 1 ? null : live;
+        tv.Arranged(TvBoth.Beside);
+        Check(nullFirstCalls == 1, "Arranged() uses single Fight() snapshot even when null");
         tv.Fight = () => null; tv.Remove(live);
-        // H3: picked vs unpicked stage truth table (non-YouTube playing source vs custom YouTube music)
+        // H3: non-custom sources never mute match music; only active custom YouTube music plays in-match
         tv.Move(TvPlace.Wall); tv.InMatches(true);
         ch1.Playing = true; tv.Tune(ch1); tv.StageSelect(false);
-        Check(!tv.CustomMusic && !tv.MatchUsesTv, "unpicked stage with non-custom playing source does not use TV");
+        Check(!tv.CustomMusic && !tv.MatchUsesTv, "unpicked stage with non-custom source does not mute game music");
         tv.StageSelect(true);
-        Check(tv.MatchUsesTv, "picked stage with playing TV source uses TV when Matches is on");
-        tv.InMatches(false); Check(!tv.MatchUsesTv, "picked stage with Matches off uses game music");
+        Check(!tv.MatchUsesTv, "picked stage with non-custom source does not mute game music without audible replacement");
+        tv.InMatches(false); Check(!tv.MatchUsesTv, "Matches off uses game music");
         tv.InMatches(true); ch1.Playing = false; tv.StageSelect(false);
         tv.Move(TvPlace.Wall); Go(100);
         Check(tv.Place == TvPlace.Wall && tv.Both == TvBoth.One && tv.Second == null, "B back returns to Wall single-channel");

@@ -159,7 +159,7 @@ namespace OpenSmash.Launcher
         public void StageSelect(bool picked) { if (StagePicked == picked) return; StagePicked = picked; Changed(); }
         /// <summary>custom arena music (YouTube track actively playing)</summary>
         public bool CustomMusic => Place != TvPlace.Off && Channel == _tube && Show.Now.Id.Length > 0 && Channel.Plays;
-        internal bool MatchUsesTv => Place != TvPlace.Off && Matches && (StagePicked ? Channel.Plays : CustomMusic);
+        internal bool MatchUsesTv => Place != TvPlace.Off && Matches && CustomMusic;
         bool MatchKeepsSession(long now) => MatchUsesTv || (Place != TvPlace.Off && Matches && Channel == _tube && Show.Now.Id.Length > 0 && Show.Now.Playing && now <= _aloneGraceUntil);
         void Hear() { Channel.Volume = Heard(Volume); if (Second is { } two) two.Volume = 0; }   // (only one of two is heard)
         internal static int Heard(int volume) => volume * Loudest / 100;
@@ -184,9 +184,10 @@ namespace OpenSmash.Launcher
         public ITvSource? Second { get; private set; }
         TvBoth _bothLast = TvBoth.One;
 
-        IEnumerable<ITvSource> Others(ITvSource? fight = null)   // (what can be beside the channel, the best first)
+        IEnumerable<ITvSource> Others() => Others(Fight(), true);
+        IEnumerable<ITvSource> Others(ITvSource? fight, bool hasFight)   // (what can be beside the channel, the best first)
         {
-            fight ??= Fight();
+            if (!hasFight) fight = Fight();
             return _channels.Where(c => c != Channel && !(c.Line && Channel.Line))
                 .OrderBy(c => c == fight ? 0 : c == _tube && Show.Now.Id.Length > 0 ? 1 : c == Scores ? 2 : 3);
         }
@@ -205,7 +206,7 @@ namespace OpenSmash.Launcher
             else if (Second == null)
             {
                 var fight = Fight();
-                var picked = Others(fight).FirstOrDefault();
+                var picked = Others(fight, true).FirstOrDefault();
                 Take(picked);
                 if (Second == null) Both = TvBoth.One;
                 else if (fight != null && picked == fight) { _secondAuto = true; _fight = picked; }

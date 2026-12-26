@@ -313,7 +313,6 @@ namespace OpenSmash.Launcher
             (Name, _kind, _line, _big, _small, _keep, _keepSound, _listen) = (name, kind, line, big, small, keep, keepSound, listen);
         public string Name { get; }
         public bool Line => true;
-        public bool Plays => _keepSound != null && _on && _at != null;
         public TvPicture? Newest => _newest;
         public int Volume { get; set; }
         /// <summary>a friend's picture is on it</summary>

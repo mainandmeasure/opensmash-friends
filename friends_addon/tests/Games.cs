@@ -97,6 +97,8 @@ static class GamesTests
                     && CoverArt.ScoreCandidate("Left 4 Dead", "Left 4 Dead 2", "2009 video game", 1) == 0
                     && CoverArt.ScoreCandidate("Final Fantasy XIII", "Final Fantasy XIV", "2010 video game", 1) == 0
                     && CoverArt.ScoreCandidate("Final Fantasy XIV", "Final Fantasy XV", "2016 video game", 1) == 0
+                    && CoverArt.ScoreCandidate("Final Fantasy V", "Final Fantasy X", "2001 video game", 1) == 0
+                    && CoverArt.ScoreCandidate("GTA V", "GTA IV", "2008 video game", 1) == 0
                     && CoverArt.ScoreCandidate("Mario", "Mario Tennis Fever", "2026 video game", 1) == 0, "conflicting Arabic/Roman sequels, unnumbered->numbered mismatches, and weak prefixes are rejected");
                 Check(CoverArt.ScoreCandidate("GTA Vice City Stories", "Grand Theft Auto: Vice City Stories", "2006 video game", 1) >= 80 && CoverArt.ScoreCandidate("Mario Kart 8", "Mario Kart 8 Deluxe", "2017 video game", 1) >= 70, "matching game titles and editions score high");
                 Check(CoverArt.IsAllowedUri(new Uri("https://en.wikipedia.org/w/api.php")) && CoverArt.IsAllowedUri(new Uri("https://upload.wikimedia.org/wikipedia/en/a/ab/x.jpg")) && CoverArt.IsAllowedUri(new Uri("https://thumb.wikimedia.org/wikipedia/en/thumb/1/1a/MarioTennisFever.webp/330px-MarioTennisFever.webp.png")), "allowlisted Wikimedia HTTPS hosts accepted");

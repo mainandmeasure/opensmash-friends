@@ -364,8 +364,8 @@ namespace OpenSmash.FriendsCore
 
         static int ParseRoman(string tok)
         {
-            // Support Roman sequel numerals II..XXXIX (skip standalone "i" to avoid false positives on the pronoun "I")
-            if (tok.Length < 2 || tok.Length > 7) return 0;
+            // Support Roman sequel numerals II..XXXIX plus standalone V (5) and X (10), skipping standalone "i"
+            if (tok.Length == 0 || tok.Length > 7 || tok == "i") return 0;
             int total = 0, prev = 0;
             for (int i = tok.Length - 1; i >= 0; i--)
             {

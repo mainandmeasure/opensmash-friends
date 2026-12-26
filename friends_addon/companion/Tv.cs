@@ -201,8 +201,14 @@ namespace OpenSmash.Launcher
             if (to == Both || Place != TvPlace.Full) return;
             var before = Now;
             _bothLast = Both = to;
-            if (to == TvBoth.One) { var two = Second; Second = null; _film = 0; if (two != null) Quit(two); else Look(Environment.TickCount64); }
-            else if (Second == null) { Take(Others().FirstOrDefault()); if (Second == null) Both = TvBoth.One; }
+            if (to == TvBoth.One) { var two = Second; Second = null; _film = 0; _secondAuto = false; if (two != null) Quit(two); else Look(Environment.TickCount64); }
+            else if (Second == null)
+            {
+                var picked = Others().FirstOrDefault();
+                Take(picked);
+                if (Second == null) Both = TvBoth.One;
+                else if (picked == Fight()) { _secondAuto = true; _fight = picked; }
+            }
             if (_drawn) Arrange(before);
             Changed();
         }
@@ -211,7 +217,7 @@ namespace OpenSmash.Launcher
         {
             if (Second is not { } two) return;
             var before = Now;
-            _byItself = false;
+            _byItself = false; _secondAuto = false;
             (Second, Channel, _film) = (Channel, two, 1 - _film);
             (_staticUntil, _static2Until) = (_static2Until, _staticUntil);
             Hear();
@@ -225,6 +231,7 @@ namespace OpenSmash.Launcher
             var all = _channels.Where(c => c != Channel && !(c.Line && Channel.Line)).ToList();
             if (all.Count == 0) return;
             var to = all[(all.IndexOf(two) + 1) % all.Count];
+            _secondAuto = false;
             if (to != two) Take(to);
             Changed();
         }
@@ -307,6 +314,7 @@ namespace OpenSmash.Launcher
         void Come()
         {
             _on = true;
+            StagePicked = false;
             Place = Place == TvPlace.Off ? TvPlace.Off : _back;
             if (!_drawn) { using var b = Around(); _link.Picture(1, b); _drawn = true; }
             Arrange((TvPlace.Off, TvBoth.One, _film));
@@ -350,7 +358,7 @@ namespace OpenSmash.Launcher
             _pump = null;
             _link.On(false);
             Second?.Stop();
-            (Second, Both, _film, _secondAuto, StagePicked) = (null, TvBoth.One, 0, false, false);   // (after a match it is on the wall again, and one)
+            (Second, Both, _film, _secondAuto) = (null, TvBoth.One, 0, false);   // (after a match it is on the wall again, and one; StagePicked preserved for Alone() until Come/Leave)
             _seen = new(null, null, false, _link.Gen); _drawn = false; _offAt = 0;   // (the game's side may be another one next time: the frame is said again)
             StopNoise();
         }

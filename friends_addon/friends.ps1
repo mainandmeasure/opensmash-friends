@@ -178,7 +178,7 @@ function Add-Route($folder) {
         if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
         Build-Route $stage
         $dll = Join-Path $stage 'osf_route.dll'
-        if (-not (Test-Path $dll)) { return }
+        if (-not (Test-Path $dll) -or (Test-Game)) { return }
         $made = foreach ($f in 'menu.lua', 'osf_menu.dll', 'osf_lobby.dll', 'osf_route.dll') { Install-File (Join-Path $stage $f) (Join-Path $folder "route\$f"); (Get-Hash (Join-Path $stage $f)) + " route\$f" }
         Set-Content "$list.new" (@($lines[0..($lines.Count - 2)] | Where-Object { $_ -notmatch ' route\\' }) + $made + 'whole') -Encoding UTF8
         Move-Item "$list.new" $list -Force
@@ -301,6 +301,7 @@ function Update-Tab {
             @{ key = $key; hash = (Get-Hash $ready); version = $version; source = $source; failedKey = ''; failed = '' } | ConvertTo-Json | Set-Content $stateFile
         }
         catch {
+            if ("$_" -match 'a game started') { Write-Log "deferred on ${version}: $_"; return 'it is added after the game is closed' }
             # (a passing trouble is tried again at the next two starts, then counts as a failure of this version)
             $tries = if ($_.Exception -is [IO.IOException]) { 1 + $(if ($state -and $state.triedKey -eq $key) { [int]$state.tries } else { 0 }) } else { 9 }
             Write-Log "FAILED on ${version}: $_"
@@ -315,6 +316,7 @@ function Update-Tab {
         $running = [bool](Get-Process OpenSmash -ErrorAction SilentlyContinue)
     }
     if ((Get-Hash $tabbed) -ne (Get-Hash $ready)) {
+        if (Test-Game) { return 'it is added after the game is closed' }
         if ($running) { return 'it is put in place the next time a closed OpenSmash opens' }
         Install-File $ready $tabbed
         Write-Log "tab installed on $version"

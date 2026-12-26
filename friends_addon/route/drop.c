@@ -34,7 +34,7 @@ typedef struct DropShared {
 
 static struct {
     DropShared *shared;
-    struct { uint64_t pad; uint32_t was, eat, sticks; int rstick; } pad[D_PADS];   /* eat: held as it closed, not the game's until let go */
+    struct { uint64_t pad; uint32_t was, eat, sticks; int rstick, rstick_eat; } pad[D_PADS];   /* eat: held as it closed, not the game's until let go */
     uint64_t owner, last;       /* last: the controller that pressed A last */
     volatile LONG ask;          /* something of the game's own opens it (DP_), 0: nothing */
     uint32_t was, moved, again, ask_at;
@@ -106,16 +106,21 @@ static void drop_step(uint64_t *x, int fight, uint32_t now) {   /* x: the contro
         int rfar = drop_far(rx, ry, drop.pad[k].rstick ? D_NEAR : D_FAR);
         int rfresh = rfar && !drop.pad[k].rstick;
         drop.pad[k].rstick = rfar;
-        if (fresh & DB_LEFT) drop_event(DE_LEFT, now);
+        if (rfar) drop.pad[k].rstick_eat = 1;
+        if (fresh & DB_B) drop_event(DE_BACK, now);
+        else if (fresh & DB_LEFT) drop_event(DE_LEFT, now);
         else if (fresh & DB_RIGHT) drop_event(DE_RIGHT, now);
         else if (fresh & DB_UP) drop_event(DE_UP, now);
         else if (rfresh) drop_event(DE_POP, now);
-        else if (fresh & DB_B) drop_event(DE_BACK, now);
         drop.pad[k].eat |= (b & (tv_mask | DB_RSTICK));
         x[1] &= ~(uint64_t)(tv_mask | DB_RSTICK);
         x[4] = x[5] = 0;
     } else {
         drop.pad[k].rstick = 0;
+        if (drop.pad[k].rstick_eat) {
+            if (!drop_far((int32_t)x[4], (int32_t)x[5], D_NEAR)) drop.pad[k].rstick_eat = 0;
+            else { x[1] &= ~(uint64_t)DB_RSTICK; x[4] = x[5] = 0; }
+        }
     }
     if (fresh & DB_A) drop.last = x[0];
     int page = -1;

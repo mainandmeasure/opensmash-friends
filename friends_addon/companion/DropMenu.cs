@@ -68,6 +68,7 @@ namespace OpenSmash.Launcher
                 return Encoding.ASCII.GetString(name, 0, end < 0 ? 32 : end);
             }
         }
+        public void Drain() { if (_view is { } v) _seen = v.ReadInt32(24); }
         public IEnumerable<DropKey> Keys()
         {
             if (_view is not { } v) yield break;

@@ -339,14 +339,15 @@ namespace OpenSmash.FriendsCore
         }
 
         /// <summary>host-only toggle from inside an arena: switches Mods and auto-restarts straight back into the arena so friends get the same mods</summary>
-        async Task HostArenaMods(IFriendsFront front)
+        async Task HostArenaMods(IFriendsFront front, bool wantMods)
         {
             if (ArenaState is not { Host: true }) { Message = "Only the arena host can switch Mods."; return; }
             if (_updating == "installing") { Message = "Friends is being updated: try again in a minute."; return; }
             if (_starting || _modsBusy) { Message = Mods.Name + " is still being prepared."; return; }
             if (LauncherBusy()) { Message = "OpenSmash is busy. Try again in a moment."; return; }
             bool original = Data.Mods;
-            bool next = !original;
+            if (original == wantMods) { Message = "Mods state already changed."; return; }
+            bool next = wantMods;
             if (next && !Mods.Known(_root)) { Message = "This OpenSmash has no " + Mods.Name + " yet: update it in the launcher first."; return; }
             Data.Mods = next;
             Save();

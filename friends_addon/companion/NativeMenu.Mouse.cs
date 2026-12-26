@@ -72,10 +72,10 @@ sealed partial class DropPanel
     void MouseRow(int i, float x, float y, float w, float h) =>
         _hits.Add((new(x - w / 2, y - h / 2, w, h), i));
 
-    public void Mouse(DropLink link, bool open, bool arena, bool may)
+    public void Mouse(DropLink link, bool open, bool arena, bool may, bool stageVisible = false)
     {
         if (!may || _menu.Typing || !link.Front) { link.Target(0); _pointer = MenuInput.At(0); return; }
-        int closedTarget = arena ? (_menu.Tv is { Place: not TvPlace.Off } && _menu.StageScreen == "select" ? -3 : _menu.Tv is { Place: not TvPlace.Off } && _menu.StageScreen == "bgm" ? -4 : 2) : link.Top ? 1 : 0;
+        int closedTarget = arena ? (stageVisible && _menu.StageScreen == "select" ? -3 : stageVisible && _menu.StageScreen == "bgm" ? -4 : 2) : link.Top ? 1 : 0;
         link.Target(open ? -1 : closedTarget);
         int point = link.Position;
         _pointer = MenuInput.At(point);
@@ -83,16 +83,16 @@ sealed partial class DropPanel
         _lastPoint = point;
         if (!open)
         {
-            if (arena && _menu.Tv is { Place: not TvPlace.Off } tv && _menu.StageScreen is "select" or "bgm")
+            if (stageVisible && _menu.Tv is { Place: not TvPlace.Off } tv)
             {
                 int clickStage = link.Click();
-                if (clickStage != 0)
+                if (clickStage > 0)
                 {
-                    PointF ps = MenuInput.At(clickStage);
-                    if (_menu.StageScreen == "select" && Math.Abs(ps.X - (-715)) < 155 && Math.Abs(ps.Y - (-335)) < 27)
+                    int px = (clickStage - 1) & 65535, py = (clickStage - 1) >> 16;
+                    if (_menu.StageScreen == "select" && px >= 90 && px < 400 && py >= 848 && py < 902)
                     { tv.InMatches(!tv.Matches); link.Sound(2); }
-                    else if (_menu.StageScreen == "bgm" && Math.Abs(ps.X - (-720)) < 120 && Math.Abs(ps.Y - 225) < 32)
-                    { tv.InMatches(true); tv.StageSelect(true); link.Sound(2); }
+                    else if (_menu.StageScreen == "bgm" && px >= 120 && px < 360 && py >= 283 && py < 347)
+                    { tv.InMatches(true); link.Sound(2); }
                 }
             }
             return;

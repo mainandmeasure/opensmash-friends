@@ -48,6 +48,8 @@ static class Program
     {
         public string Name => "Test";
         public int Starts, Stops;
+        public bool Playing { get; set; }
+        public bool Plays => Playing;
         public TvPicture? Newest { get; set; }
         public void Start() => Starts++;
         public void Stop() => Stops++;
@@ -261,12 +263,22 @@ static class Program
         Check(tv.Second == live, "live fight auto-placed as secondary");
         liveOffer = null; Go(400);
         Check(tv.Second != live, "disconnected live offer cleared from secondary without Remove");
+        // M1 (case B): pre-existing live offer before opening Beside still cleans up on disconnect
+        tv.Arranged(TvBoth.One); tv.Tune(ch1);
+        liveOffer = live; Go(350);
+        tv.Arranged(TvBoth.Beside); Go(200);
+        Check(tv.Second == live, "pre-existing live offer picked for Beside");
+        liveOffer = null; Go(400);
+        Check(tv.Second != live, "pre-existing live offer cleared on disconnect");
         tv.Fight = () => null; tv.Remove(live);
-        // H3: unpicked stage uses TV only during custom arena music; picked stage uses TV when Matches is on
-        tv.Move(TvPlace.Wall); tv.InMatches(true); tv.StageSelect(false);
-        Check(!tv.CustomMusic && !tv.MatchUsesTv, "unpicked stage with no custom music does not use TV");
-        tv.StageSelect(true); Check(!tv.MatchUsesTv, "picked stage with silent scoreboard still does not mute");
-        tv.StageSelect(false);
+        // H3: picked vs unpicked stage truth table (non-YouTube playing source vs custom YouTube music)
+        tv.Move(TvPlace.Wall); tv.InMatches(true);
+        ch1.Playing = true; tv.Tune(ch1); tv.StageSelect(false);
+        Check(!tv.CustomMusic && !tv.MatchUsesTv, "unpicked stage with non-custom playing source does not use TV");
+        tv.StageSelect(true);
+        Check(tv.MatchUsesTv, "picked stage with playing TV source uses TV when Matches is on");
+        tv.InMatches(false); Check(!tv.MatchUsesTv, "picked stage with Matches off uses game music");
+        tv.InMatches(true); ch1.Playing = false; tv.StageSelect(false);
         tv.Move(TvPlace.Wall); Go(100);
         Check(tv.Place == TvPlace.Wall && tv.Both == TvBoth.One && tv.Second == null, "B back returns to Wall single-channel");
         tv.Remove(ch1);

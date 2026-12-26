@@ -61,7 +61,10 @@ namespace OpenSmash.Launcher
         /// <summary>0 no match, 1 it is about to begin, 2 the fight, 3 it is over</summary>
         public int Phase => _view?.ReadInt32(20) ?? 0;
         /// <summary>a page of the game's own lies over its screen (Message in an arena, a question): nothing of ours belongs there</summary>
-        public bool Paged => _view?.ReadInt32(56) is { } at && at != 0 && unchecked((int)((uint)Environment.TickCount - (uint)at)) < 400;
+        public bool Paged => PagedFor(400);
+        /// <summary>matches route\tv.c's 1000 ms native suppression window while a game-owned page is over the screen</summary>
+        public bool TvPaged => PagedFor(1000);
+        bool PagedFor(int ms) => _view?.ReadInt32(56) is { } at && at != 0 && unchecked((int)((uint)Environment.TickCount - (uint)at)) < ms;
         public int Presses => _view?.ReadInt32(32) ?? 0;
         public bool Held => _view is { } v && v.ReadInt32(36) != 0;
         /// <summary>which button of the game's is listened to, as its bit there: 0 none, 0x800 the - button</summary>
@@ -186,7 +189,7 @@ namespace OpenSmash.Launcher
             Tv?.Step(on ? game : 0, _inArena, on ? _link.Phase : 0);
             if (!on) { _shown = MutePanel.None; _panel.Clear(); _changed = true; return; }
             Tell(game);
-            if (Menu(game)) { _dropped.TvFull(false); _dropped.Target(0); Badge?.Close(); return; }
+            if (Menu(game)) { _dropped.TvFull(false); _dropped.Drain(); _dropped.Target(0); Badge?.Close(); return; }
             if (Drop(game) || TripCard()) return;
             bool signs = (_dropped.Top || _inArena && !_link.Paged) && _link.Phase == 0 && Friends != null;
             if (signs != _signs) { _signs = signs; _changed = true; }
@@ -298,9 +301,10 @@ namespace OpenSmash.Launcher
             _drop ??= new DropPanel(_link, menu, Face);
             if (!_dropShown) { menu.Sound = _dropped.Sound; menu.Leave = _dropped.Close; }
             bool open = _dropped.Open && _link.Phase == 0;
-            bool tvFull = !open && _inArena && _link.Phase == 0 && !_link.Paged && Tv is { Place: TvPlace.Full, On: true };
+            bool tvFull = !open && _inArena && _link.Phase == 0 && !_link.TvPaged && Tv is { Place: TvPlace.Full, On: true };
+            bool stageVisible = !open && _inArena && _link.Phase == 0 && !_link.Paged && Tv is { Place: not TvPlace.Off } && menu.StageScreen is "select" or "bgm";
             _dropped.TvFull(tvFull);
-            if (_link.Phase != 2 || Badge == null) { Badge?.Close(); _drop.Mouse(_dropped, open, arena, may); }
+            if (_link.Phase != 2 || Badge == null) { Badge?.Close(); _drop.Mouse(_dropped, open, arena, may, stageVisible); }
             foreach (var key in _dropped.Keys())
             {
                 if (menu.Open)

@@ -128,14 +128,20 @@ int main(void) {
     go(1, 0, 0, 0, 32); CHECK(go(1, DB_B, 0, 0, 32) == 0 && last() == DE_BACK, "tv_full: B returns to Wall and is eaten");
     mem.tv_full = 0; CHECK(go(1, DB_B, 0, 0, 32) == 0, "tv_full: held B stays eaten after closing");
     go(1, 0, 0, 0, 32); CHECK(go(1, DB_B, 0, 0, 32) == DB_B, "tv_full: B belongs to the game again once released");
-    /* M3: held D-pad Right + B exit stays eaten, and right-stick digital bits are masked */
+    /* M3: genuinely simultaneous Right+B from neutral exits with B, held Right stays eaten, and held analog right stick stays zeroed across exit */
     fresh(); mem.tv_full = 1;
-    CHECK(go(1, DB_RIGHT, 0, 0, 32) == 0, "tv_full: hold Right");
-    CHECK(go(1, DB_RIGHT | DB_B, 0, 0, 32) == 0 && last() == DE_BACK, "tv_full: simultaneous Right+B emits B and eats both");
+    CHECK(go(1, DB_RIGHT | DB_B, 0, 0, 32) == 0 && last() == DE_BACK, "tv_full: simultaneous Right+B from neutral prioritizes Back and eats both");
     mem.tv_full = 0; CHECK(go(1, DB_RIGHT, 0, 0, 32) == 0, "tv_full: held Right stays eaten after tv_full clears");
     go(1, 0, 0, 0, 32); CHECK(go(1, DB_RIGHT, 0, 0, 32) == DB_RIGHT, "tv_full: Right belongs to game again after release");
     fresh(); mem.tv_full = 1;
-    CHECK((go(1, DB_RSTICK, 0, 0, 32) & DB_RSTICK) == 0, "tv_full: right-stick digital direction bits are masked");
+    for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = DB_RSTICK; x[2] = x[3] = 0; x[4] = 30000; x[5] = 0; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
+    CHECK((x[1] & DB_RSTICK) == 0 && x[4] == 0, "tv_full: right stick digital + analog suppressed while active");
+    mem.tv_full = 0;
+    for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = DB_RSTICK; x[2] = x[3] = 0; x[4] = 30000; x[5] = 0; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
+    CHECK((x[1] & DB_RSTICK) == 0 && x[4] == 0, "tv_full: held right stick stays suppressed after exit until recentered");
+    for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = x[4] = x[5] = 0; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
+    for (uint32_t end = now + 32; now < end; now += 16) { x[0] = 1; x[1] = 0; x[2] = x[3] = 0; x[4] = 30000; x[5] = 0; mem.there_at = (LONG)(now | 1); drop_step(x, 0, now); }
+    CHECK((int32_t)x[4] == 30000, "tv_full: right stick belongs to game again after recentering");
     mem.tv_full = 1; fight = 1; CHECK(go(1, DB_RIGHT, 0, 0, 32) == DB_RIGHT, "tv_full: inactive during a match");
     puts(bad ? "SOMETHING FAILED" : "ALL PASS");
     return bad != 0;

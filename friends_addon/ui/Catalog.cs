@@ -35,6 +35,7 @@ namespace OpenSmash.Launcher
         GameEntry? _setupGame;
         string _setupRomPath = "", _setupRomSha = "", _setupDest = "";
         bool _setupRomVerifying, _setupController = true, _setupHdPack = true, _setupMinimize = true;
+        int _setupRomGen;
 
         CatalogDb? TryGetCatalogStore()
         {
@@ -599,6 +600,7 @@ namespace OpenSmash.Launcher
         {
             _setupRelease = rel;
             _setupGame = CatalogCoverEntry(rel);
+            _setupRomGen++;
             _setupRomPath = "";
             _setupRomSha = "";
             _setupRomVerifying = false;
@@ -764,6 +766,7 @@ namespace OpenSmash.Launcher
                 using var dlg = new OpenFileDialog { Title = "Select Game File (ROM / Dump)", Filter = "Game Dumps|*.xci;*.nsp;*.z64;*.n64;*.iso;*.bin|All Files|*.*" };
                 if (dlg.ShowDialog(_h.Window) == DialogResult.OK)
                 {
+                    int gen = ++_setupRomGen;
                     _setupRomPath = dlg.FileName;
                     _setupRomSha = "";
                     _setupRomVerifying = true;
@@ -779,6 +782,7 @@ namespace OpenSmash.Launcher
                         {
                             _h.Window.BeginInvoke(new Action(() =>
                             {
+                                if (gen != _setupRomGen) return;   // ignore stale verification from an earlier selection
                                 _setupRomVerifying = false;
                                 if (t.IsCompletedSuccessfully && _setupRomPath == path) _setupRomSha = t.Result;
                                 _h.Redraw();
@@ -795,11 +799,20 @@ namespace OpenSmash.Launcher
                 if (dlg.ShowDialog(_h.Window) == DialogResult.OK)
                 {
                     string slug = FeedFetcher.SafeFolderSlug(string.IsNullOrEmpty(destRel.TitleKey) ? FeedFetcher.ResolveGameTitle(destRel) : destRel.TitleKey, destRel.Id);
-                    string chosen = Path.GetFullPath(dlg.SelectedPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                    bool emptyOrOwned = !Directory.Exists(chosen) || !Directory.EnumerateFileSystemEntries(chosen).Any() || File.Exists(Path.Combine(chosen, "osf-setup.json"));
-                    _setupDest = (string.Equals(Path.GetFileName(chosen), slug, StringComparison.OrdinalIgnoreCase) && emptyOrOwned)
-                        ? chosen
-                        : Path.Combine(chosen, slug);
+                    string chosenFull = Path.GetFullPath(dlg.SelectedPath);
+                    string? chosenRoot = Path.GetPathRoot(chosenFull);
+                    bool isDriveRoot = !string.IsNullOrEmpty(chosenRoot) && string.Equals(chosenFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), chosenRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
+                    if (isDriveRoot)
+                    {
+                        _setupDest = Path.Combine(chosenFull, slug);
+                    }
+                    else
+                    {
+                        string chosen = chosenFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                        _setupDest = (string.Equals(Path.GetFileName(chosen), slug, StringComparison.OrdinalIgnoreCase) && CatalogSync.IsDestinationOwnedOrEmpty(chosen, slug))
+                            ? chosen
+                            : Path.Combine(chosen, slug);
+                    }
                 }
                 return true;
             }
@@ -869,25 +882,7 @@ namespace OpenSmash.Launcher
         async void StartEasySetupDownload(CatalogReleaseRow rel)
         {
             string gameTitle = FeedFetcher.ResolveGameTitle(rel);
-            string parentDir = Path.GetFullPath(Path.GetDirectoryName(_h.Root) ?? _h.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string slug = FeedFetcher.SafeFolderSlug(string.IsNullOrEmpty(rel.TitleKey) ? gameTitle : rel.TitleKey, rel.Id);
-            string dest = string.IsNullOrWhiteSpace(_setupDest) ? "" : Path.GetFullPath(_setupDest).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (dest.Length == 0 || string.Equals(dest, parentDir, StringComparison.OrdinalIgnoreCase) || string.Equals(dest, Path.GetPathRoot(dest)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
-                dest = Path.Combine(parentDir, slug);
-
-            // Refuse to extract into an unrelated non-empty directory that does not belong to this game
-            if (Directory.Exists(dest) && Directory.EnumerateFileSystemEntries(dest).Any())
-            {
-                string existingCfg = Path.Combine(dest, "osf-setup.json");
-                bool ownedByThisGame = File.Exists(existingCfg) && File.ReadAllText(existingCfg).Contains($"\"slug\": \"{slug}\"", StringComparison.OrdinalIgnoreCase);
-                if (!ownedByThisGame)
-                {
-                    _note = "Destination folder is not empty. Choose an empty folder or subfolder.";
-                    _h.Redraw();
-                    return;
-                }
-            }
-
             string romPath = _setupRomPath, romSha = _setupRomSha;
             bool ctrl = _setupController, hdPack = _setupHdPack;
 
@@ -895,6 +890,22 @@ namespace OpenSmash.Launcher
             {
                 try
                 {
+                    string parentFull = Path.GetFullPath(Path.GetDirectoryName(_h.Root) ?? _h.Root);
+                    string parentTrim = parentFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    string destFull = string.IsNullOrWhiteSpace(_setupDest) ? "" : Path.GetFullPath(_setupDest);
+                    string? destRoot = destFull.Length > 0 ? Path.GetPathRoot(destFull) : null;
+                    bool isDriveRoot = !string.IsNullOrEmpty(destRoot) && string.Equals(destFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), destRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
+                    string dest = (destFull.Length == 0 || isDriveRoot || string.Equals(destFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), parentTrim, StringComparison.OrdinalIgnoreCase))
+                        ? Path.Combine(parentFull, slug)
+                        : destFull.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+                    if (!CatalogSync.IsDestinationOwnedOrEmpty(dest, slug))
+                    {
+                        _note = "Destination folder is not empty or belongs to another app. Choose an empty subfolder.";
+                        _h.Redraw();
+                        return;
+                    }
+
                     string cfgJson = System.Text.Json.JsonSerializer.Serialize(new
                     {
                         slug,
@@ -907,7 +918,7 @@ namespace OpenSmash.Launcher
                         hd_asset_pack = hdPack,
                         configured_at = DateTime.UtcNow.ToString("O")
                     }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
-                    await CatalogSync.ApplyGameUpdateAsync(TryGetCatalogStore(), slug, gameTitle, _setupGame?.Cover ?? "", rel.DownloadUrl, rel.Sha256, dest, setupConfigJson: cfgJson);
+                    await CatalogSync.ApplyGameUpdateAsync(TryGetCatalogStore(), slug, gameTitle, _setupGame?.Cover ?? "", rel.DownloadUrl, rel.Sha256, dest, setupConfigJson: cfgJson, requireOwnedSlug: slug);
                     _note = !string.IsNullOrEmpty(rel.Sha256)
                         ? $"{gameTitle} installed & hash verified."
                         : $"{gameTitle} installed (no upstream SHA-256 published).";

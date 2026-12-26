@@ -224,11 +224,42 @@ namespace OpenSmash.FriendsCore
         }
 
         /// <summary>
+        /// Validates that a setup destination is either non-existent/empty OR already owned by expectedSlug via
+        /// a valid JSON top-level string "slug" property in osf-setup.json. Fails closed on malformed/unreadable JSON
+        /// and rejects drive roots.
+        /// </summary>
+        public static bool IsDestinationOwnedOrEmpty(string destDir, string expectedSlug)
+        {
+            if (string.IsNullOrWhiteSpace(destDir) || string.IsNullOrWhiteSpace(expectedSlug)) return false;
+            try
+            {
+                string full = Path.GetFullPath(destDir);
+                string? root = Path.GetPathRoot(full);
+                if (!string.IsNullOrEmpty(root) && string.Equals(full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                    return false;
+                if (IsReparsePoint(full)) return false;
+                if (!Directory.Exists(full)) return true;
+                if (!Directory.EnumerateFileSystemEntries(full).Any()) return true;
+                string cfgPath = Path.Combine(full, "osf-setup.json");
+                if (!File.Exists(cfgPath) || IsReparsePoint(cfgPath)) return false;
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(cfgPath));
+                if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return false;
+                return doc.RootElement.TryGetProperty("slug", out var slugProp)
+                    && slugProp.ValueKind == System.Text.Json.JsonValueKind.String
+                    && string.Equals(slugProp.GetString(), expectedSlug, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Two-phase safe ZIP extraction: validates and extracts the ENTIRE archive into an isolated staging dir first,
         /// blocks zip-slip traversal, symlinks, reparse points in targetDir, and overwrites of user save/backup paths,
-        /// then publishes into targetDir with rollback on error or cancellation.
+        /// then publishes into targetDir (optionally including osf-setup.json atomically) with rollback on error or cancellation.
         /// </summary>
-        public static void ExtractZipSafe(string archivePath, string targetDir, CancellationToken ct = default)
+        public static void ExtractZipSafe(string archivePath, string targetDir, CancellationToken ct = default, string? setupConfigJson = null)
         {
             if (Directory.Exists(targetDir) && IsReparsePoint(targetDir))
                 throw new InvalidDataException("Refused reparse-point destination directory: " + targetDir);
@@ -288,6 +319,17 @@ namespace OpenSmash.FriendsCore
                     }
                 }
 
+                if (!string.IsNullOrEmpty(setupConfigJson))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    const string cfgRel = "osf-setup.json";
+                    string cfgStage = Path.Combine(stageRoot, cfgRel);
+                    File.WriteAllText(cfgStage, setupConfigJson);
+                    // Replace any archive-supplied osf-setup.json so our setup config is published inside the same rollback boundary
+                    stagedFiles.RemoveAll(f => f.CanonRel.Equals(cfgRel, StringComparison.OrdinalIgnoreCase));
+                    stagedFiles.Add((cfgRel, cfgStage));
+                }
+
                 // Pre-flight reparse-point check across all destination paths before mutating targetDir
                 foreach (var (canonRel, _) in stagedFiles)
                 {
@@ -297,7 +339,7 @@ namespace OpenSmash.FriendsCore
                         throw new InvalidDataException("Refused reparse-point target path: " + canonRel);
                 }
 
-                // Phase 2: Publish staged files into targetDir with rollback tracking
+                // Phase 2: Publish staged files (and setupConfigJson if present) into targetDir with rollback tracking
                 Directory.CreateDirectory(stageRollback);
                 int idx = 0;
                 foreach (var (canonRel, stagedFile) in stagedFiles)
@@ -387,15 +429,18 @@ namespace OpenSmash.FriendsCore
             string? expectedSha256,
             string gameDir,
             CancellationToken externalCt = default,
-            string? setupConfigJson = null)
+            string? setupConfigJson = null,
+            string? requireOwnedSlug = null)
         {
             if (!FeedFetcher.IsSafeDownloadUrl(downloadUrl, allowLoopbackHttp: false))
                 throw new InvalidOperationException("Download URL must use HTTPS.");
             if (string.IsNullOrWhiteSpace(gameDir))
                 throw new ArgumentException("Destination directory is required.", nameof(gameDir));
-            string canonicalDir = Path.GetFullPath(gameDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (string.Equals(canonicalDir, Path.GetPathRoot(canonicalDir)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Refused to install directly into drive root.");
+            string fullDir = Path.GetFullPath(gameDir);
+            string? driveRoot = Path.GetPathRoot(fullDir);
+            string canonicalDir = (!string.IsNullOrEmpty(driveRoot) && string.Equals(fullDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), driveRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                ? throw new InvalidOperationException("Refused to install directly into drive root.")
+                : fullDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(externalCt);
             var state = new DownloadProgressInfo
@@ -417,12 +462,13 @@ namespace OpenSmash.FriendsCore
                 ActiveTasks.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(gameId, state));
                 throw new InvalidOperationException($"Another installation is already writing to {canonicalDir}.");
             }
-            DownloadProgress?.Invoke(state);
 
-            string stageDir = Path.Combine(Path.GetTempPath(), "osf-stage-" + Guid.NewGuid().ToString("N")[..10]);
-            string stagedArchive = Path.Combine(stageDir, "update.zip");
+            string? stageDir = null;
             try
             {
+                DownloadProgress?.Invoke(state);
+                stageDir = Path.Combine(Path.GetTempPath(), "osf-stage-" + Guid.NewGuid().ToString("N")[..10]);
+                string stagedArchive = Path.Combine(stageDir, "update.zip");
                 Directory.CreateDirectory(stageDir);
                 using var resp = await SendValidatedDownloadAsync(downloadUrl, cts.Token).ConfigureAwait(false);
 
@@ -473,16 +519,10 @@ namespace OpenSmash.FriendsCore
                 string? backup = await Task.Run(() =>
                 {
                     cts.Token.ThrowIfCancellationRequested();
+                    if (!string.IsNullOrEmpty(requireOwnedSlug) && !IsDestinationOwnedOrEmpty(canonicalDir, requireOwnedSlug))
+                        throw new InvalidOperationException("Destination folder is not empty and does not belong to this game.");
                     string? bk = BackupUserSaves(canonicalDir);
-                    ExtractZipSafe(stagedArchive, canonicalDir, cts.Token);
-                    if (!string.IsNullOrEmpty(setupConfigJson))
-                    {
-                        cts.Token.ThrowIfCancellationRequested();
-                        string cfgPath = Path.Combine(canonicalDir, "osf-setup.json");
-                        if (HasReparsePointUnder(canonicalDir, cfgPath))
-                            throw new InvalidDataException("Refused reparse-point setup config path.");
-                        File.WriteAllText(cfgPath, setupConfigJson);
-                    }
+                    ExtractZipSafe(stagedArchive, canonicalDir, cts.Token, setupConfigJson);
                     return bk;
                 }, cts.Token).ConfigureAwait(false);
 
@@ -510,7 +550,7 @@ namespace OpenSmash.FriendsCore
             {
                 ActiveTasks.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(gameId, state));
                 ActiveByDir.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(canonicalDir, state));
-                try { if (Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
+                try { if (!string.IsNullOrEmpty(stageDir) && Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
             }
         }
     }

@@ -603,6 +603,20 @@ static class GamesTests
                 }, "\"etag-stale\"", "c-stale", expectedUrl: "https://api.github.com/repos/OLD/repo/releases", expectedKind: "github_releases");
                 Check(staleCommitted == 0 && !seedDb.ListCatalog().Any(r => r.SourceId == editSrc.Id),
                     "CatalogDb.CommitFeedSync discards stale results when source URL changed mid-fetch");
+
+                // QA R3 regression checks: strict JSON top-level slug ownership & atomic setup config rollback
+                string ownEmpty = Path.Combine(box, "own-empty"); Directory.CreateDirectory(ownEmpty);
+                string ownForeign = Path.Combine(box, "own-foreign"); Directory.CreateDirectory(ownForeign); File.WriteAllText(Path.Combine(ownForeign, "other.txt"), "x");
+                string ownSpoof = Path.Combine(box, "own-spoof"); Directory.CreateDirectory(ownSpoof); File.WriteAllText(Path.Combine(ownSpoof, "osf-setup.json"), "{\"nested\":{\"slug\":\"my-game\"}}");
+                string ownBroken = Path.Combine(box, "own-broken"); Directory.CreateDirectory(ownBroken); File.WriteAllText(Path.Combine(ownBroken, "osf-setup.json"), "{ not-json \"slug\": \"my-game\"");
+                string ownValid = Path.Combine(box, "own-valid"); Directory.CreateDirectory(ownValid); File.WriteAllText(Path.Combine(ownValid, "osf-setup.json"), "{\"slug\":\"my-game\"}");
+                Check(CatalogSync.IsDestinationOwnedOrEmpty(ownEmpty, "my-game")
+                    && CatalogSync.IsDestinationOwnedOrEmpty(ownValid, "my-game")
+                    && !CatalogSync.IsDestinationOwnedOrEmpty(ownForeign, "my-game")
+                    && !CatalogSync.IsDestinationOwnedOrEmpty(ownSpoof, "my-game")
+                    && !CatalogSync.IsDestinationOwnedOrEmpty(ownBroken, "my-game")
+                    && !CatalogSync.IsDestinationOwnedOrEmpty(Path.GetPathRoot(box)!, "my-game"),
+                    "CatalogSync.IsDestinationOwnedOrEmpty strictly validates top-level JSON slug and rejects drive roots, foreign folders, malformed JSON, and nested spoof slugs");
             }
         }
         finally { try { Directory.Delete(box, true); } catch (IOException) { } }

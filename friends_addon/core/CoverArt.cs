@@ -43,6 +43,7 @@ namespace OpenSmash.FriendsCore
         static readonly ConcurrentDictionary<string, Lazy<Task<string>>> InFlight = new(StringComparer.OrdinalIgnoreCase);
         static readonly object CacheFileLock = new();
         static readonly Dictionary<string, Dictionary<string, NegativeEntry>> NegativeMemory = new(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<(string Path, long Length, long WriteTicks)> InvalidatedFiles = new();
 
         static readonly HttpClient SharedHttp = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
@@ -75,12 +76,13 @@ namespace OpenSmash.FriendsCore
             if (Regex.IsMatch(s, @"^[A-Za-z]:") || s.Contains('\\') || s.Contains('/')) return "";
             s = Regex.Replace(s, @"\.(exe|lnk|xci|nsp|iso|rom|bin)\z", "", RegexOptions.IgnoreCase);
             s = Regex.Replace(s, @"\[[^\]]*\]|\([^)]*\)", " ");
-            // Strip unbracketed Switch/Switch 2 title IDs (16-hex 0100.../0400...) and standalone 8-16 hex IDs / version tokens
+            // Normalize control chars and underscores BEFORE token removal so underscore-delimited IDs/versions are caught cleanly
+            s = new string(s.Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Replace('_', ' ');
+            // Strip unbracketed Switch/Switch 2 title IDs (16-hex 0100.../0400...), standalone 8-16 hex IDs, and version tokens
             s = Regex.Replace(s, @"(?<![0-9A-Fa-f])0[14]00[0-9A-Fa-f]{12}(?![0-9A-Fa-f])", " ");
             s = Regex.Replace(s, @"\b[0-9A-Fa-f]{8,16}\b", " ");
             s = Regex.Replace(s, @"\bv\d+(\.\d+){0,3}\b", " ", RegexOptions.IgnoreCase);
-            s = new string(s.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
-            s = Regex.Replace(s.Replace('_', ' '), @"\s+", " ").Trim(' ', '-', '.', ':');
+            s = Regex.Replace(s, @"\s+", " ").Trim(' ', '-', '.', ':');
             if (s.Length > 100) s = s[..100].Trim();
             // Reject empty, too short, or identifier-only titles with no letters
             if (s.Length < 2 || !Regex.IsMatch(s, @"\p{L}")) return "";
@@ -110,7 +112,7 @@ namespace OpenSmash.FriendsCore
             catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return false; }
         }
 
-        /// <summary>Returns an existing cached auto-cover path for this game title, or "" if not cached locally.</summary>
+        /// <summary>Returns an existing cached auto-cover path for this game title, or "" if not cached locally or invalidated.</summary>
         public static string CachedPath(string friendsFolder, string gameName)
         {
             if (string.IsNullOrWhiteSpace(friendsFolder)) return "";
@@ -120,18 +122,35 @@ namespace OpenSmash.FriendsCore
             foreach (string ext in new[] { ".png", ".jpg" })
             {
                 string p = Path.Combine(dir, key + ext);
-                try { if (File.Exists(p) && new FileInfo(p).Length >= 64) return p; }
+                try
+                {
+                    var fi = new FileInfo(p);
+                    if (!fi.Exists || fi.Length < 64) continue;
+                    string full = fi.FullName.ToLowerInvariant();
+                    lock (CacheFileLock)
+                        if (InvalidatedFiles.Contains((full, fi.Length, fi.LastWriteTimeUtc.Ticks))) continue;
+                    return p;
+                }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
             return "";
         }
 
-        /// <summary>Deletes a corrupt or undecodable auto-cached cover and records bounded backoff so it will not permanently poison the cache.</summary>
+        /// <summary>Invalidates a corrupt or undecodable auto-cached cover (even if deletion fails due to file lock) and records bounded backoff.</summary>
         public static void InvalidateCached(string friendsFolder, string gameName, string badPath, bool backoff = true)
         {
             if (IsAutoCoverPath(friendsFolder, badPath))
             {
-                try { if (File.Exists(badPath)) File.Delete(badPath); }
+                try
+                {
+                    var fi = new FileInfo(badPath);
+                    if (fi.Exists)
+                    {
+                        var stamp = (fi.FullName.ToLowerInvariant(), fi.Length, fi.LastWriteTimeUtc.Ticks);
+                        lock (CacheFileLock) InvalidatedFiles.Add(stamp);
+                        File.Delete(badPath);
+                    }
+                }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
             if (backoff && !string.IsNullOrWhiteSpace(friendsFolder))
@@ -225,7 +244,7 @@ namespace OpenSmash.FriendsCore
         public static void ClearCooldownForTest()
         {
             lock (RateLock) { _nextPaceUtc = DateTime.MinValue; _rateLimitUntilUtc = DateTime.MinValue; }
-            lock (CacheFileLock) NegativeMemory.Clear();
+            lock (CacheFileLock) { NegativeMemory.Clear(); InvalidatedFiles.Clear(); }
             InFlight.Clear();
             RequestTimeout = DefaultTimeout;
         }
@@ -343,26 +362,61 @@ namespace OpenSmash.FriendsCore
             catch (JsonException) { return (result, FetchOutcome.Miss); }
         }
 
+        static List<int> ExtractNumbers(string norm)
+        {
+            var nums = new List<int>();
+            foreach (var tok in norm.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (int.TryParse(tok, out int n) && n is >= 1 and <= 99) nums.Add(n);
+                else if (tok switch { "ii" => 2, "iii" => 3, "iv" => 4, "v" => 5, "vi" => 6, "vii" => 7, "viii" => 8, "ix" => 9, "x" => 10, "xi" => 11, "xii" => 12, _ => 0 } is > 0 and int rn) nums.Add(rn);
+            }
+            return nums;
+        }
+
         public static int ScoreCandidate(string query, string pageTitle, string description, int searchIndex)
         {
             string qNorm = NormalizeForMatch(query);
             string pNorm = NormalizeForMatch(pageTitle);
             if (qNorm.Length == 0 || pNorm.Length == 0) return 0;
 
-            int titleScore = 0;
+            // Reject conflicting sequel/edition numbers (e.g., "Mario Kart 8" vs "Mario Kart 7" or base "Mario Kart")
+            var qNums = ExtractNumbers(qNorm);
+            var pNums = ExtractNumbers(pNorm);
+            if (qNums.Count > 0 && !qNums.SequenceEqual(pNums)) return 0;
+            if (qNums.Count == 0 && pNums.Count > 0 && !pNorm.StartsWith(qNorm + " ", StringComparison.Ordinal)) return 0;
+
+            var qWords = qNorm.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var pWords = pNorm.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var pSet = pWords.ToHashSet(StringComparer.Ordinal);
+            var qDistinct = qWords.Where(w => !StopWords.Contains(w)).ToArray();
+            if (qDistinct.Length == 0) qDistinct = qWords;
+            var pDistinct = pWords.Where(w => !StopWords.Contains(w)).ToArray();
+            if (pDistinct.Length == 0) pDistinct = pWords;
+            int hitAll = qWords.Count(w => pSet.Contains(w));
+            int hitDistinct = qDistinct.Count(w => pSet.Contains(w));
+
+            int titleScore;
             if (pNorm == qNorm) titleScore = 60;
-            else if (pNorm.StartsWith(qNorm + " ", StringComparison.Ordinal) || qNorm.StartsWith(pNorm + " ", StringComparison.Ordinal)) titleScore = 45;
+            else if (pNorm.StartsWith(qNorm + " ", StringComparison.Ordinal))
+            {
+                // Require substantial distinctive-word coverage (e.g. "Mario Kart 8" -> "Mario Kart 8 Deluxe" OK, "Mario" -> "Mario Tennis Fever" rejected)
+                if (hitDistinct == 0 || (qDistinct.Length < 2 && qNorm.Length < 8)) return 0;
+                double precision = (double)hitDistinct / pDistinct.Length;
+                if (precision < 0.5) return 0;
+                titleScore = 45;
+            }
+            else if (qNorm.StartsWith(pNorm + " ", StringComparison.Ordinal))
+            {
+                double recall = (double)hitDistinct / qDistinct.Length;
+                if (hitDistinct == 0 || recall < 0.67) return 0;
+                titleScore = 40;
+            }
             else
             {
-                var qWords = qNorm.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                var pWords = pNorm.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
-                var qDistinct = qWords.Where(w => !StopWords.Contains(w)).ToArray();
-                if (qDistinct.Length == 0) qDistinct = qWords;
-                int hitAll = qWords.Count(w => pWords.Contains(w));
-                int hitDistinct = qDistinct.Count(w => pWords.Contains(w));
                 if (hitDistinct == 0) return 0;   // zero distinctive title overlap: never match by description alone
                 double recall = (double)hitDistinct / qDistinct.Length;
-                if (recall < 0.5) return 0;
+                double precision = (double)hitDistinct / pDistinct.Length;
+                if (recall < 0.5 || precision < 0.5) return 0;
                 titleScore = (int)(45.0 * hitAll / qWords.Length);
             }
             if (titleScore < 25) return 0;
@@ -480,6 +534,14 @@ namespace OpenSmash.FriendsCore
                 return (reply.Body, FetchOutcome.Ok);
             }
             return (null, FetchOutcome.Miss);
+        }
+
+        /// <summary>Internal direct HTTP fetch helper with end-to-end body deadline (also exercised by loopback stalled-body tests).</summary>
+        public static async Task<FetchReply> LiveGetWithDeadlineAsync(Uri uri, int maxBytes, TimeSpan timeout, CancellationToken ct)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(timeout);
+            return await LiveGetAsync(uri, maxBytes, deadline.Token).ConfigureAwait(false);
         }
 
         static async Task<FetchReply> LiveGetAsync(Uri uri, int maxBytes, CancellationToken ct)

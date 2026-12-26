@@ -79,10 +79,19 @@ static class GamesTests
             {
                 Check(!new FriendsView().AutoCovers, "uninitialized FriendsView defaults AutoCovers to false until companion settings arrive");
                 Check(CoverArt.SanitizeTitle(@"C:\Users\markj\Games\Mario Kart 8 (USA) [0100152000022000].nsp") == "Mario Kart 8", "cover title strips paths, brackets, and extensions");
-                Check(CoverArt.SanitizeTitle("Mario Kart 8 0100152000022000.xci") == "Mario Kart 8" && GameLibrary.Clean("Mario Kart 8 0100152000022000") == "Mario Kart 8", "unbracketed Switch title IDs are stripped");
+                Check(CoverArt.SanitizeTitle("Mario Kart 8 0100152000022000.xci") == "Mario Kart 8", "unbracketed Switch title IDs are stripped for network queries");
+                Check(CoverArt.SanitizeTitle("Star_Runner_DEADBEEF_v2") == "Star Runner", "underscore-separated hex IDs and version tokens are stripped");
                 Check(CoverArt.SanitizeTitle(@"C:\Users\markj\Games\Mario Kart 8\") == "Mario Kart 8" && CoverArt.SanitizeTitle("0100152000022000") == "" && CoverArt.SanitizeTitle(@"C:\") == "", "trailing path separators and identifier-only names are handled safely");
+
+                // Persistent library identity must NOT regress for unbracketed or ID-only filenames (R2-H2)
+                var idOnly = GameLibrary.OfFile(@"C:\roms\0100152000022000.xci");
+                var unbrackA = GameLibrary.OfFile(@"C:\roms\Mario Kart 8 0100152000022000.xci");
+                var unbrackB = GameLibrary.OfFile(@"C:\roms\Mario Kart 8 0100152000033000.xci");
+                Check(idOnly != null && idOnly.Id == "switch|0100152000022000" && unbrackA != null && unbrackB != null && unbrackA.Id != unbrackB.Id, "GameLibrary preserves persistent IDs for ID-only and unbracketed filenames");
+
                 Check(CoverArt.ScoreCandidate("Completely Unknown Title", "Some Other Game", "2026 video game", 1) == 0, "unrelated Wikipedia results cannot qualify via description or rank alone");
-                Check(CoverArt.ScoreCandidate("GTA Vice City Stories", "Grand Theft Auto: Vice City Stories", "2006 video game", 1) >= 80, "matching game title scores high");
+                Check(CoverArt.ScoreCandidate("Mario Kart 8", "Mario Kart 7", "2011 video game", 1) == 0 && CoverArt.ScoreCandidate("Mario Kart 8", "Mario Kart", "Video game series", 1) == 0 && CoverArt.ScoreCandidate("Mario", "Mario Tennis Fever", "2026 video game", 1) == 0, "conflicting sequel numbers and weak short prefixes are rejected");
+                Check(CoverArt.ScoreCandidate("GTA Vice City Stories", "Grand Theft Auto: Vice City Stories", "2006 video game", 1) >= 80 && CoverArt.ScoreCandidate("Mario Kart 8", "Mario Kart 8 Deluxe", "2017 video game", 1) >= 70, "matching game titles and editions score high");
                 Check(CoverArt.IsAllowedUri(new Uri("https://en.wikipedia.org/w/api.php")) && CoverArt.IsAllowedUri(new Uri("https://upload.wikimedia.org/wikipedia/en/a/ab/x.jpg")) && CoverArt.IsAllowedUri(new Uri("https://thumb.wikimedia.org/wikipedia/en/thumb/1/1a/MarioTennisFever.webp/330px-MarioTennisFever.webp.png")), "allowlisted Wikimedia HTTPS hosts accepted");
                 Check(!CoverArt.IsAllowedUri(new Uri("http://en.wikipedia.org/w/api.php")) && !CoverArt.IsAllowedUri(new Uri("https://evil.example/cover.png")) && !CoverArt.IsAllowedUri(new Uri("https://en.wikipedia.org:8443/w/api.php")), "HTTP downgrade, unknown hosts, and non-default ports refused");
 
@@ -118,45 +127,83 @@ static class GamesTests
                 Check(!CoverArt.ValidateImage(MakePng(330, 330, false), out _) && !CoverArt.ValidateImage(MakeJpeg(250, 353, false), out _), "truncated PNG and JPEG missing IDAT/IEND or SOS/EOI rejected");
                 Check(!CoverArt.ValidateImage(System.Text.Encoding.UTF8.GetBytes("<html><body>404</body></html>" + new string(' ', 150)), out _) && !CoverArt.ValidateImage(MakePng(8, 8), out _) && !CoverArt.ValidateImage(MakePng(5000, 5000), out _), "HTML, tiny, and oversized images rejected");
 
+                // Real TCP loopback test exercising LiveGetWithDeadlineAsync on a body stalled AFTER 200 OK headers (H3)
+                {
+                    using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+                    listener.Start();
+                    int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+                    using var stopSrv = new CancellationTokenSource();
+                    var srv = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            using var cli = await listener.AcceptTcpClientAsync(stopSrv.Token);
+                            using var ns = cli.GetStream();
+                            var reqBuf = new byte[1024];
+                            _ = await ns.ReadAsync(reqBuf, stopSrv.Token);
+                            var hdrs = System.Text.Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 4096\r\n\r\n");
+                            await ns.WriteAsync(hdrs, stopSrv.Token);
+                            await ns.FlushAsync(stopSrv.Token);
+                            await Task.Delay(5000, stopSrv.Token);   // stall body after headers!
+                        }
+                        catch (Exception) { }
+                    });
+                    var swBody = System.Diagnostics.Stopwatch.StartNew();
+                    bool timedOut = false;
+                    try { CoverArt.LiveGetWithDeadlineAsync(new Uri($"http://127.0.0.1:{port}/stall.png"), CoverArt.MaxImageBytes, TimeSpan.FromMilliseconds(200), CancellationToken.None).GetAwaiter().GetResult(); }
+                    catch (OperationCanceledException) { timedOut = true; }
+                    swBody.Stop();
+                    stopSrv.Cancel();
+                    listener.Stop();
+                    Check(timedOut && swBody.ElapsedMilliseconds < 2500, $"real HTTP response body stalled after 200 OK headers aborts at deadline ({swBody.ElapsedMilliseconds} ms)");
+                }
+
                 var prevTransport = CoverArt.TransportForTest;
                 var prevSkip = CoverArt.SkipPacingForTest;
                 CoverArt.SkipPacingForTest = true;
                 CoverArt.ClearCooldownForTest();
                 string artDir = Path.Combine(box, "artfriends");
                 var seenUris = new List<Uri>();
-                int syncCalls = 0;
+                int overlapCalls = 0;
+                var overlapStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var overlapRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 try
                 {
-                    CoverArt.TransportForTest = (uri, ct) =>
+                    CoverArt.TransportForTest = async (uri, ct) =>
                     {
-                        seenUris.Add(uri);
+                        lock (seenUris) seenUris.Add(uri);
                         string u = uri.AbsoluteUri;
                         if (u.Contains("Mario%20Tennis%20Fever"))
-                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{"1":{"index":1,"title":"Mario Tennis Fever","description":"2026 video game","thumbnail":{"source":"https://upload.wikimedia.org/wikipedia/en/1/1a/MarioTennisFever.webp?utm_source=test"}}}}}""")));
+                            return new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{"1":{"index":1,"title":"Mario Tennis Fever","description":"2026 video game","thumbnail":{"source":"https://upload.wikimedia.org/wikipedia/en/1/1a/MarioTennisFever.webp?utm_source=test"}}}}}"""));
                         if (u.EndsWith("/330px-MarioTennisFever.webp.png"))
-                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodPng));
+                            return new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodPng);
                         if (u.Contains("GTA%20Vice%20City%20Stories"))
-                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{"1":{"index":1,"title":"Grand Theft Auto: Vice City Stories","description":"2006 video game","thumbnail":{"source":"https://upload.wikimedia.org/wikipedia/en/3/3e/GTA_Vice_City_Stories_PSP_boxart.jpg"}}}}}""")));
+                            return new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{"1":{"index":1,"title":"Grand Theft Auto: Vice City Stories","description":"2006 video game","thumbnail":{"source":"https://upload.wikimedia.org/wikipedia/en/3/3e/GTA_Vice_City_Stories_PSP_boxart.jpg"}}}}}"""));
                         if (u.EndsWith("GTA_Vice_City_Stories_PSP_boxart.jpg"))
-                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodJpg));
+                            return new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodJpg);
                         if (u.Contains("Mario%20Kart%208"))
-                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{"1":{"index":1,"title":"Mario Kart 8","description":"2014 video game","thumbnail":{"source":"https://upload.wikimedia.org/wikipedia/en/b/b5/MarioKart8Boxart.jpg"}}}}}""")));
+                            return new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{"1":{"index":1,"title":"Mario Kart 8","description":"2014 video game","thumbnail":{"source":"https://upload.wikimedia.org/wikipedia/en/b/b5/MarioKart8Boxart.jpg"}}}}}"""));
                         if (u.EndsWith("MarioKart8Boxart.jpg"))
-                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodJpg));
+                            return new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodJpg);
                         if (u.Contains("EvilRedirectGame"))
-                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.Redirect, Array.Empty<byte>(), new Uri("https://evil.example/pwn.png")));
+                            return new CoverArt.FetchReply(System.Net.HttpStatusCode.Redirect, Array.Empty<byte>(), new Uri("https://evil.example/pwn.png"));
                         if (u.Contains("OfflineGame"))
                             throw new System.Net.Http.HttpRequestException("offline");
                         if (u.Contains("StalledGame"))
-                            return Task.Delay(5000, ct).ContinueWith(_ => new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodPng), ct);
-                        if (u.Contains("ThrottleTrigger"))
-                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.TooManyRequests, Array.Empty<byte>(), null, TimeSpan.FromSeconds(30)));
-                        if (u.Contains("ConcurrentSyncGame"))
                         {
-                            Interlocked.Increment(ref syncCalls);
-                            return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{}}}""")));
+                            await Task.Delay(5000, ct);
+                            return new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, goodPng);
                         }
-                        return Task.FromResult(new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{}}}""")));
+                        if (u.Contains("ThrottleTrigger"))
+                            return new CoverArt.FetchReply(System.Net.HttpStatusCode.TooManyRequests, Array.Empty<byte>(), null, TimeSpan.FromSeconds(30));
+                        if (u.Contains("OverlapBarrierGame"))
+                        {
+                            Interlocked.Increment(ref overlapCalls);
+                            overlapStarted.TrySetResult();
+                            await overlapRelease.Task;
+                            return new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{}}}"""));
+                        }
+                        return new CoverArt.FetchReply(System.Net.HttpStatusCode.OK, System.Text.Encoding.UTF8.GetBytes("""{"query":{"pages":{}}}"""));
                     };
 
                     string mtf = CoverArt.EnsureAsync(artDir, "Mario Tennis Fever").Result;
@@ -174,29 +221,39 @@ static class GamesTests
                     int afterOffline = seenUris.Count;
                     Check(CoverArt.EnsureAsync(artDir, "OfflineGame").Result == "" && seenUris.Count == afterOffline && CoverArt.RetryAfterUtc(artDir, "OfflineGame") > DateTime.UtcNow, "offline error backoff prevents immediate retry spam");
 
-                    // End-to-end stalled HTTP body deadline test
-                    CoverArt.RequestTimeout = TimeSpan.FromMilliseconds(150);
-                    var swStall = System.Diagnostics.Stopwatch.StartNew();
-                    string stalled = CoverArt.EnsureAsync(artDir, "StalledGame").Result;
-                    swStall.Stop();
-                    CoverArt.RequestTimeout = TimeSpan.FromSeconds(10);
-                    Check(stalled == "" && swStall.ElapsedMilliseconds < 2500, $"stalled HTTP body aborts at deadline ({swStall.ElapsedMilliseconds} ms) without leaking concurrency slots");
+                    // True overlapping concurrent in-flight deduplication via barrier (M6)
+                    var ov1 = CoverArt.EnsureAsync(artDir, "OverlapBarrierGame");
+                    overlapStarted.Task.Wait(2000);
+                    var ov2 = CoverArt.EnsureAsync(artDir, "OverlapBarrierGame");
+                    overlapRelease.TrySetResult();
+                    Task.WaitAll(ov1, ov2);
+                    Check(overlapCalls == 1, "overlapping concurrent calls share a single in-flight request");
 
-                    // Synchronous in-flight deduplication and clean removal
-                    var t1 = CoverArt.EnsureAsync(artDir, "ConcurrentSyncGame");
-                    var t2 = CoverArt.EnsureAsync(artDir, "ConcurrentSyncGame");
-                    Task.WaitAll(t1, t2);
-                    Check(syncCalls == 1, "concurrent/synchronous calls deduplicate cleanly");
-
-                    // Global 429 throttle does not poison unrelated queued titles with 30-min cache.json errors
-                    Check(CoverArt.EnsureAsync(artDir, "ThrottleTrigger").Result == "", "HTTP 429 handled cleanly");
+                    // Real pacing enabled: HTTP 429 cooldown is respected and does not poison unrelated queued titles (M5)
+                    CoverArt.SkipPacingForTest = false;
+                    Check(CoverArt.EnsureAsync(artDir, "ThrottleTrigger").Result == "", "HTTP 429 handled cleanly with pacing enabled");
                     Check(CoverArt.EnsureAsync(artDir, "InnocentQueuedGame").Result == "", "queued title yields during global throttle");
                     CoverArt.ClearCooldownForTest();
+                    CoverArt.SkipPacingForTest = true;
                     Check(CoverArt.RetryAfterUtc(artDir, "InnocentQueuedGame") <= DateTime.UtcNow, "globally throttled title was not written as a 30-min individual error");
 
-                    // Corrupt auto-cache invalidation removes bad file and records backoff
+                    // Corrupt locked/undeletable auto-cache file is still excluded by CachedPath (R2-M1)
+                    using (var lockHold = new FileStream(gta, FileMode.Open, FileAccess.Read, FileShare.None))
+                    {
+                        CoverArt.InvalidateCached(artDir, "GTA Vice City Stories", gta, backoff: false);
+                        Check(File.Exists(gta) && CoverArt.CachedPath(artDir, "GTA Vice City Stories") == "", "locked undeletable corrupt auto-cache file is still excluded from positive cache");
+                    }
+
+                    // Corrupt auto-cache invalidation removes deletable bad file and records backoff
                     CoverArt.InvalidateCached(artDir, "Mario Tennis Fever", mtf, backoff: true);
                     Check(!File.Exists(mtf) && CoverArt.RetryAfterUtc(artDir, "Mario Tennis Fever") > DateTime.UtcNow, "InvalidateCached removes corrupt auto-cache file and records backoff");
+
+                    // Missing custom-cover file: OwnCover matches CoverOf semantics (R2-M5)
+                    string missingOwnId = Of("Moss Island")!.Id;
+                    library.SetCover(missingOwnId, goodPng);
+                    Check(library.OwnCover(missingOwnId), "OwnCover true when custom cover file exists");
+                    foreach (var f in Directory.GetFiles(Path.Combine(mine, "covers"))) File.Delete(f);
+                    Check(!library.OwnCover(missingOwnId), "OwnCover false when custom cover file was deleted on disk");
 
                     // Custom and local art preservation: GameLibrary must never override local or custom covers with covers\auto\
                     string fakeAutoDir = CoverArt.AutoDir(mine); Directory.CreateDirectory(fakeAutoDir);

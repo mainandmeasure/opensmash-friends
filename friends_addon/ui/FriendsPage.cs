@@ -62,7 +62,13 @@ namespace OpenSmash.Launcher
         {
             _h = host; _link = link; _press = Click; _motion = new Beat(host.Window, Moved);
             BufferedGraphicsManager.Current.MaximumBuffer = new Size(3840, 2160);   // (kept from picture to picture, not made anew)
-            Microsoft.Win32.UserPreferenceChangedEventHandler onPref = (_, _) => RefreshMotionPreference();
+            RefreshMotionPreference();
+            Microsoft.Win32.UserPreferenceChangedEventHandler onPref = (_, _) =>
+            {
+                RefreshMotionPreference();
+                try { if (!host.Window.IsDisposed && host.Window.IsHandleCreated) host.Window.BeginInvoke(new Action(() => { if (!host.Window.IsDisposed) _h.Redraw(); })); }
+                catch (InvalidOperationException) { }
+            };
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += onPref;
             host.Window.Disposed += (s, e) =>
             {
@@ -175,10 +181,10 @@ namespace OpenSmash.Launcher
         /// <summary>id: what is under the mouse. False: no name is there</summary>
         public bool Menu(string id, Point screen)
         {
+            if (_spots.FirstOrDefault(p => Marked(p.Id)) is { Id: not null } on && Same(on.Id) == Same(id) && SpotHiddenByScroll(on))
+            { _steer = true; _h.Redraw(); return true; }
             if (id.StartsWith("fr:game:"))
             {
-                if (_spots.FirstOrDefault(p => Marked(p.Id)) is { Id: not null } on && Same(on.Id) == Same(id) && SpotHiddenByScroll(on))
-                { _steer = true; _h.Redraw(); return true; }
                 _card = "game:" + id[(id.IndexOf(':', 8) + 1)..]; Tap("select"); _h.Redraw(); return true;
             }
             var drawn = id.Split(Mark);   // (also on the words at a row's right end)
@@ -367,7 +373,8 @@ namespace OpenSmash.Launcher
                 case "fr:update": _link.Send(new FriendsCommand { Op = "update", Note = _link.View.UpdateTo.Length > 0 ? "now" : "" }); break;
                 case "fr:mods": case "fr:autoupdate": Send(id[3..]); break;
                 case "fr:autocovers":
-                    if (_link.View.AutoCovers) CancelAutoCovers(); else _coverRetryAfter.Clear();
+                    if (_link.View.AutoCovers && !_coverOptOutPending) { _coverOptOutPending = true; CancelAutoCovers(); }
+                    else { _coverOptOutPending = false; _coverRetryAfter.Clear(); }
                     Send(id[3..]);
                     break;
                 case "fr:sadd":   // (one press: Steam has the name, and the address comes by itself or with a code)

@@ -271,7 +271,12 @@ namespace OpenSmash.Launcher
 
         void FriendsChanged()
         {
-            if (_friendsLink == null || _friendsPage == null || !_friendsLink.Connected) { if (_view == "friends") Invalidate(); return; }
+            if (_friendsLink == null || _friendsPage == null || !_friendsLink.Connected)
+            {
+                _friendsPage?.Changed(_view == "friends");
+                if (_view == "friends") Invalidate();
+                return;
+            }
             var v = _friendsLink.View;
             if (v.ShowFriends > _friendsShowTab) { GoView("friends"); FriendsFront(); }
             else if (v.Show > _friendsShow) FriendsFront();

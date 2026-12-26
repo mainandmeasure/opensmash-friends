@@ -186,15 +186,33 @@ static class P
         string afterStart = (string)page.GetType().GetField("_starting", All)!.GetValue(page)!;
         stillField.SetValue(null, null);
         Check(steered && beforeStart == "" && afterStart == "", "offscreen selected item reveals instead of activating invisibly");
-        // Transparent PNG cover keeps card backing (Opaque == false) while solid cover is Opaque == true
-        string transCover = Path.Combine(shots, "trans.png");
+        // Transparent PNG cover (including small localized interior hole) keeps card backing (Opaque == false) while solid cover is Opaque == true
+        string transCover = Path.Combine(shots, "trans.png"), holeCover = Path.Combine(shots, "hole.png");
         using (var tb = new Bitmap(200, 200, PixelFormat.Format32bppArgb)) { using (var tg = Graphics.FromImage(tb)) { tg.Clear(Color.Transparent); tg.FillEllipse(Brushes.Blue, 50, 50, 100, 100); } tb.Save(transCover, ImageFormat.Png); }
+        using (var hb = new Bitmap(192, 192, PixelFormat.Format32bppArgb)) { using (var hg = Graphics.FromImage(hb)) { hg.Clear(Color.Red); hg.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy; hg.FillRectangle(Brushes.Transparent, 97, 97, 12, 12); } hb.Save(holeCover, ImageFormat.Png); }
         var loadCore = page.GetType().GetMethod("LoadCore", All)!;
         var resTrans = loadCore.Invoke(null, new object[] { transCover, 192, true, false })!;
+        var resHole = loadCore.Invoke(null, new object[] { holeCover, 192, true, false })!;
         var resSolid = loadCore.Invoke(null, new object[] { redCover, 192, true, false })!;
         bool transOpaque = (bool)resTrans.GetType().GetField("Item3")!.GetValue(resTrans)!;
+        bool holeOpaque = (bool)resHole.GetType().GetField("Item3")!.GetValue(resHole)!;
         bool solidOpaque = (bool)resSolid.GetType().GetField("Item3")!.GetValue(resSolid)!;
-        Check(!transOpaque && solidOpaque, $"transparent cover retains backing (opaque={transOpaque}) while solid cover uses fast path (opaque={solidOpaque})");
+        Check(!transOpaque && !holeOpaque && solidOpaque, $"transparent and localized-hole covers retain backing (trans={transOpaque}, hole={holeOpaque}) while solid cover uses fast path (solid={solidOpaque})");
+        // Offscreen friend-sheet context action reveals item instead of opening card invisibly (R2-M3)
+        Key(Keys.Escape); Frames(2);
+        var savedFriends = link.View.Friends.ToList();
+        for (int i = 0; i < 8; i++) link.View.Friends.Add(F("Extra" + i, 3));
+        Click("fr:go:messages"); stillField.SetValue(null, true); Frames(2);
+        string firstMsg = Focus();
+        page.GetType().GetField("_slide", All)!.SetValue(page, 600f);
+        page.GetType().GetField("_steer", All)!.SetValue(page, false);
+        Frames(2);
+        Key(Keys.X);
+        string sheetCard = (string)page.GetType().GetField("_card", All)!.GetValue(page)!;
+        bool sheetSteered = (bool)page.GetType().GetField("_steer", All)!.GetValue(page)!;
+        stillField.SetValue(null, null);
+        link.View.Friends = savedFriends;
+        Check(firstMsg.StartsWith("fr:chat") && sheetCard == "" && sheetSteered, "offscreen friend-sheet context action reveals item instead of opening invisible card");
         Key(Keys.Escape); Frames(2); Key(Keys.Up); Frames(2);
         link.View.Friends.Clear(); Look("empty"); Key(Keys.Up); Key(Keys.Up); Frames(2);
         Check(Focus() is "fr:go:add" or "fr:picture", "no friends: adding one is marked");

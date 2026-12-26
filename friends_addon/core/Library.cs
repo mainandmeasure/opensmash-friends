@@ -97,7 +97,7 @@ namespace OpenSmash.FriendsCore
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
             }
         }
-        public bool OwnCover(string id) { lock (_lock) return _kept.Covers.ContainsKey(id); }
+        public bool OwnCover(string id) { lock (_lock) return _kept.Covers.TryGetValue(id, out var own) && System.IO.File.Exists(Path.Combine(_folder, "covers", own)); }
 
         /// <summary>true once for each version that is out: the player hears of it one time</summary>
         public bool FirstToldOf(GameEntry g) { lock (_lock) { if (g.Newer.Length == 0 || _kept.Told.GetValueOrDefault(g.Id) == g.Newer) return false; _kept.Told[g.Id] = g.Newer; Save(); return true; } }
@@ -376,7 +376,6 @@ namespace OpenSmash.FriendsCore
         public static string Clean(string name)
         {
             name = Regex.Replace(name, @"\[[^\]]*\]|\([^)]*\)", " ");
-            name = Regex.Replace(name, @"(?<![0-9A-Fa-f])0[14]00[0-9A-Fa-f]{12}(?![0-9A-Fa-f])", " ");
             name = Regex.Replace(name.Replace('_', ' '), @"\s+", " ").Trim(' ', '-', '.');
             name = Regex.Replace(name, @"\A(.+?), (The|A)\b(.*)\z", "$2 $1$3");
             name = Regex.Replace(name, @" - ", ": ");

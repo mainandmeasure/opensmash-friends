@@ -79,6 +79,8 @@ namespace OpenSmash.Launcher
         readonly Dictionary<string, DateTime> _coverRetryAfter = new(StringComparer.OrdinalIgnoreCase);
         static readonly SemaphoreSlim CoverGate = new(2, 2);
         CancellationTokenSource? _coverCts;
+        int _coverGen;
+        bool _coverOptOutPending;
         bool _lastAutoCovers;
         bool _disposed;
         long _coverTick;
@@ -93,13 +95,21 @@ namespace OpenSmash.Launcher
 
         void CancelAutoCovers()
         {
+            Interlocked.Increment(ref _coverGen);
             var cts = Interlocked.Exchange(ref _coverCts, null);
             if (cts != null) { try { cts.Cancel(); } catch (ObjectDisposedException) { } cts.Dispose(); }
         }
 
         void SyncAutoCoversPreference()
         {
-            bool enabled = _link.Connected && _link.View.State.Length > 0 && _link.View.AutoCovers && !CoverArt.Disabled;
+            if (!_link.Connected)
+            {
+                CancelAutoCovers();
+                _lastAutoCovers = false;
+                return;
+            }
+            if (_link.View.State.Length > 0 && !_link.View.AutoCovers) _coverOptOutPending = false;
+            bool enabled = !_coverOptOutPending && _link.View.State.Length > 0 && _link.View.AutoCovers && !CoverArt.Disabled;
             if (!enabled) CancelAutoCovers();
             else if (!_lastAutoCovers) _coverRetryAfter.Clear();
             _lastAutoCovers = enabled;
@@ -127,23 +137,25 @@ namespace OpenSmash.Launcher
 
         static bool HasTransparentInterior(Bitmap bmp)
         {
-            if (bmp.Width <= 4 || bmp.Height <= 4) return false;
+            int w = bmp.Width, h = bmp.Height;
+            if (w <= 4 || h <= 4) return false;
             if ((bmp.PixelFormat & PixelFormat.Alpha) == 0 && (bmp.PixelFormat & PixelFormat.PAlpha) == 0) return false;
-            const int grid = 12;
-            var data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            int corner = Math.Max(4, (int)MathF.Ceiling(Math.Min(w, h) * .05f));
+            var data = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
             try
             {
                 int stride = Math.Abs(data.Stride);
-                var bytes = new byte[stride * bmp.Height];
+                var bytes = new byte[stride * h];
                 System.Runtime.InteropServices.Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
-                for (int gy = 1; gy < grid - 1; gy++)
+                for (int y = 0; y < h; y++)
                 {
-                    int py = gy * bmp.Height / grid;
-                    int row = py * stride;
-                    for (int gx = 1; gx < grid - 1; gx++)
+                    bool inCornerRow = y < corner || y >= h - corner;
+                    int xStart = inCornerRow ? corner : 0;
+                    int xEnd = inCornerRow ? w - corner : w;
+                    int row = y * stride;
+                    for (int x = xStart; x < xEnd; x++)
                     {
-                        int px = gx * bmp.Width / grid;
-                        if (bytes[row + px * 4 + 3] < 245) return true;
+                        if (bytes[row + x * 4 + 3] < 245) return true;
                     }
                 }
             }
@@ -345,16 +357,19 @@ namespace OpenSmash.Launcher
         {
             SyncAutoCoversPreference();
             if (_disposed || !game.NeedsCover || !_lastAutoCovers) return;
-            string key = game.Id + "|" + game.Name;
+            string canonical = CoverArt.SanitizeTitle(game.Name);
+            if (canonical.Length == 0) { game.NeedsCover = false; return; }
+            string key = game.Id + "|" + canonical;
             DateTime now = DateTime.UtcNow;
             if (_coverRetryAfter.TryGetValue(key, out var waitUntil) && now < waitUntil) return;
             string folder = FriendsPlace.Folder;
-            DateTime coreUntil = CoverArt.RetryAfterUtc(folder, game.Name);
+            DateTime coreUntil = CoverArt.RetryAfterUtc(folder, canonical);
             if (coreUntil > now) { _coverRetryAfter[key] = coreUntil; return; }
             lock (_coverFetching) { if (!_coverFetching.Add(key)) return; }
             _coverCts ??= new CancellationTokenSource();
             var token = _coverCts.Token;
-            string title = game.Name, gameId = game.Id;
+            int gen = Volatile.Read(ref _coverGen);
+            string title = canonical, gameId = game.Id;
             _ = Task.Run(async () =>
             {
                 string found = "";
@@ -362,7 +377,7 @@ namespace OpenSmash.Launcher
                 finally { lock (_coverFetching) _coverFetching.Remove(key); }
                 void Apply()
                 {
-                    if (_disposed) return;
+                    if (_disposed || gen != Volatile.Read(ref _coverGen) || _coverOptOutPending || !_lastAutoCovers) return;
                     if (found.Length == 0)
                     {
                         DateTime next = CoverArt.RetryAfterUtc(folder, title);
@@ -370,7 +385,7 @@ namespace OpenSmash.Launcher
                         return;
                     }
                     _coverRetryAfter.Remove(key);
-                    if (Library.OwnCover(gameId)) return;
+                    if (Library.OwnCover(gameId)) { foreach (var o in _games) if (o.Id == gameId) o.NeedsCover = false; return; }
                     foreach (var o in _games)
                         if (o.Id == gameId && o.NeedsCover) { o.Cover = found; o.NeedsCover = false; }
                     _h.Redraw();

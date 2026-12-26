@@ -617,6 +617,42 @@ static class GamesTests
                     && !CatalogSync.IsDestinationOwnedOrEmpty(ownBroken, "my-game")
                     && !CatalogSync.IsDestinationOwnedOrEmpty(Path.GetPathRoot(box)!, "my-game"),
                     "CatalogSync.IsDestinationOwnedOrEmpty strictly validates top-level JSON slug and rejects drive roots, foreign folders, malformed JSON, and nested spoof slugs");
+
+                // QA R4 regression check (M6): rollback removes newly created empty directories in reverse depth order so H4 ownership still passes
+                string nestedZip = Path.Combine(box, "nested-rollback.zip");
+                using (var z = System.IO.Compression.ZipFile.Open(nestedZip, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    using (var sw = new StreamWriter(z.CreateEntry("sub/nested/app.bin").Open())) sw.Write("payload");
+                }
+                using (var cts = new CancellationTokenSource())
+                {
+                    bool canceled = false;
+                    try
+                    {
+                        CatalogSync.ExtractZipSafe(nestedZip, ownEmpty, cts.Token, "{\"slug\":\"my-game\"}",
+                            rel => { if (rel.Equals("osf-setup.json", StringComparison.OrdinalIgnoreCase)) cts.Cancel(); });
+                    }
+                    catch (OperationCanceledException) { canceled = true; }
+                    Check(canceled
+                        && !File.Exists(Path.Combine(ownEmpty, "sub", "nested", "app.bin"))
+                        && !Directory.Exists(Path.Combine(ownEmpty, "sub"))
+                        && !Directory.EnumerateFileSystemEntries(ownEmpty).Any()
+                        && CatalogSync.IsDestinationOwnedOrEmpty(ownEmpty, "my-game"),
+                        "CatalogSync.ExtractZipSafe rolls back newly created nested directories on cancellation so empty destination stays owned/empty");
+                }
+
+                string newNonExistentDest = Path.Combine(box, "brand-new-dest");
+                bool failedMidPublish = false;
+                try
+                {
+                    CatalogSync.ExtractZipSafe(nestedZip, newNonExistentDest, CancellationToken.None, "{\"slug\":\"my-game\"}",
+                        rel => { if (rel.Equals("osf-setup.json", StringComparison.OrdinalIgnoreCase)) throw new IOException("simulated config write failure"); });
+                }
+                catch (IOException) { failedMidPublish = true; }
+                Check(failedMidPublish
+                    && !Directory.Exists(newNonExistentDest)
+                    && CatalogSync.IsDestinationOwnedOrEmpty(newNonExistentDest, "my-game"),
+                    "CatalogSync.ExtractZipSafe removes newly created target and nested directories on mid-publication IO failure");
             }
         }
         finally { try { Directory.Delete(box, true); } catch (IOException) { } }

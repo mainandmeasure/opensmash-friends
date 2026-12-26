@@ -254,16 +254,51 @@ namespace OpenSmash.FriendsCore
             }
         }
 
+        static string NormalizeDirKey(string path)
+        {
+            string full = Path.GetFullPath(path);
+            string? root = Path.GetPathRoot(full);
+            if (!string.IsNullOrEmpty(root) && string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
+                return full;
+            return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+
+        static void EnsureDirectoryTracked(string dir, List<string> createdDirs, HashSet<string> createdDirSet)
+        {
+            string full = NormalizeDirKey(dir);
+            if (Directory.Exists(full)) return;
+            var missing = new Stack<string>();
+            string? cur = full;
+            while (!string.IsNullOrEmpty(cur) && !Directory.Exists(cur))
+            {
+                missing.Push(cur);
+                string? parent = Path.GetDirectoryName(cur);
+                if (string.IsNullOrEmpty(parent)) break;
+                string normParent = NormalizeDirKey(parent);
+                if (string.Equals(normParent, cur, StringComparison.OrdinalIgnoreCase)) break;
+                cur = normParent;
+            }
+            while (missing.Count > 0)
+            {
+                string toCreate = missing.Pop();
+                if (!Directory.Exists(toCreate))
+                {
+                    Directory.CreateDirectory(toCreate);
+                    if (createdDirSet.Add(toCreate))
+                        createdDirs.Add(toCreate);
+                }
+            }
+        }
+
         /// <summary>
         /// Two-phase safe ZIP extraction: validates and extracts the ENTIRE archive into an isolated staging dir first,
         /// blocks zip-slip traversal, symlinks, reparse points in targetDir, and overwrites of user save/backup paths,
         /// then publishes into targetDir (optionally including osf-setup.json atomically) with rollback on error or cancellation.
         /// </summary>
-        public static void ExtractZipSafe(string archivePath, string targetDir, CancellationToken ct = default, string? setupConfigJson = null)
+        public static void ExtractZipSafe(string archivePath, string targetDir, CancellationToken ct = default, string? setupConfigJson = null, Action<string>? onBeforePublish = null)
         {
             if (Directory.Exists(targetDir) && IsReparsePoint(targetDir))
                 throw new InvalidDataException("Refused reparse-point destination directory: " + targetDir);
-            Directory.CreateDirectory(targetDir);
 
             string stageExtract = Path.Combine(Path.GetTempPath(), "osf-extract-" + Guid.NewGuid().ToString("N")[..10]);
             string stageRollback = Path.Combine(Path.GetTempPath(), "osf-rollback-" + Guid.NewGuid().ToString("N")[..10]);
@@ -271,6 +306,8 @@ namespace OpenSmash.FriendsCore
             var seenCanon = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var replacedBackups = new List<(string DestFile, string BackupFile)>();
             var createdFiles = new List<string>();
+            var createdDirs = new List<string>();
+            var createdDirSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool rollbackFailed = false;
 
             try
@@ -341,12 +378,15 @@ namespace OpenSmash.FriendsCore
 
                 // Phase 2: Publish staged files (and setupConfigJson if present) into targetDir with rollback tracking
                 Directory.CreateDirectory(stageRollback);
+                EnsureDirectoryTracked(targetDir, createdDirs, createdDirSet);
                 int idx = 0;
                 foreach (var (canonRel, stagedFile) in stagedFiles)
                 {
                     ct.ThrowIfCancellationRequested();
+                    onBeforePublish?.Invoke(canonRel);
+                    ct.ThrowIfCancellationRequested();
                     string destPath = Path.GetFullPath(Path.Combine(targetRoot, canonRel));
-                    Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
+                    EnsureDirectoryTracked(Path.GetDirectoryName(destPath)!, createdDirs, createdDirSet);
                     if (File.Exists(destPath))
                     {
                         string rbFile = Path.Combine(stageRollback, $"{idx++}.bak");
@@ -372,6 +412,15 @@ namespace OpenSmash.FriendsCore
                 {
                     var (destFile, backupFile) = replacedBackups[i];
                     try { if (File.Exists(backupFile)) File.Copy(backupFile, destFile, overwrite: true); } catch { rollbackFailed = true; }
+                }
+                foreach (string createdDir in createdDirs.OrderByDescending(d => d.Length))
+                {
+                    try
+                    {
+                        if (Directory.Exists(createdDir) && !IsReparsePoint(createdDir) && !Directory.EnumerateFileSystemEntries(createdDir).Any())
+                            Directory.Delete(createdDir, recursive: false);
+                    }
+                    catch { rollbackFailed = true; }
                 }
                 throw;
             }

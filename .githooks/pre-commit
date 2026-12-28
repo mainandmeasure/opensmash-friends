@@ -1,0 +1,18 @@
+#!/bin/sh
+
+# Fixture-only exceptions cannot suppress the check for launcher changes.
+if ! git diff --cached --quiet -- friends_addon; then
+  if [ "${SKIP_FOUNDATION_CHECK:-0}" = "1" ] &&
+     git diff --cached --quiet -- . ':(exclude)friends_addon/tests/fixtures/'; then
+    echo "foundation check skipped for fixture data"
+    exit 0
+  fi
+  sh tools/check-foundation.sh || exit 1
+fi
+
+# Friends: what everything stands on, looked at before every commit (9 s). Only branches that have the test.
+t="friends_addon/tests/foundation.py"; r="D:/Games/PC Recompilations/Friends_Mods_Test/OpenSmash"
+[ -f "$t" ] && [ -d "$r/OpenSmash.Launcher" ] || exit 0
+git diff --cached --quiet -- friends_addon && exit 0
+said=$(python "$t" "$r" --quick 2>&1) && exit 0
+echo "$said" | grep -v ^PASS; exit 1

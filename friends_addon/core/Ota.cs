@@ -328,6 +328,7 @@ namespace OpenSmash.FriendsCore
             ReadResult();   // (the setup that started this Friends writes it a moment later)
             if (DateTime.UtcNow >= _updateAt) { _ = CheckUpdate(false); return; }
             if (DateTime.UtcNow >= _pushAt && !_peeking) { _ = PeekPushUpdate(); }
+            TickRuntimePatch();
             if (_release is not { } r) return;
             string version = r.Version.ToString();
             bool later = Data.UpdateLater == version && Data.UpdateLaterUntil > DateTime.UtcNow;

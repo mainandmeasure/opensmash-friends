@@ -1,0 +1,8 @@
+{
+  "id": "opensmash-0.6.3-p2p-5f68cb1",
+  "relativeTarget": "build\\ssbu.exe",
+  "baselineSha256": "AB4A36D28C021F9FDF79E1869DA539036417FF250EC6C7ACA31C0CAB0A8D4A26",
+  "patchedSha256": "DBD5341AE9B905F244FA333B63954867300BB28552A3C630C208674D4C046423",
+  "size": 4835328,
+  "url": "https://github.com/mainandmeasure/opensmash-friends/releases/download/opensmash-0.6.3-p2p-5f68cb1/ssbu.exe"
+}

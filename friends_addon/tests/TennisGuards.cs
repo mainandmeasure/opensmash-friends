@@ -49,7 +49,8 @@ static class TennisGuards
         using var self = Process.GetCurrentProcess();
         CheckUpdate(check, root, names, slot, self.ProcessName);
         check(InOrder(program, "if (quit && OurGames.Any()) return 3;", "quit && !OurGames.Any() ?", "if (FriendsPlace.SameRoot(up.View.Root,",
-            "Yes = args.Contains(\"--show\")", "if (!up.View.Free || OurGames.Any()) return 3;", "Silence = true")
+            "Yes = args.Contains(\"--show\")", "return 3;", "if (quit) return first ? 0 : 1;")
+            && !program.Contains("if (!up.View.Free || OurGames.Any())") && InOrder(program, "if (!quit)", "if (!up.Connected) return 1;", "if (FriendsPlace.SameRoot", "return up.SendAsync", "return 3;")
             && InOrder(program, "case \"tell\"", "bool same = FriendsPlace.SameRoot(c.Root, _root);",
                 "if (c.Silence && _engine.CanReplaceCompanion(same, LauncherOpen())) { ExitThread(); return; }",
                 "if (c.Silence || !same)", "if (c.Yes) ShowOnStart", "Free = _engine.CanReplaceCompanion(false, LauncherOpen())"),
@@ -269,9 +270,14 @@ static class TennisGuards
             if ($actions -ne 'close ' -or $waits -ne 1) { throw "old launcher close: $actions / $waits" }
 
             $finish = [scriptblock]::Create($source.Substring($source.LastIndexOf('$show = if ($automatic)')))
+            # Model the existing-window path without calling user32 on a real window.
+            $proc | Add-Member NoteProperty MainWindowHandle ([IntPtr]::new(123))
+            $proc | Add-Member ScriptMethod Refresh {}
+            function Add-Type {}
+            $finish = [scriptblock]::Create($finish.ToString().Replace('[LuminaPlay.ExistingWindow]::ShowWindow($p.MainWindowHandle, 9) | Out-Null', 'Record focus').Replace('[LuminaPlay.ExistingWindow]::SetForegroundWindow($p.MainWindowHandle) | Out-Null', 'Record foreground'))
             $actions = ''; $playing = $false
             & $finish
-            if ($actions -ne 'show ' -or $waits -ne 2) { throw 'late game before activation' }
+            if ($actions -ne 'focus foreground ' -or $waits -ne 2) { throw 'late game before activation' }
             $actions = ''; $open = $false
             & $finish
             if ($actions -ne 'companion launcher ' -or $waits -ne 3) { throw 'game between companion and launcher starts' }
@@ -280,7 +286,7 @@ static class TennisGuards
             if ($actions -ne 'show official ' -or $waits -ne 4) { throw 'standalone window did not wait' }
             $actions = ''; $automatic = $false; $open = $true
             & $finish
-            if ($actions -ne 'show ' -or $waits -ne 4) { throw 'manual opening was deferred' }
+            if ($actions -ne 'focus foreground ' -or $waits -ne 4) { throw 'manual opening was deferred' }
 
             # Ordinary shortcut, from checking an intact but outdated app through activation.
             # Exercise the whole replacement decision, including a game starting after staging.
@@ -313,11 +319,13 @@ static class TennisGuards
             $one | Add-Member ScriptMethod ReleaseMutex {}
             $env:OPENSMASH_FRIENDS_DIR = $root
             $start = [scriptblock]::Create($source.Substring($source.IndexOf('$why = ''''; $lacks = ''''')).Replace('. "$addon\shortcuts.ps1"', ''))
+            $start = [scriptblock]::Create($start.ToString().Replace('[LuminaPlay.ExistingWindow]::ShowWindow($p.MainWindowHandle, 9) | Out-Null', 'Record focus').Replace('[LuminaPlay.ExistingWindow]::SetForegroundWindow($p.MainWindowHandle) | Out-Null', 'Record foreground'))
             foreach ($game in 'ssbu','mkw','mtf-recomp') {
                 foreach ($open in $true,$false) {
                     $actions = ''; $playing = $true
                     & $start
-                    if ($actions -ne 'show ' -or !$playing -or $waits -ne 4) { throw "outdated companion during $game : $actions" }
+                    $expected = if ($open) { 'focus foreground ' } else { 'show ' }
+                    if ($actions -ne $expected -or !$playing -or $waits -ne 4) { throw "outdated companion during $game : $actions" }
                 }
             }
             $late = $true; $actions = ''; $playing = $false

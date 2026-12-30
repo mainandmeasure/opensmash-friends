@@ -36,19 +36,21 @@ namespace OpenSmash.Launcher
             var colors = (Read("theme_accent", "#FF3B30"), Read("theme_background", "#050505"), Read("theme_text", "#F4F4F2"));
             Theme.SetPalette(colors.Item1, colors.Item2, colors.Item3, colors == (Color.FromArgb(255, 255, 59, 48), Color.FromArgb(255, 5, 5, 5), Color.FromArgb(255, 244, 244, 242)));
             Page = new FriendsPage(this, link);
-            Text = "OpenSmash Friends";
+            Text = LauncherBrand.Name;
             Icon = icon;
             FormBorderStyle = FormBorderStyle.None;
             AutoScaleMode = AutoScaleMode.None;
             BackColor = Theme.Bg;
             KeyPreview = true;
             Snapping.For(this, new Size((int)(480 * Theme.MonitorScale(Screen.PrimaryScreen!)), (int)(270 * Theme.MonitorScale(Screen.PrimaryScreen!))));
+            Snapping.Configure(this, null, HasHitAt);
             Room.Take(this);
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Opaque | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             _fade.Tick += (s, e) => Step();
             KeyDown += (s, e) => { _fromPad = false; Page.Key(e); };
             MouseWheel += (s, e) => Page.Wheel(e.Delta);
             Shown += (s, e) => Page.Enter();
+            if (Page.WillPlayStartupIntro()) Opacity = 0;
             _padNav = new PadNav(this, () => _link.View.Playing, k =>
             {
                 _fromPad = true;
@@ -116,23 +118,41 @@ namespace OpenSmash.Launcher
             var g = e.Graphics;
             int W = ClientSize.Width, H = ClientSize.Height;
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.CompositingQuality = CompositingQuality.HighSpeed;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             _hits.Clear();
             Page.Paint(g, W, H);
         }
 
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                // Keep WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX permanently so Windows Aero Snap always works!
+                // Snapping.WndProc returns 0 on WM_NCCALCSIZE so zero Windows titlebar chrome is ever drawn.
+                cp.Style |= 0x00C70000;
+                return cp;
+            }
+        }
+
+        internal bool HasHitAt(Point p) => HitAt(p).Length > 0;
+
         string HitAt(Point p) { for (int i = _hits.Count - 1; i >= 0; i--) if (_hits[i].R.Contains(p)) return _hits[i].Id; return ""; }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            base.OnMouseMove(e);
+            if (Page.IsDraggingBgmVol) return;
             string id = HitAt(e.Location);
             if (id == _hover) return;
             _hover = id;
             Cursor = id.Length > 0 ? Cursors.Hand : Cursors.Default;
-            _fade.Start();
+            Invalidate();
+            if (_hov.Count > 0) _fade.Start();
         }
 
-        protected override void OnMouseLeave(EventArgs e) { _hover = ""; _fade.Start(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = ""; Invalidate(); if (_hov.Count > 0) _fade.Start(); }
 
         [DllImport("user32.dll")] static extern bool ReleaseCapture();
         [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr window, int msg, IntPtr w, IntPtr l);
@@ -147,6 +167,8 @@ namespace OpenSmash.Launcher
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x0231) Page.SetWindowMoving(true);        // WM_ENTERSIZEMOVE — pause Beat while dragging!
+            else if (m.Msg == 0x0232) Page.SetWindowMoving(false);  // WM_EXITSIZEMOVE — resume Beat smoothly!
             if (m.Msg == 0x84)
             {
                 long at = m.LParam;
@@ -157,14 +179,23 @@ namespace OpenSmash.Launcher
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
+            base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
+            if (Page.IsDraggingBgmVol) { _pressed = ""; Invalidate(); return; }
             _pressed = HitAt(e.Location);
-            if (_pressed.Length == 0 && e.Y < 64 * S) { ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0); }   // (moved by its header)
+            if (_pressed.Length == 0 && e.Y < 130 * S)
+            {
+                if (e.Clicks == 2) { Page.ToggleMaximizeAnimated(); return; }
+                ReleaseCapture(); SendMessage(Handle, 0xA1, 2, 0);
+            }   // (moved by its header)
             Invalidate();
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            bool wasDraggingVol = Page.IsDraggingBgmVol;
+            base.OnMouseUp(e);
+            if (wasDraggingVol) { _pressed = ""; Invalidate(); return; }
             if (e.Button == MouseButtons.Right) { Page.Menu(HitAt(e.Location), PointToScreen(e.Location)); return; }
             string id = _pressed;
             _pressed = "";

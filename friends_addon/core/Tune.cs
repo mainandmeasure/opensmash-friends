@@ -383,6 +383,7 @@ namespace OpenSmash.FriendsCore
                     if (Tune.Plan(_tune, graphics) != c.Note) { Message = "That was changed elsewhere just now: look again."; return; }
                     var (did, not) = SetAll(_tune.Where(r => r.Graphics == graphics && !r.Fine && r.Now != r.Best).ToList());
                     Message = not.Length > 0 ? "Not all is set: " + not : did.Count == 0 ? "The best settings were in already." : "The best settings are in. They count from the game's next start.";
+                    if (!graphics && Data.Ports && not.Length == 0) await TestNetwork();
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Message = "Not saved: " + e.Message; }

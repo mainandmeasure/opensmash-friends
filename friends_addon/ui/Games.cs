@@ -21,6 +21,7 @@ namespace OpenSmash.Launcher
         List<GameEntry> _games = new();
         GameLibrary? _library;
         bool _looking;
+        readonly List<GameEntry> _addedDuringScan = new();
         DateTime _looked;
         string _starting = "";
         double _startedAt = -100;
@@ -36,9 +37,74 @@ namespace OpenSmash.Launcher
             string kart = _link.View.KartExe, tennis = _link.View.TennisExe;
             Task.Run(() => library.Look(root, kart, tennis)).ContinueWith(t =>
             {
-                void Take() { _looking = false; _looked = DateTime.UtcNow; if (t.IsCompletedSuccessfully) { _games = t.Result; Newer(_games); } else _note = "Your games could not be read"; _h.Redraw(); }
+                void Take()
+                {
+                    _looking = false;
+                    _looked = DateTime.UtcNow;
+                    if (t.IsCompletedSuccessfully)
+                    {
+                        _games = t.Result;
+                        _genres.Clear(); _libraryAt=0; _nextSteam=default;
+                        foreach (var entry in _addedDuringScan)
+                            MergeDownload(entry);
+                        Newer(_games);
+                    }
+                    else _note = "Your games could not be read";
+                    _addedDuringScan.Clear();
+                    _h.Redraw();
+                }
                 try { if (_h.Window.IsHandleCreated && !_h.Window.IsDisposed) _h.Window.BeginInvoke(new Action(Take)); else _looking = false; } catch (InvalidOperationException) { _looking = false; }
             }, TaskScheduler.Default);
+        }
+
+        readonly Dictionary<string, string> _downloadGames = new();
+        GameEntry MergeDownload(GameEntry game)
+        {
+            var existing = _games.FirstOrDefault(g => g.Id == game.Id || g.File.Equals(game.File, StringComparison.OrdinalIgnoreCase));
+            if (existing == null) { _games.Insert(0, game); return game; }
+            if ((existing.NeedsCover || !File.Exists(existing.Cover)) && !game.NeedsCover && File.Exists(game.Cover))
+            {
+                existing.CatalogCover = game.CatalogCover;
+                existing.Cover = game.Cover;
+                existing.NeedsCover = false;
+            }
+            return existing;
+        }
+
+        async Task RegisterDownload(string folder, string title, string cover, string downloadId)
+        {
+            var library = Library;
+            try
+            {
+                var game = await Task.Run(() => library.ImportDownload(folder, title, cover));
+                if (_disposed) return;
+                if (game == null)
+                {
+                    _note = "Unpacked. No single playable game found. Open the folder or use Add Game.";
+                    return;
+                }
+                var targetGame = MergeDownload(game);
+                if (_looking) _addedDuringScan.Add(game);
+                _downloadGames[downloadId] = targetGame.Id;
+                QueueAutoCover(targetGame);
+                _nextSteam = DateTime.MinValue;
+                if (GameIndex.Live && SteamLibrary.IsAutoSyncEnabled())
+                {
+                    var snap = _games.ToArray();
+                    string steamRes;
+                    try { steamRes = await Task.Run(() => SteamLibrary.Sync(snap)); }
+                    catch (Exception) { steamRes = "Steam sync unavailable"; }
+                    _steamStatus = steamRes;
+                    _note = $"{targetGame.Name} is ready in Library · {steamRes}.";
+                }
+                else
+                {
+                    _note = targetGame.Name + " is ready in Library.";
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            { _note = "Unpacked. Could not add to Library. " + e.Message; }
+            finally { if (!_disposed) _h.Redraw(); }
         }
 
         KartMod? _kartMod;
@@ -70,7 +136,7 @@ namespace OpenSmash.Launcher
             public Color Accent;
             public long Used;
         }
-        const int MaxCovers = 96;
+        const int MaxCovers = 144;
         const int MaxAccents = 256;
         readonly Dictionary<(string File, int Px), CoverSlot> _covers = new();
         readonly Dictionary<string, Color> _coverAccents = new(StringComparer.OrdinalIgnoreCase);
@@ -127,7 +193,7 @@ namespace OpenSmash.Launcher
             _coverRetryAfter.Clear();
         }
 
-        internal static int CoverBucket(float size) => size <= 192 ? 192 : size <= 320 ? 320 : 480;
+        internal static int CoverBucket(float size) => size <= 192 ? 192 : size <= 320 ? 320 : size <= 480 ? 480 : size <= 640 ? 640 : 896;
 
         static (Color Top, Color Bottom) FallbackTint(string name)
         {
@@ -215,7 +281,7 @@ namespace OpenSmash.Launcher
         {
             if (_screen == "catalog" && _catalogRows.Count > 0)
             {
-                CatalogReleaseRow? rel = _setupRelease;
+                CatalogReleaseRow? rel = _card.StartsWith("setup:") ? _setupRelease : null;
                 if (rel == null && _focus.StartsWith("fr:catopen:") && long.TryParse(_focus.AsSpan(11), out long cid))
                     rel = _catalogRows.FirstOrDefault(r => r.Id == cid);
                 if (rel != null)
@@ -246,6 +312,10 @@ namespace OpenSmash.Launcher
 
         static ((Bitmap? Image, bool Icon) Result, Color Accent, bool Opaque, bool Missing) LoadCore(string file, int px, bool rounded = true, bool computeAccent = true)
         {
+            // Negative cache buckets are catalog posters, kept separate from square library tiles.
+            bool poster = px < 0;
+            px = Math.Abs(px);
+            int height = poster ? (int)Math.Round(px * 1.5) : px;
             try
             {
                 if (!File.Exists(file)) return ((null, false), default, false, true);
@@ -260,19 +330,19 @@ namespace OpenSmash.Launcher
                 {
                     bool opaque = !icon && !HasTransparentInterior(whole);
                     // (the middle of it, in the tile's square; a small icon stays as it is)
-                    var made = new Bitmap(px, px, PixelFormat.Format32bppPArgb);
+                    var made = new Bitmap(px, height, PixelFormat.Format32bppPArgb);
                     using (var g = Graphics.FromImage(made))
                     {
                         g.SmoothingMode = SmoothingMode.AntiAlias;
                         g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                         if (rounded && !icon)
                         {
-                            using var clip = Pill(0, 0, px, px, Math.Max(4f, px * .045f));
+                            using var clip = Pill(0, 0, px, height, Math.Max(4f, px * .045f));
                             g.SetClip(clip);
                         }
-                        float by = icon ? Math.Min((float)px / whole.Width, (float)px / whole.Height) : Math.Max((float)px / whole.Width, (float)px / whole.Height), w = whole.Width * by, h = whole.Height * by;
+                        float by = icon ? Math.Min((float)px / whole.Width, (float)height / whole.Height) : Math.Max((float)px / whole.Width, (float)height / whole.Height), w = whole.Width * by, h = whole.Height * by;
                         using var how = new ImageAttributes(); how.SetWrapMode(WrapMode.TileFlipXY);
-                        g.DrawImage(whole, Rectangle.Round(new RectangleF((px - w) / 2, icon ? (px - h) / 2 : Math.Min(0, (px - h) * .35f), w, h)), 0, 0, whole.Width, whole.Height, GraphicsUnit.Pixel, how);
+                        g.DrawImage(whole, Rectangle.Round(new RectangleF((px - w) / 2, icon ? (height - h) / 2 : Math.Min(0, (height - h) * .35f), w, h)), 0, 0, whole.Width, whole.Height, GraphicsUnit.Pixel, how);
                     }
                     Color accent = computeAccent ? ExtractCoverAccent(made) : default;
                     return ((made, icon), accent, opaque, false);
@@ -283,9 +353,10 @@ namespace OpenSmash.Launcher
 
         void EvictOldCovers()
         {
-            if (_covers.Count >= MaxCovers)
+            int limit = Math.Max(48, _pcProfile.MaxCoverCache);
+            if (_covers.Count >= limit)
             {
-                int drop = Math.Max(16, _covers.Count - MaxCovers + 16);
+                int drop = Math.Max(16, _covers.Count - limit + 16);
                 foreach (var old in _covers.OrderBy(kv => kv.Value.Used).Take(drop).ToList())
                 {
                     old.Value.Image?.Dispose();
@@ -365,19 +436,43 @@ namespace OpenSmash.Launcher
             return slot is { Image: not null, Opaque: true } && _h.Alpha >= .995f;
         }
 
+        // Windows Imaging Component handles WebP on systems with its codec installed.
+        internal static byte[]? DecodeWebP(byte[] data)
+        {
+            try {
+                using var input = new MemoryStream(data);
+                var frameType=Type.GetType("System.Windows.Media.Imaging.BitmapFrame, PresentationCore");
+                var encoderType=Type.GetType("System.Windows.Media.Imaging.PngBitmapEncoder, PresentationCore");
+                if(frameType==null||encoderType==null)return null;
+                object? frame=frameType.GetMethod("Create",new[]{typeof(Stream)})?.Invoke(null,new object[]{input});
+                if(frame==null)return null;
+                foreach(var dim in new[]{"PixelWidth","PixelHeight"})
+                    if((int)frameType.GetProperty(dim)!.GetValue(frame)! is <32 or >4096)return null;
+                var encoder=Activator.CreateInstance(encoderType);
+                var frames=(System.Collections.IList)encoderType.GetProperty("Frames")!.GetValue(encoder)!;
+                frames.Add(frame);
+                using var output=new MemoryStream();
+                encoderType.GetMethod("Save",new[]{typeof(Stream)})!.Invoke(encoder,new object[]{output});
+                return output.ToArray();
+            } catch(Exception) { return null; }
+        }
+
         void QueueAutoCover(GameEntry game)
         {
             SyncAutoCoversPreference();
             if (_disposed || !game.NeedsCover || !_lastAutoCovers) return;
             string canonical = CoverArt.SanitizeTitle(game.Name);
             if (canonical.Length == 0) { game.NeedsCover = false; return; }
+            bool poster=game.Id.StartsWith("cat|",StringComparison.Ordinal);
+            string cacheName=CoverArt.PosterKey(canonical);
             string key = game.Id + "|" + canonical;
             DateTime now = DateTime.UtcNow;
             if (_coverRetryAfter.TryGetValue(key, out var waitUntil) && now < waitUntil) return;
             string folder = FriendsPlace.Folder;
-            DateTime coreUntil = CoverArt.RetryAfterUtc(folder, canonical);
+            DateTime coreUntil = CoverArt.RetryAfterUtc(folder, cacheName);
             if (coreUntil > now) { _coverRetryAfter[key] = coreUntil; return; }
-            lock (_coverFetching) { if (!_coverFetching.Add(key)) return; }
+            lock (_coverFetching) { if ((poster && _coverFetching.Count >= 10 && _setupGame != game) || !_coverFetching.Add(key)) return; }
+            string? feed=poster ? _posterUrls.GetValueOrDefault(game.Id) : null;
             _coverCts ??= new CancellationTokenSource();
             var token = _coverCts.Token;
             int gen = Volatile.Read(ref _coverGen);
@@ -385,31 +480,32 @@ namespace OpenSmash.Launcher
             _ = Task.Run(async () =>
             {
                 string found = "";
-                try { found = await CoverArt.EnsureAsync(folder, title, token).ConfigureAwait(false); }
+                try { found = await CoverArt.EnsurePosterAsync(folder,title,feed,token,DecodeWebP).ConfigureAwait(false); }
                 finally { lock (_coverFetching) _coverFetching.Remove(key); }
                 void Apply()
                 {
                     if (_disposed || gen != Volatile.Read(ref _coverGen) || _coverOptOutPending || !_lastAutoCovers) return;
+                    if (poster && _setupGame==game) { _setupInfo=CoverArt.ReadInfo(folder,title); _h.Redraw(); }
                     if (found.Length == 0)
                     {
-                        DateTime next = CoverArt.RetryAfterUtc(folder, title);
+                        DateTime next = CoverArt.RetryAfterUtc(folder, cacheName);
                         _coverRetryAfter[key] = next > DateTime.UtcNow ? next : DateTime.UtcNow.AddMinutes(5);
                         return;
                     }
                     _coverRetryAfter.Remove(key);
+                    if(CoverArt.ReadInfo(folder,title) is {Title.Length:>0} meta && CoverArt.TitleKey(meta.Title)==CoverArt.TitleKey(game.Name)) game.Name=meta.Title;
+                    _genres.Remove(game.Id);
+                    if (poster)
+                    {
+                        if(game.NeedsCover){game.Cover=found;game.NeedsCover=false;}
+                        _h.Redraw();
+                        return;
+                    }
                     if (Library.OwnCover(gameId)) { foreach (var o in _games) if (o.Id == gameId) o.NeedsCover = false; return; }
                     string normTitle = FeedFetcher.NormalizeTitleKey(title);
                     foreach (var o in _games)
                         if ((o.Id == gameId || FeedFetcher.NormalizeTitleKey(o.Name) == normTitle) && o.NeedsCover) { o.Cover = found; o.NeedsCover = false; }
-                    foreach (var c in _catalogCovers.Values)
-                        if ((c.Id == gameId || FeedFetcher.NormalizeTitleKey(c.Name) == normTitle) && c.NeedsCover) { c.Cover = found; c.NeedsCover = false; }
-                    if (gameId.StartsWith("cat|") && long.TryParse(gameId.AsSpan(4), out long relId))
-                    {
-                        var row = _catalogRows.FirstOrDefault(r => r.Id == relId);
-                        if (row != null) row.CoverUrl = found;
-                        _ = Task.Run(() => { try { TryGetCatalogStore()?.UpdateCoverPath(relId, found); } catch { } });
-                    }
-                    else if (normTitle.Length > 0)
+                    if (normTitle.Length > 0)
                     {
                         _ = Task.Run(() => { try { TryGetCatalogStore()?.UpdateCoverPathByTitleKey(normTitle, found); } catch { } });
                     }
@@ -420,10 +516,14 @@ namespace OpenSmash.Launcher
             });
         }
 
-        void Cover(Graphics g, GameEntry game, float x, float y, float size, float round)
+        CoverSlot? PrepareCover(GameEntry game, float size, bool poster = false)
         {
             if (game.NeedsCover) QueueAutoCover(game);
-            int px = CoverBucket(size);
+            // For posters on a steady window, quantize to exact rendered pixel width (multiple of 2) so DrawImageUnscaled hits 100% in 4K!
+            int targetPx = poster && !_windowMoving && !_shrinkingIntro
+                ? Math.Clamp(((int)MathF.Round(size) + 1) & ~1, 64, 896)
+                : CoverBucket(size);
+            int px = poster ? -targetPx : targetPx;
             CoverSlot? slot = null;
             if (game.Cover.Length > 0)
             {
@@ -434,7 +534,7 @@ namespace OpenSmash.Launcher
                 else
                 {
                     // Reuse another cached bucket immediately while the target bucket decodes (no blank flash on resize/GameCard).
-                    slot = FindAnyCover(game.Cover);
+                    slot = poster ? _covers.FirstOrDefault(kv=>kv.Key.Px<0 && kv.Key.File==game.Cover && kv.Value.Image!=null).Value : FindAnyCover(game.Cover);
                     if (slot != null) slot.Used = ++_coverTick;
                     bool start;
                     lock (_loading) start = !_disposed && _loading.Add((game.Cover, px));
@@ -457,6 +557,12 @@ namespace OpenSmash.Launcher
                                 {
                                     DropCoverEntries(file);
                                     CoverArt.InvalidateCached(FriendsPlace.Folder, gameName, file, backoff: !loaded.Missing);
+                                    foreach (var cached in _catalogCovers.Values)
+                                        if (string.Equals(cached.Cover, file, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            cached.Cover = "";
+                                            cached.NeedsCover = CoverArt.SanitizeTitle(cached.Name).Length > 0;
+                                        }
                                     if (!Library.OwnCover(gameId))
                                     {
                                         foreach (var o in _games)
@@ -486,10 +592,20 @@ namespace OpenSmash.Launcher
                     }
                 }
             }
+            return slot;
+        }
+
+        void Cover(Graphics g, GameEntry game, float x, float y, float size, float round)
+        {
+            var slot = PrepareCover(game, size);
             var img = slot?.Image;
             bool isIcon = slot?.Icon ?? false;
             bool isOpaque = slot?.Opaque ?? false;
-            float seen = Sway("cover:" + game.Id, img != null ? 1 : 0, 0, 120, 22);
+            // Offscreen springs are discarded. Start a returning catalog tile at full opacity on a cache hit.
+            float initial = img != null && game.Id.StartsWith("cat|", StringComparison.Ordinal) ? 1 : 0;
+            float seen = game.Id.StartsWith("cat|", StringComparison.Ordinal)
+                ? Sway("cover:" + game.Id, img != null ? 1 : 0, initial, 380, 34)
+                : Sway("cover:" + game.Id, img != null ? 1 : 0, initial, 120, 22);
             float alpha = _h.Alpha * Math.Clamp(seen, 0, 1);
             // Fast path: pre-rounded opaque full-bleed cover avoids per-frame GraphicsPath clip & ImageAttributes allocation.
             if (img != null && isOpaque && alpha >= .995f)
@@ -510,6 +626,20 @@ namespace OpenSmash.Launcher
                 using (var b = new LinearGradientBrush(new RectangleF(x, y - 1, size, size + 2), _h.A(cTop), _h.A(cBot), LinearGradientMode.Vertical)) g.FillPath(b, shape);
                 if (img == null)
                 {
+                    if (game.Id.StartsWith("cat|", StringComparison.Ordinal) && size > 100 * _u)
+                    {
+                        var saved = g.Save();
+                        g.SetClip(shape, CombineMode.Intersect);
+                        using var wash = new SolidBrush(_h.A(Color.FromArgb(30, Color.White)));
+                        using var rim = new Pen(_h.A(Color.FromArgb(60, Color.White)), Math.Max(1, size * .009f));
+                        g.FillEllipse(wash, x - size * .33f, y + size * .40f, size, size);
+                        g.DrawEllipse(rim, x + size * .43f, y - size * .31f, size, size);
+                        g.DrawEllipse(rim, x + size * .49f, y - size * .25f, size * .88f, size * .88f);
+                        Glyph(g, "play", x + size * .5f, y + size * .35f, size * .13f, Color.White);
+                        Words(g, game.Name, size / _u * .095f, Color.White, x + size * .07f, y + size * .49f, size * .86f, size * .20f, 1, true);
+                        g.Restore(saved);
+                        return;
+                    }
                     float ty = y + size * .5f, line = size * .15f;
                     int lines = Math.Min(4, (int)Math.Ceiling(FriendWords.Width(g, game.Name, F(size / _u * .115f)) / (size * .8f)));
                     ty -= line * lines / 2;
@@ -532,6 +662,43 @@ namespace OpenSmash.Launcher
         // ---- the screen
 
         static string KindOf(GameEntry g) => g.Kind switch { "Recomp" => "On this PC", "Switch" => "Switch", "Switch 2" => "Switch 2", _ => "Added by you" };
+        static bool IsFriendsMultiplayerCompatible(GameEntry g)
+        {
+            if (g == null) return false;
+            string id = (g.Id ?? "").ToLowerInvariant();
+            string name = (g.Name ?? "").ToLowerInvariant();
+            string file = Path.GetFileName(g.File ?? "").ToLowerInvariant();
+            return id == "smash" || id == "mkw" || id == "mtf"
+                || name.Contains("smash") || name.Contains("mario kart") || name.Contains("mario tennis")
+                || file.Contains("opensmash") || file == "mkw.exe" || file == "mtf.exe";
+        }
+
+        void DrawFriendsCompatBadge(Graphics g, GameEntry game, float x, float y, float size)
+        {
+            if (!IsFriendsMultiplayerCompatible(game) || size < 90 * _u) return;
+            bool wide = size >= 220 * _u;
+            string label = wide ? "Friends Multiplayer" : "Friends MP";
+            float padX = 9 * _u, padY = 4.5f * _u, dotR = 3.6f * _u;
+            var font = _h.FB(Math.Max(10.5f, (wide ? 12.5f : 11.5f) * _u), true);
+            var ts = g.MeasureString(label, font);
+            float bw = Math.Min(size - 16 * _u, ts.Width + padX * 2 + dotR * 2 + 7 * _u);
+            float bh = ts.Height + padY * 2;
+            float bx = x + 9 * _u, by = y + 9 * _u;
+            using var pill = Pill(bx, by, bw, bh, bh / 2f);
+            using var fill = new SolidBrush(Color.FromArgb(214, 14, 22, 38));
+            using var border = new Pen(Color.FromArgb(195, 94, 219, 231), Math.Max(1f, 1.3f * _u));
+            g.FillPath(fill, pill);
+            g.DrawPath(border, pill);
+            float dx = bx + padX + dotR, dy = by + bh / 2f;
+            using var glow = new SolidBrush(Color.FromArgb(85, 94, 219, 231));
+            using var dot = new SolidBrush(Color.FromArgb(255, 94, 235, 225));
+            g.FillEllipse(glow, dx - dotR * 1.7f, dy - dotR * 1.7f, dotR * 3.4f, dotR * 3.4f);
+            g.FillEllipse(dot, dx - dotR, dy - dotR, dotR * 2f, dotR * 2f);
+            using var ink = new SolidBrush(Color.FromArgb(245, 236, 248, 255));
+            using var fmt = new StringFormat { Alignment = StringAlignment.Near, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            g.DrawString(label, font, ink, new RectangleF(dx + dotR + 5 * _u, by, bw - (padX + dotR * 2 + 9 * _u), bh), fmt);
+        }
+
         static string Ago(DateTime at)
         {
             var d = DateTime.UtcNow - at.ToUniversalTime();
@@ -547,10 +714,13 @@ namespace OpenSmash.Launcher
                 if (!_looking) RoundRow(g, 440);
                 return;
             }
-            const int across = 5;
-            const float big = 300, small = 262, gap = 26, left = 82;
-            var recent = _games.Where(o => o.Played != default).Take(4).ToList();
-            float room = 674, at = 0;
+            float toolbar=Expanded?72:0;
+            var shown=FilteredGames();
+            if(Expanded) LibraryBar(g,shown.Count);
+            int across = Expanded?7:5;
+            float big = Expanded?238:300, small = Expanded?186:262, gap = 26, left = 82;
+            var recent = shown.Where(o => o.Played != default).Take(4).ToList();
+            float room = 674+_extra-toolbar, at = 0;
             var places = new List<(string Id, string Kind, GameEntry? Game, float X, float Y, float Size, string Head)>();
             if (recent.Count > 0)
             {
@@ -561,53 +731,53 @@ namespace OpenSmash.Launcher
             }
             else at = 10;
             float step = (1436f - small) / (across - 1);
-            for (int i = 0; i < _games.Count; i++) places.Add(("fr:game:play:" + _games[i].Id, "game", _games[i], left + i % across * step, at + i / across * (small + 92), small, ""));
-            at += ((_games.Count + across - 1) / across) * (small + 92) + 10;
+            for (int i = 0; i < shown.Count; i++) places.Add(("fr:game:play:" + shown[i].Id, "game", shown[i], left + i % across * step, at + i / across * (small + 92), small, ""));
+            at += ((shown.Count + across - 1) / across) * (small + 92) + 10;
             float buttons = at; at += 190;
             float most = Math.Max(0, at - room);
             foreach (var p in places) if (p.Kind == "game" && Marked(p.Id) && _steer) { if (p.Y - 62 < _slide) _slide = p.Y - 62; else if (p.Y + p.Size + 84 > _slide + room) _slide = p.Y + p.Size + 84 - room; }
             if (_steer && _focus is "fr:gameadd" or "fr:gamemore" or "fr:gamescan") _slide = most;
             _steer = false;
             _slide = Math.Clamp(_slide, 0, most);
-            float slide = Sway("slide", _slide, _slide, 240, 30);
-            var clipRect = new RectangleF(0, Y(140), _w, Y(826) - Y(140));
+            float slide = Sway("slide", _slide, _slide, 460, 42);
+            var clipRect = new RectangleF(0, Y(140+toolbar), _w, Y(826+_extra) - Y(140+toolbar));
             if (_card.Length == 0) _markerClip = clipRect;
             var keep = g.Save();
             g.SetClip(clipRect, CombineMode.Intersect);
             int n = 0;
             foreach (var p in places.OrderBy(p => p.Id.Length > 0 && Marked(p.Id) ? 1 : 0))
             {
-                float x = X(p.X), y = Y(150 + p.Y - slide);
-                if (p.Kind == "head") { if (y + 54 * _u > Y(140) && y < Y(830)) Words(g, p.Head, 32, Look.Ink, x, y + 4 * _u, 600 * _u, 50 * _u, 0); continue; }
+                float x = X(p.X), y = Y(150 + toolbar + p.Y - slide);
+                if (p.Kind == "head") { if (y + 54 * _u > Y(140+toolbar) && y < Y(830+_extra)) Words(g, p.Head, 32, Look.Ink, x, y + 4 * _u, 600 * _u, 50 * _u, 0); continue; }
                 float size = p.Size * _u;
-                bool seen = y + size + 80 * _u > Y(140) && y < Y(830);
+                bool seen = y + size + 80 * _u > Y(140+toolbar) && y < Y(830+_extra);
                 if (seen)
                 {
                     bool mark = Marked(p.Id) && _card.Length == 0;
-                    float by = Size(p.Id, n++, .03f), hop = _starting == p.Game!.Id ? Hop() : 0;
-                    Scaled(g, x, y, size, size, by, () => { Lifted(g, x, y - hop, size, size, 12 * _u, mark ? .8f : 0, !HasOpaqueCover(p.Game!, size)); Cover(g, p.Game!, x, y - hop, size, 12 * _u); DrawLibraryProgressOverlay(g, p.Game!, x, y - hop, size, 12 * _u); });
-                    Words(g, p.Game!.Name, 23, mark ? Look.Blue : Look.Ink, x - 6 * _u, y + size + 12 * _u, size + 12 * _u, 32 * _u);
-                    Words(g, p.Id.StartsWith("fr:game:last") ? Ago(p.Game.Played) : p.Game.Newer.Length > 0 ? "Update is out" : KindOf(p.Game), 19, p.Game.Newer.Length > 0 && !p.Id.StartsWith("fr:game:last") ? Look.Green : Look.Soft, x, y + size + 43 * _u, size, 26 * _u);
-                    float a = Math.Max(y, Y(140)), b = Math.Min(y + size, Y(826));
+                    float by = Size(p.Id, n++, .03f), hop = _starting == p.Game!.Id ? Hop() : FloatLift(p.Id);
+                    Scaled(g, x, y, size, size, by, () => { Lifted(g, x, y - hop, size, size, 12 * _u, mark ? .8f : 0, !HasOpaqueCover(p.Game!, size)); Cover(g, p.Game!, x, y - hop, size, 12 * _u); DrawLibraryProgressOverlay(g, p.Game!, x, y - hop, size, 12 * _u); DrawFriendsCompatBadge(g, p.Game!, x, y - hop, size); });
+                    Words(g, p.Game!.Name, 23, mark ? Look.Blue : Look.Ink, x - 6 * _u, y - hop + size + 12 * _u, size + 12 * _u, 32 * _u);
+                    Words(g, p.Id.StartsWith("fr:game:last") ? Ago(p.Game.Played) : p.Game.Newer.Length > 0 ? "Update is out" : KindOf(p.Game), 19, p.Game.Newer.Length > 0 && !p.Id.StartsWith("fr:game:last") ? Look.Green : Look.Soft, x, y - hop + size + 43 * _u, size, 26 * _u);
+                    float a = Math.Max(y, Y(140+toolbar)), b = Math.Min(y + size, Y(826+_extra));
                     if (b > a) _h.AddHit(p.Id, x, a, size, b - a);
                 }
                 _rounds[p.Id] = 12 * _u;
                 _spots.Add(new(p.Id, new RectangleF(x, y, size, size)));
             }
-            RoundRow(g, 150 + buttons - slide, true);
+            RoundRow(g, 150 + toolbar + buttons - slide, true);
             g.Restore(keep);
             _spots.Sort((a, b) => a.R.Y != b.R.Y ? a.R.Y.CompareTo(b.R.Y) : a.R.X.CompareTo(b.R.X));
         }
 
         void RoundRow(Graphics g, float top, bool clip = false)
         {
-            var all = new[] { ("fr:gameadd", "add", "Add a Game", Look.Red), ("fr:gamemore", "down", "Get More", Look.Green), ("fr:gamescan", "clock", _looking ? "Looking..." : "Look Again", Look.Blue) };
+            var all = new[] { ("fr:gameadd", "add", "Add a Game", Look.Red), ("fr:gamemore", "down", "Get More", Look.Green), ("fr:gamefilter", "star", "Collections", Look.Green), ("fr:gamescan", "clock", _looking ? "Looking..." : "Look Again", Look.Blue) };
             float d = 92 * _u, y = Y(top);
-            bool seen = !clip || (y + d + 50 * _u > Y(140) && y < Y(830));
+            bool seen = !clip || (y + d + 50 * _u > Y(Expanded?212:140) && y < Y(830+_extra));
             for (int i = 0; i < all.Length; i++)
             {
                 var (id, sign, name, ink) = all[i];
-                float cx = X(800 + (i - 1) * 210), x = cx - d / 2;
+                float cx = X(800 + (i - 1.5f) * 210), x = cx - d / 2;
                 if (seen)
                 {
                     Scaled(g, x, y, d, d, Size(id, i, .08f), () => { Lifted(g, x, y, d, d, d / 2, Marked(id) ? .5f : 0); Glyph(g, sign, cx, y + d / 2, 46 * _u, ink); });
@@ -616,7 +786,7 @@ namespace OpenSmash.Launcher
                 _rounds[id] = d / 2;
                 if (clip)
                 {
-                    float a = Math.Max(y, Y(140)), b = Math.Min(y + d, Y(826));
+                    float a = Math.Max(y, Y(Expanded?212:140)), b = Math.Min(y + d, Y(826+_extra));
                     if (b > a) _h.AddHit(id, x, a, d, b - a);
                     _spots.Add(new(id, new RectangleF(x, y, d, d)));
                 }
@@ -637,17 +807,20 @@ namespace OpenSmash.Launcher
             float dark = Math.Clamp(Sway("dim", 1, 0, 200, 28), 0, 1);
             using (var b = new SolidBrush(_h.A(Color.FromArgb((int)(118 * dark), 0, 0, 0)))) g.FillRectangle(b, 0, 0, _w, _hh);
             _spots.Clear();
-            _h.AddHit("fr:leave", 0, _h.HeaderPx * _h.S, _w, _hh);
+            _h.AddHit("fr:backdrop", 0, _h.HeaderPx * _h.S, _w, _hh);
             var acts = new List<(string Id, string Name)> { ("fr:game:play:" + game.Id, "Play"), ("fr:gamecover:" + game.Id, "Change Cover") };
             if (game.Newer.Length > 0 && game.Id != "smash") acts.Insert(1, ("fr:gamenew:" + game.Id, "Get Version " + game.Newer.TrimStart('v')));
             if (Library.OwnCover(game.Id)) acts.Add(("fr:gameback:" + game.Id, "Original Cover"));
             if (game.Kind.StartsWith("Switch")) acts.Add(("fr:gameemu:" + game.Id, game.Emulator.Length > 0 ? "Emulator: " + Path.GetFileNameWithoutExtension(game.Emulator) : "Choose the Emulator"));
+            acts.Add(("fr:gamefolder:"+game.Id,"Manage folders"));
             if (game.FilesLost) acts = new() { ("fr:gamefiles:" + game.Id, "Choose Folder"), ("fr:leave", "Not Now") };
             if (game.Id != "smash" && !game.FilesLost) acts.Add(("fr:gamehide:" + game.Id, "Remove From List"));
-            const float w = 600, line = 74;
+            const float w = 600, line = 60;
             float h = 372 + acts.Count * line + 24, x = X(500), y = Y(Math.Max(16, 415 - h / 2)), pop = Sway("pop", 1, .72f, 420, 21);
             var keep = g.Save();
-            g.TranslateTransform(X(800), y + h * _u / 2); g.ScaleTransform(pop, pop); g.TranslateTransform(-X(800), -y - h * _u / 2);
+            _h.AddHit("fr:panel",x,y,w*_u,h*_u);
+            // Use a short vertical entrance with the same geometry for paint and hit testing.
+            y += (1-pop)*48*_u;
             Lifted(g, x, y, w * _u, h * _u, 22 * _u, 1);
             Cover(g, game, X(690), y + (28 - 3 * _breath) * _u, 220 * _u, 12 * _u);
             Words(g, game.Name, 34, Look.Ink, x + 24 * _u, y + 262 * _u, (w - 48) * _u, 48 * _u);
@@ -668,11 +841,14 @@ namespace OpenSmash.Launcher
 
         void GameClick(string id)
         {
+            if (id=="fr:gamenextfeature"){_featured++; _h.Redraw(); return;}
+            if(id is "fr:gamefiltertop" or "fr:gameaddtop" or "fr:gamescantop") id=id[..^3];
+            if (id == "fr:gamefilter") { Collections(null); return; }
             if (id == "fr:gamescan") { _coverRetryAfter.Clear(); LookForGames(true); return; }
             if (id == "fr:gamemore") { _screen = "catalog"; _slide = 0; if (!_catalogLoaded) ReloadCatalogFromSqlite(); return; }
             if (id == "fr:gameadd")
             {
-                using var ask = new OpenFileDialog { Title = "Add a game", Filter = "Games|*.exe;*.lnk;*.xci;*.nsp", DereferenceLinks = false };
+                using var ask = new OpenFileDialog { Title = "Add a game", Filter = "Games|*.exe;*.lnk;*.xci;*.nsp;*.nes;*.smc;*.sfc;*.gb;*.gbc;*.sms;*.pce", DereferenceLinks = false };
                 if (ask.ShowDialog(_h.Window) != DialogResult.OK) return;
                 if (Library.Add(ask.FileName).Length == 0) _note = "That file is an update or extra, not a game";
                 LookForGames(true);
@@ -680,6 +856,7 @@ namespace OpenSmash.Launcher
             }
             string key = id[(id.IndexOf(':', id.StartsWith("fr:game:") ? 8 : 3) + 1)..];
             if (_games.FirstOrDefault(o => o.Id == key) is not { } game) return;
+            if (id.StartsWith("fr:gamefolder:")) { Collections(game); return; }
             if (id.StartsWith("fr:game:")) PlayGame(game);
             else if (id.StartsWith("fr:gamecard:")) _card = "game:" + key;
             else if (id.StartsWith("fr:gamecover:"))
@@ -756,6 +933,7 @@ namespace OpenSmash.Launcher
 
         void PlayGame(GameEntry game)
         {
+            if(game.Id.StartsWith("classic|")){ClassicSetup(0,game);return;}
             (_starting, _startedAt, _card) = (game.Id, _clock.Elapsed.TotalSeconds, "");
             if (game.Id == "smash") { Library.WasPlayed(game.Id); _h.PlaySmash(); }
             else

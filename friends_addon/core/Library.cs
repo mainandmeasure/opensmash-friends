@@ -17,6 +17,7 @@ namespace OpenSmash.FriendsCore
     {
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
+        [System.Text.Json.Serialization.JsonIgnore] public uint SteamId { get; set; }
         public string Kind { get; set; } = "";      // "Recomp", "Switch", "Switch 2" or "PC"
         public string File { get; set; } = "";      // the program, or the game file for an emulator
         public string Folder { get; set; } = "";
@@ -24,6 +25,7 @@ namespace OpenSmash.FriendsCore
         public Dictionary<string, string> Env { get; set; } = new();
         public string Emulator { get; set; } = "";  // the program that opens File
         public string Cover { get; set; } = "";     // a picture on this PC, a program whose icon it is, or ""
+        public string CatalogCover { get; set; } = "";
         public string Repo { get; set; } = "";      // owner/name on GitHub, where its versions are
         public bool Own { get; set; }               // added by hand
         [System.Text.Json.Serialization.JsonIgnore] public string Newer { get; set; } = "";   // the version that is out, when this one is older
@@ -113,6 +115,7 @@ namespace OpenSmash.FriendsCore
         {
             string end = Path.GetExtension(file).ToLowerInvariant();
             var game = end is ".exe" or ".lnk" ? new GameEntry { Id = "own|" + file.ToLowerInvariant(), Name = Clean(Path.GetFileNameWithoutExtension(file)), Kind = "PC", File = file, Folder = Path.GetDirectoryName(file) ?? "", Cover = file }
+                : Classics.SystemOf(file) is {Length:>0} system ? new GameEntry { Id="classic|"+file.ToLowerInvariant(),Name=Path.GetFileNameWithoutExtension(file),Kind=system,File=file,Folder=Path.GetDirectoryName(file)??"" }
                 : OfFile(file);
             if (game == null) return "";
             lock (_lock)
@@ -124,6 +127,91 @@ namespace OpenSmash.FriendsCore
                 Save();
             }
             return game.Id;
+        }
+
+        // Only inspect the completed download. Do not execute its setup, shortcuts, scripts or launch metadata.
+        public GameEntry? ImportDownload(string folder, string title, string cover = "")
+        {
+            if (!Directory.Exists(folder) || (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) return null;
+            var files = Directory.EnumerateFiles(folder, "*", new EnumerationOptions {
+                RecurseSubdirectories = true, MaxRecursionDepth = 12, IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System
+            });
+            var candidates = new List<(GameEntry Game, int Score)>();
+            foreach (string file in files)
+            {
+                string ext = Path.GetExtension(file).ToLowerInvariant();
+                if (ext is not (".nsp" or ".xci" or ".exe")) continue;
+                string relative = Path.GetRelativePath(folder, file);
+                if (Regex.IsMatch(relative, @"(?:^|[\\/])(?:_?redist[^\\/]*|prereqs?|installer|support|tools|extras|dlc|updates?|__macosx|_commonredist|directx|vcredist|crack|uninstall)(?:[\\/]|$)", RegexOptions.IgnoreCase)) continue;
+                if (ext != ".exe")
+                {
+                    if (OfFile(file) is { } rom) candidates.Add((rom, 90));
+                    continue;
+                }
+                string stem = Path.GetFileNameWithoutExtension(file);
+                if (Regex.IsMatch(stem, @"setup|install|unins|updat|patch|redist|prereq|crash|reporter|unpack|config|helper|benchmark|server|dxsetup|vcredist|anticheat|unrealcef|vc_redist|bootstrap|opensmash|repair|diagnostic|dotnet|webview|^verify|^check", RegexOptions.IgnoreCase)) continue;
+                using var f = File.OpenRead(file);
+                if (f.Length < 64 || f.ReadByte() != 'M' || f.ReadByte() != 'Z') continue;
+                f.Position = 60;
+                using var reader = new BinaryReader(f);
+                int pe = reader.ReadInt32();
+                if (pe < 64 || pe > f.Length - 24) continue;
+                f.Position = pe;
+                if (reader.ReadUInt32() != 0x4550) continue;
+                f.Position = pe + 22;
+                if ((reader.ReadUInt16() & 0x2002) != 2) continue;
+                var known = Known.FirstOrDefault(k => k.Exe.Equals(Path.GetFileName(file), StringComparison.OrdinalIgnoreCase));
+                string name = known.Name ?? Clean(stem);
+                bool recomp = known.Name != null;
+                var entry = new GameEntry {
+                    Id = recomp ? "recomp|" + name.ToLowerInvariant() : "own|" + file.ToLowerInvariant(),
+                    File = file, Folder = Path.GetDirectoryName(file)!, Kind = recomp ? "Recomp" : "PC",
+                    Name = name, Repo = known.Repo ?? ""
+                };
+                int score = recomp ? 100 : Plain(stem) == Plain(title) ? 80 :
+                    stem.EndsWith("-Win64-Shipping", StringComparison.OrdinalIgnoreCase) ? 60 : 10;
+                candidates.Add((entry, score));
+            }
+            if (candidates.Count == 0) return null;
+            var best = candidates.OrderByDescending(x => x.Score).ToList();
+            if (best.Count > 1 && best[0].Score == best[1].Score) return null;
+            var game = best[0].Game;
+            if (game.Kind != "Recomp" && !string.IsNullOrWhiteSpace(title)) game.Name = GameIndex.Title(title);
+            game.Own = true;
+            if (File.Exists(cover) && Path.GetExtension(cover).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp")
+                game.CatalogCover = cover;
+            lock (_lock)
+            {
+                var previous = _kept.Own.FirstOrDefault(o => o.Id == game.Id || o.File.Equals(game.File, StringComparison.OrdinalIgnoreCase));
+                if (previous != null && File.Exists(previous.File))
+                {
+                    if (!File.Exists(previous.CatalogCover) && game.CatalogCover.Length > 0)
+                    {
+                        var oldCover = previous.CatalogCover;
+                        previous.CatalogCover = game.CatalogCover;
+                        if (!Save())
+                        {
+                            previous.CatalogCover = oldCover;
+                            throw new IOException("The downloaded cover could not be saved to the library.");
+                        }
+                    }
+                    previous.Cover = CoverOf(previous, new List<string>(), localOnly: true);
+                    return previous;
+                }
+                if (_kept.Hidden.Contains(game.Id)) return null;
+                if (previous != null) _kept.Own.Remove(previous);
+                game.Emulator = _kept.Emulators.GetValueOrDefault(game.Kind, "");
+                _kept.Own.Add(game);
+                if (!Save())
+                {
+                    _kept.Own.Remove(game);
+                    if (previous != null) _kept.Own.Add(previous);
+                    throw new IOException("The game was unpacked, but the library could not be saved.");
+                }
+            }
+            game.Cover = CoverOf(game, new List<string>(), localOnly: true);
+            return game;
         }
 
         // ---- the look around
@@ -190,16 +278,25 @@ namespace OpenSmash.FriendsCore
             }
             lock (_lock)
             {
-                foreach (var own in _kept.Own) if (!all.Any(g => g.Id == own.Id) && (System.IO.File.Exists(own.File) || Directory.Exists(own.File))) all.Add(own);
+                foreach (var own in _kept.Own) if (!all.Any(g => g.Id == own.Id || g.File.Equals(own.File, StringComparison.OrdinalIgnoreCase)) && (System.IO.File.Exists(own.File) || Directory.Exists(own.File))) all.Add(own);
                 all.RemoveAll(g => _kept.Hidden.Contains(g.Id));
                 foreach (var g in all)
                 {
                     if (g.Kind.StartsWith("Switch") && g.Emulator.Length == 0) g.Emulator = programs.GetValueOrDefault(g.Kind, "");
                     if (g.Emulator.Length > 0 && !System.IO.File.Exists(g.Emulator)) g.Emulator = "";
-                    g.Played = _kept.Played.GetValueOrDefault(g.Id);
                 }
             }
-            foreach (var g in all) g.Cover = CoverOf(g, set.Select(e => e.Folder).ToList());
+            if (GameIndex.Live) GameIndex.Discover(all);
+            lock (_lock) {
+                all.RemoveAll(g => _kept.Hidden.Contains(g.Id));
+                foreach(var g in all) g.Played=_kept.Played.GetValueOrDefault(g.Id);
+            }
+            foreach (var g in all)
+            {
+                if (g.SteamId == 0) g.Name = GameIndex.Title(g.Name);
+                if (CoverArt.ReadInfo(_folder,g.Name) is {Title.Length:>0} info && CoverArt.TitleKey(info.Title)==CoverArt.TitleKey(g.Name)) g.Name=info.Title;
+                g.Cover = CoverOf(g, set.Select(e => e.Folder).ToList());
+            }
             return all.OrderByDescending(g => g.Played).ThenBy(g => g.Id == "smash" ? 0 : g.Kind == "Recomp" ? 1 : g.Kind == "PC" ? 3 : 2).ThenBy(g => g.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
@@ -385,22 +482,23 @@ namespace OpenSmash.FriendsCore
 
         // The picture: the player's own, else one that is on this PC already: beside the game, in a folder Artwork, as the emulator kept
         // it, the unpacked game's own icon, a locally cached auto-fetched cover, or the program's icon (marking NeedsCover for async lookup).
-        string CoverOf(GameEntry g, List<string> emulators)
+        string CoverOf(GameEntry g, List<string> emulators, bool localOnly = false)
         {
             g.NeedsCover = false;
             lock (_lock) if (_kept.Covers.TryGetValue(g.Id, out var own) && System.IO.File.Exists(Path.Combine(_folder, "covers", own))) return Path.Combine(_folder, "covers", own);
+            if (g.SteamId!=0 && System.IO.File.Exists(g.Cover)) return g.Cover;
             try
             {
                 if ((g.Env.TryGetValue("title", out var title) ? title : g.Id == "smash" ? "01006A800016E000" : null) is { } known)
                     foreach (string data in emulators)
                         foreach (string end in new[] { ".jpeg", ".jpg", ".png" })
                             if (System.IO.File.Exists(Path.Combine(data, "cache", "game_list", known + end))) return Path.Combine(data, "cache", "game_list", known + end);
-                foreach (string place in new[] { g.Folder, Path.Combine(g.Folder, "Artwork"), Path.Combine(Path.GetDirectoryName(g.Folder) ?? g.Folder, "Artwork") }.Concat(_arts.Select(a => Path.Combine(a, "Artwork"))))
+                foreach (string place in new[] { g.Folder, Path.Combine(g.Folder, "Artwork"), Path.Combine(Path.GetDirectoryName(g.Folder) ?? g.Folder, "Artwork") }.Concat(localOnly ? Array.Empty<string>() : _arts.Select(a => Path.Combine(a, "Artwork"))))
                 {
                     if (!Directory.Exists(place)) continue;
                     var pictures = Directory.EnumerateFiles(place).Take(3000).Where(f => Path.GetExtension(f).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg").ToList();
                     string plain = Plain(g.Name);
-                    var mine = pictures.Where(f => Plain(Path.GetFileNameWithoutExtension(f)).StartsWith(plain)).OrderBy(f => f.Contains("cover", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(f => f.Length).FirstOrDefault()
+                    var mine = pictures.Where(f => Plain(Path.GetFileNameWithoutExtension(f)) == plain).OrderBy(f => f.Contains("cover", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(f => f.Length).FirstOrDefault()
                         ?? (g.Kind == "Recomp" || g.Own ? pictures.FirstOrDefault(f => Path.GetFileNameWithoutExtension(f).ToLowerInvariant() is "cover" or "boxart" or "library_600x900" or "portrait") : null);
                     if (mine != null) return mine;
                 }
@@ -414,6 +512,8 @@ namespace OpenSmash.FriendsCore
             // Preserve dedicated local .ico covers (such as Smash-Ultimate.ico) without fetching online.
             if (g.Cover.Length > 0 && Path.GetExtension(g.Cover).Equals(".ico", StringComparison.OrdinalIgnoreCase) && System.IO.File.Exists(g.Cover)) return g.Cover;
             // Offline-ready local cache of previously fetched official box art (replaces generic steam-art placeholders like MKW's checkered flag).
+            if (g.Own && File.Exists(g.CatalogCover)) return g.CatalogCover;
+            if (CoverArt.CachedPath(_folder, CoverArt.PosterKey(g.Name)) is { Length: > 0 } poster) return poster;
             if (CoverArt.CachedPath(_folder, g.Name) is { Length: > 0 } cached) return cached;
             g.NeedsCover = CoverArt.SanitizeTitle(g.Name).Length > 0;
             if (g.Kind.StartsWith("Switch")) return "";
@@ -452,6 +552,8 @@ namespace OpenSmash.FriendsCore
         /// <summary>starts it; "" when that went well, else what to tell the player. Smash is the launcher's own to start</summary>
         public string Start(GameEntry g)
         {
+            if (SteamLibrary.Play(g)) { WasPlayed(g.Id); return ""; }
+            if (g.SteamId != 0) return "Steam could not start this game";
             var how = new ProcessStartInfo { WorkingDirectory = g.Folder, UseShellExecute = false };
             if (g.Kind.StartsWith("Switch"))
             {

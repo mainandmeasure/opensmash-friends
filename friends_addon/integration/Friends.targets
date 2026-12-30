@@ -3,6 +3,12 @@
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'OpenSmash.Launcher'">
     <Compile Include="$(FriendsAddon)\ui\*.cs" LinkBase="Friends" />
     <Compile Include="$(FriendsAddon)\integration\*.cs" LinkBase="Friends" />
+    <EmbeddedResource Include="$(FriendsAddon)\ui\Assets\LuminaPlay-Intro.wav" LogicalName="LuminaPlay.intro.wav" />
+    <None Include="$(FriendsAddon)\ui\Assets\lumina_intro_audio.m4a" Link="Assets\lumina_intro_audio.m4a" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(FriendsAddon)\ui\Assets\lumina_intro_audio.m4a')" />
+    <None Include="$(FriendsAddon)\ui\Assets\lumina_intro_bg.mp4" Link="Assets\lumina_intro_bg.mp4" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(FriendsAddon)\ui\Assets\lumina_intro_bg.mp4')" />
+    <None Include="$(FriendsAddon)\ui\Assets\bgm_theme_2.mp3" Link="Assets\bgm_theme_2.mp3" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(FriendsAddon)\ui\Assets\bgm_theme_2.mp3')" />
+    <None Include="$(FriendsAddon)\ui\Assets\bgm_theme_3.mp3" Link="Assets\bgm_theme_3.mp3" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(FriendsAddon)\ui\Assets\bgm_theme_3.mp3')" />
+    <None Include="$(FriendsAddon)\ui\Assets\bgm_theme_4.mp3" Link="Assets\bgm_theme_4.mp3" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(FriendsAddon)\ui\Assets\bgm_theme_4.mp3')" />
     <Reference Include="$(FriendsCoreDll)" />
   </ItemGroup>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'OpenSmash.Launcher'">

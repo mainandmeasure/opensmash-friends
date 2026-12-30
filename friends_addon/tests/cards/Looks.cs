@@ -51,6 +51,166 @@ static class Looks
             "Lines" => new List<(string, string)> { ("Alex", "one more? 😂"), ("", "you got lucky") }, "Mute" => (bool?)true, _ => null,
         };
     }
+
+    public static int LibraryReview(Assembly app,string folder)
+    {
+        Directory.CreateDirectory(folder);
+        TapsQuiet(app);
+        app.GetType("OpenSmash.Launcher.FriendsPage", true)!.GetField("StillForTest", All)!.SetValue(null, true);
+        var link = new Told { View = View(3) };
+        using var window = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.FriendsWindow", true)!, link, folder, SystemIcons.Application, (Action)(() => { }))!;
+        window.ClientSize = new Size(1280, 720);
+        window.Show(); Application.DoEvents();
+        var page = window.GetType().GetProperty("Page")!.GetValue(window)!;
+        void Save(string name)
+        {
+            using var bmp = new Bitmap(window.ClientSize.Width, window.ClientSize.Height);
+            using (var graphics = Graphics.FromImage(bmp)) Call(window, "OnPaint", new PaintEventArgs(graphics, window.ClientRectangle));
+            bmp.Save(Path.Combine(folder, name), ImageFormat.Png);
+        }
+        window.MaximumSize=Size.Empty;
+        for(int i=0;i<200 && !(bool)Get(page,"_catalogLoaded")!;i++){Application.DoEvents();Thread.Sleep(20);}
+        var titles=new[]{"Portal 2","Hades","Stardew Valley","Celeste","Hollow Knight","Terraria","Slay the Spire"};
+        var games=titles.Select((name,i)=>new GameEntry{Id="example"+i,Name=name,Kind="PC",Played=i==0?DateTime.UtcNow:default,
+            Cover=CoverArt.CachedPath(FriendsPlace.Folder,CoverArt.PosterKey(name))}).ToList();
+        Set(page,"_games",games);
+        Set(page,"_folders",new Dictionary<string,HashSet<string>>{{"Couch",new(){"example0"}}});
+        Set(page,"_collection","Folder / Couch");
+        if(((List<GameEntry>)Call(page,"FilteredGames")!).Single().Id!="example0")return 2;
+        Set(page,"_collection","All games");
+        var rows=games.Select((game,i)=>{
+            var row=new CatalogReleaseRow{Id=i+1,Title=game.Name,TitleKey=FeedFetcher.NormalizeTitleKey(game.Name)};
+            foreach(var (key,value) in new[]{("DisplayTitle",game.Name),("DisplayKey",row.TitleKey),("CardId","fr:catopen:"+row.Id),("PlatformLabel","PC")})
+                row.GetType().GetProperty(key)!.SetValue(row,value);
+            return row;
+        }).ToList();
+        ((System.Collections.IDictionary)Get(page,"_catalogCovers")!).Clear();Set(page,"_catalogRows",rows);Set(page,"_catalogLoaded",true);
+        foreach(var size in new[]{new Size(1280,720),new Size(1920,2100),new Size(1920,1080)})
+        foreach(var screen in new[]{"","games","catalog"}){
+            window.ClientSize=size; Set(page,"_screen",screen);
+            using(var draft=new Bitmap(size.Width,size.Height))
+            using(var g=Graphics.FromImage(draft)) Call(window,"OnPaint",new PaintEventArgs(g,window.ClientRectangle));
+            for(int n=0;n<12;n++){Application.DoEvents(); Thread.Sleep(15);}
+            Save($"{size.Width}-{size.Height}-{screen}.png");
+            Console.WriteLine($"{screen} {window.ClientSize} extra {Get(page,"_extra")}");
+        }
+        if(Environment.GetEnvironmentVariable("CHECK_CLIP")=="1"){
+            if(GameIndex.Live || string.IsNullOrEmpty(Environment.GetEnvironmentVariable("OPENSMASH_CATALOG_DIR")))return 3;
+            page.GetType().GetField("StillForTest",All)!.SetValue(null,false);
+            Set(page,"_introDone",true);Set(page,"_lastAutoCovers",true);
+            link.View.AutoCovers=true;
+            Call(page,"SyncPointerImmediate",new Point(175,390));
+            Console.WriteLine($"hover {Get(page,"_hovered")} active {Form.ActiveForm==window}");
+            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            System.Diagnostics.Trace.Listeners.Add(new System.Diagnostics.ConsoleTraceListener());
+            Call(page,"HoverPreview");
+            void Pump(int ms){var t=System.Diagnostics.Stopwatch.StartNew();while(t.ElapsedMilliseconds<ms){Application.DoEvents();Thread.Sleep(12);}}
+            for(int attempt=0;attempt<16 && Get(page,"_clip")==null;attempt++){Pump(500);SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());Call(page,"HoverPreview");}
+            Pump(1900);
+            var clip=Get(page,"_clip");
+            if(clip==null){Console.WriteLine($"Preview unavailable {Get(page,"_candidate")} hovered {Get(page,"_hovered")} pointer {Get(page,"_pointerActive")} cover {Get(page,"_lastAutoCovers")}");return 4;}
+            var web=clip.GetType().GetProperty("CoreWebView2")!.GetValue(clip)!;
+            var state=(Task<string>)Call(web,"ExecuteScriptAsync","JSON.stringify([document.querySelector('video').currentTime,document.querySelector('video').muted,document.querySelector('video').paused,document.querySelector('video').volume])")!;
+            Pump(500);
+            Console.WriteLine($"Muted {web.GetType().GetProperty("IsMuted")!.GetValue(web)} video {state.Result}");
+            var result=System.Text.Json.JsonSerializer.Deserialize<string>(state.Result)!;
+            using var video=System.Text.Json.JsonDocument.Parse(result);
+            if((bool)web.GetType().GetProperty("IsMuted")!.GetValue(web)! || video.RootElement[0].GetDouble()<=0 ||
+                video.RootElement[3].GetDouble()!=.5 || video.RootElement[1].GetBoolean() || video.RootElement[2].GetBoolean())return 6;
+            Call(page,"ExpandClip"); Pump(180);
+            if(!(bool)Get(page,"_clipFull")!)return 7;
+            Call(page,"ExpandClip");
+            Call(page,"SyncPointerImmediate",new Point(0,0));
+            if(Get(page,"_clip")!=null)return 5;
+            Console.WriteLine("Clip released");
+            Call(page,"Click","fr:catopen:1");Pump(500);
+            if((string)Get(page,"_screen")!="details")return 8;
+            Save("details.png");Call(page,"Leave");
+            if((string)Get(page,"_screen")!="catalog")return 9;
+        }
+        return 0;
+    }
+
+    public static int Splash(Assembly app, string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var logo = app.GetType("OpenSmash.Launcher.LogoArtwork", true)!;
+        foreach (int option in new[] { 1, 2, 3 })
+        {
+            using var preview = new Bitmap(1400, 500);
+            using (var graphics = Graphics.FromImage(preview))
+            {
+                graphics.Clear(Color.FromArgb(22, 23, 39));
+                logo.GetMethod("Draw", All)!.Invoke(null, new object[] { graphics, new RectangleF(100, 85, 1200, 320), option, 1f });
+            }
+            preview.Save(Path.Combine(folder, $"logo-option-{option}.png"), ImageFormat.Png);
+        }
+        using (var icon = new FileStream(Path.Combine(folder, "LuminaPlay.ico"), FileMode.Create, FileAccess.Write))
+        using (var writer = new BinaryWriter(icon))
+        {
+            int[] sizes = { 16, 32, 48, 256 };
+            var images = new List<byte[]>();
+            foreach (int size in sizes)
+            {
+                using var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+                using (var graphics = Graphics.FromImage(bmp))
+                {
+                    graphics.Clear(Color.Transparent);
+                    graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    using var back = new SolidBrush(Color.FromArgb(22, 23, 39));
+                    graphics.FillEllipse(back, 0, 0, size - 1, size - 1);
+                    logo.GetMethod("DrawEmblem", All)!.Invoke(null, new object[] { graphics, new RectangleF(size * .07f, size * .07f, size * .86f, size * .86f), 1f });
+                }
+                using var bytes = new MemoryStream();
+                bmp.Save(bytes, ImageFormat.Png);
+                images.Add(bytes.ToArray());
+            }
+            writer.Write((ushort)0); writer.Write((ushort)1); writer.Write((ushort)sizes.Length);
+            int offset = 6 + 16 * sizes.Length;
+            for (int i = 0; i < sizes.Length; i++)
+            {
+                writer.Write((byte)(sizes[i] == 256 ? 0 : sizes[i]));
+                writer.Write((byte)(sizes[i] == 256 ? 0 : sizes[i]));
+                writer.Write((byte)0); writer.Write((byte)0);
+                writer.Write((ushort)1); writer.Write((ushort)32);
+                writer.Write((uint)images[i].Length); writer.Write((uint)offset);
+                offset += images[i].Length;
+            }
+            foreach (var bytes in images) writer.Write(bytes);
+        }
+        TapsQuiet(app);
+        app.GetType("OpenSmash.Launcher.FriendsPage", true)!.GetField("StillForTest", All)!.SetValue(null, false);
+        var link = new Told { View = View(0) };
+        using var window = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.FriendsWindow", true)!, link, folder, SystemIcons.Application, (Action)(() => { }))!;
+        window.ClientSize = new Size(1280, 720);
+        window.Show(); Application.DoEvents();
+        var page = window.GetType().GetProperty("Page")!.GetValue(window)!;
+        void Save(string name)
+        {
+            using var bmp = new Bitmap(window.ClientSize.Width, window.ClientSize.Height);
+            using (var graphics = Graphics.FromImage(bmp)) Call(window, "OnPaint", new PaintEventArgs(graphics, window.ClientRectangle));
+            bmp.Save(Path.Combine(folder, name), ImageFormat.Png);
+        }
+        string frames = Path.Combine(folder, "frames");
+        Directory.CreateDirectory(frames);
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        for (int frame = 0; frame < 68; frame++)
+        {
+            int target = frame * 1000 / 15;
+            while (started.ElapsedMilliseconds < target) Thread.Sleep(2);
+            Application.DoEvents();
+            Save(Path.Combine("frames", $"frame-{frame:000}.png"));
+            if (frame == 10) Save("entrance.png");
+            if (frame == 27) Save("startup.png");
+            if (frame == 55) Save("transition.png");
+        }
+        Call(page, "Click", "fr:introskip");
+        Save("after-skip.png");
+        window.Close();
+        return File.Exists(Path.Combine(folder, "startup.png")) && File.Exists(Path.Combine(folder, "after-skip.png")) ? 0 : 1;
+    }
+
+    static void TapsQuiet(Assembly app) => app.GetType("OpenSmash.Launcher.Taps", true)!.GetField("Quiet", All)!.SetValue(null, true);
     static void Panel(Assembly app, string folder)
     {
         var host = DispatchProxy.Create(app.GetType("OpenSmash.Launcher.IGameMenuHost", true)!, typeof(Fake));
@@ -178,7 +338,7 @@ static class Looks
         {
             const string who = "Maximiliano-Bartholomew III 🔥";
             var talk = new Talk(new Shell(), _ => null, _ => who);
-            var chat = (Form)Activator.CreateInstance(T("ChatWindow"), who, talk, SystemIcons.Application, (Func<string, string>)(_ => "HOSTING  ·  31 MS"), (Action<string, string>)((_, _) => { }), (Action<string, string, string>)((_, _, _) => { }), (Func<bool?>)(() => null), null)!;
+            var chat = (Form)Activator.CreateInstance(T("ChatWindow"), who, talk, SystemIcons.Application, (Func<string, string>)(_ => "HOSTING  ·  31 MS"), (Action<string, string>)((_, _) => { }), (Action<string, string, string>)((_, _, _) => { }), (Func<bool?>)(() => null), null, null, null, null)!;
             chat.GetType().GetProperty("Face")!.SetValue(chat, (Func<string, (string, string, int)>)(_ => ("link", Environment.GetEnvironmentVariable("LOOKS_ROOT") ?? folder, 0)));
             Set(chat, "_s", s); chat.Size = new Size((int)(440 * s), (int)(600 * s));
             void Chat(string name)

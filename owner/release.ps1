@@ -66,11 +66,12 @@ if (-not $Publish) {
     Write-Inventory
     Test-Foundation
     Sign 'make' $addon $out $Key (Resolve-Path -LiteralPath $Notes).Path @change
+    & (Join-Path $here 'build_setup.ps1') -Package (Join-Path $out 'OpenSmash_FriendsAddon.zip') -Output (Join-Path $out 'LuminaPlaySetup.exe')
     "Ready in $out. Try it on your own PC, commit and push to main, then: release.ps1 -Version $Version -Publish"
     exit 0
 }
 # only what is on main, looked at once more, and only after a yes
-if (-not (Test-Path "$out\update.json")) { Stop-With "make it first: release.ps1 -Version $Version -Notes notes.md" }
+if (-not (Test-Path "$out\update.json") -or -not (Test-Path "$out\OpenSmash_FriendsAddon.zip") -or -not (Test-Path "$out\LuminaPlaySetup.exe")) { Stop-With "make the signed ZIP and guided Setup.exe first: release.ps1 -Version $Version -Notes notes.md" }
 if ("$(Ask-Git rev-parse --abbrev-ref HEAD)" -ne 'main') { Stop-With 'releases are made from the branch main' }
 if (Ask-Git status --porcelain) { Stop-With 'commit everything first' }
 $null = Ask-Git fetch origin main
@@ -89,9 +90,9 @@ $bad = @(Get-Content "$addon\files.txt" | Where-Object { $_ -and (Get-FileHash -
 if ($bad) { Stop-With "changed since the package was made: $($bad[0].Substring(66))" }
 $j = Get-Content $source -Raw | ConvertFrom-Json
 if ((Read-Host "Everyone with Friends gets $Version from github.com/$($j.repo). Type $Version to publish it") -ne $Version) { Stop-With 'stopped by you' }
-# (a draft until all three files are there: nobody can meet half a release)
+# (a draft until the guided setup and signed package assets are there)
 $text = Join-Path $out 'notes.txt'; [IO.File]::WriteAllText($text, (Get-Content "$out\update.json" -Raw -Encoding UTF8 | ConvertFrom-Json).notes)
-& gh release create "v$Version" --repo $j.repo --target $head --title "OpenSmash Friends $Version" --notes-file $text --draft "$out\OpenSmash_FriendsAddon.zip" "$out\update.json" "$out\update.sig"
+& gh release create "v$Version" --repo $j.repo --target $head --title "Lumina Play $Version" --notes-file $text --draft "$out\LuminaPlaySetup.exe" "$out\OpenSmash_FriendsAddon.zip" "$out\update.json" "$out\update.sig"
 if ($LASTEXITCODE) { Stop-With 'GitHub did not take it: nothing is published' }
 & gh release edit "v$Version" --repo $j.repo --draft=false --latest
 if ($LASTEXITCODE) { Stop-With 'it is a draft on GitHub, not published' }

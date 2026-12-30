@@ -8,4 +8,8 @@
     <AssemblyName>OpenSmash.Friends.Core</AssemblyName>
     <RootNamespace>OpenSmash.FriendsCore</RootNamespace>
   </PropertyGroup>
+  <ItemGroup><EmbeddedResource Include="seed.json" LogicalName="Lumina.seed.json" /><EmbeddedResource Include="onlinefix-titles.txt" LogicalName="Lumina.fixTitles" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="config/sources.json" LogicalName="Lumina.sources.json" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="config/hosters.json" LogicalName="Lumina.hosters.json" /></ItemGroup>
+  <ItemGroup><EmbeddedResource Include="..\firewall.ps1" LogicalName="Lumina.firewall.ps1" /></ItemGroup>
 </Project>

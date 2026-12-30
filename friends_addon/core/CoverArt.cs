@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Automatic online cover art for games that have no custom or local picture on this PC.
-// Privacy: sends only the sanitized game title to Wikipedia's public API; no cookies, accounts, paths, title IDs, or PC identifiers.
-// Safety: strict HTTPS allowlist (en.wikipedia.org / upload.wikimedia.org / thumb.wikimedia.org), bounded concurrency and synchronized
+// Privacy: sends only the sanitized game title to Wikipedia or Steam for catalog entries; no cookies, accounts, paths, title IDs, or PC identifiers.
+// Safety: strict HTTPS provider allowlists, bounded concurrency and synchronized
 // pacing/cooldown, end-to-end request+body deadline, complete PNG/JPEG structure validation, atomic local caching under covers\auto\,
 // in-memory negative/error backoff so offline launches never stall or retry-spam, and race-free Lazy in-flight deduplication.
 #nullable enable
@@ -26,11 +26,12 @@ namespace OpenSmash.FriendsCore
         public const int MaxImageBytes = 4 << 20;   // 4 MiB cap
         public const int MaxApiBytes = 256 << 10;   // 256 KiB cap
         public const int MinDimension = 32, MaxDimension = 4096;
-        const int MaxCachedFiles = 200;
+        const int MaxCachedFiles = 100000;
+        static int _pruneCount;
         const int MaxHops = 3;
         const string UserAgent = "OpenSmashFriends/3.10 (+https://github.com/mainandmeasure/opensmash-friends)";
         static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(10);
-        static readonly TimeSpan MissTtl = TimeSpan.FromDays(7);
+        static readonly TimeSpan MissTtl = TimeSpan.FromHours(1);
         static readonly TimeSpan ErrorTtl = TimeSpan.FromMinutes(30);
         static readonly TimeSpan MinRequestGap = TimeSpan.FromMilliseconds(350);
 
@@ -60,7 +61,7 @@ namespace OpenSmash.FriendsCore
             "upload.wikimedia.org",
             "thumb.wikimedia.org",
         };
-        static readonly Regex CacheFileName = new(@"^[0-9a-f]{24}\.(png|jpg)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static readonly Regex CacheFileName = new(@"^(?:[0-9a-f]{24}|hero_[0-9a-f]{16})\.(png|jpg)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         static readonly HashSet<string> StopWords = new(StringComparer.Ordinal) { "the", "of", "and", "a", "an", "in", "on", "to", "for", "game", "edition", "deluxe", "hd", "remastered" };
 
         /// <summary>Sanitizes a game title before sending it over the network: no paths, title IDs, brackets, extensions, or control chars.</summary>
@@ -125,7 +126,7 @@ namespace OpenSmash.FriendsCore
                 try
                 {
                     var fi = new FileInfo(p);
-                    if (!fi.Exists || fi.Length < 64) continue;
+                    if (!fi.Exists || fi.Length < 64 || fi.Length > MaxImageBytes) continue;
                     string full = fi.FullName.ToLowerInvariant();
                     lock (CacheFileLock)
                         if (InvalidatedFiles.Contains((full, fi.Length, fi.LastWriteTimeUtc.Ticks))) continue;
@@ -156,6 +157,9 @@ namespace OpenSmash.FriendsCore
             if (backoff && !string.IsNullOrWhiteSpace(friendsFolder))
             {
                 string key = TitleKey(gameName);
+                string poster = TitleKey(PosterKey(gameName));
+                if (string.Equals(Path.GetFileNameWithoutExtension(badPath), poster, StringComparison.OrdinalIgnoreCase))
+                    key = poster;
                 if (key.Length > 0) WriteNegative(AutoDir(friendsFolder), key, "error");
             }
         }
@@ -272,6 +276,241 @@ namespace OpenSmash.FriendsCore
             return registered.Value;
         }
 
+
+        public sealed record GameInfo(string Summary, string Modes, string Studio, string Year, string Source, string Image, string Title = "", string Genre = "", uint AppId = 0, string Preview = "");
+        static readonly SemaphoreSlim PosterSlots = new(5);
+        static readonly ConcurrentDictionary<string, Lazy<Task<string>>> Posters = new();
+        static readonly ConcurrentDictionary<string, DateTime> HostNext = new();
+        static readonly ConcurrentDictionary<string, SemaphoreSlim> HostLocks = new();
+        public static string PosterKey(string name) => "catalogposter2" + TitleKey(name);
+        static string InfoFile(string folder,string title) => Path.Combine(AutoDir(folder), TitleKey(PosterKey(title)) + ".info.json");
+        static readonly ConcurrentDictionary<string, GameInfo?> InfoCache = new(StringComparer.OrdinalIgnoreCase);
+        public static GameInfo? ReadInfo(string folder, string title)
+        {
+            string path = InfoFile(folder, title);
+            if (InfoCache.TryGetValue(path, out var cached)) return cached;
+            GameInfo? loaded = null;
+            try
+            {
+                var file = new FileInfo(path);
+                if (file.Exists && file.Length < 32768)
+                    loaded = JsonSerializer.Deserialize<GameInfo>(File.ReadAllText(file.FullName));
+            }
+            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
+            if (InfoCache.Count > 2048) InfoCache.Clear();
+            InfoCache[path] = loaded;
+            return loaded;
+        }
+        static void SaveBytes(string path, byte[] data)
+        {
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".new";
+            try { File.WriteAllBytes(tmp, data); File.Move(tmp, path, true); InfoCache.TryRemove(path, out _); }
+            finally { try { File.Delete(tmp); } catch (IOException) { } }
+        }
+        static bool PosterHost(Uri uri) => uri.IsAbsoluteUri && uri.Scheme=="https" && uri.IsDefaultPort && uri.UserInfo=="" &&
+            ((uri.Host=="recompstore.com" && Regex.IsMatch(uri.AbsolutePath,@"\A/media/[A-Za-z0-9_-]+\.(jpg|png)\z") && uri.Query=="") ||
+             (uri.Host=="img-eshop.cdn.nintendo.net" && Regex.IsMatch(uri.AbsolutePath,@"\A/i/[a-f0-9]{64}\.jpg\z") && uri.Query=="") ||
+             (uri.Host=="nswvault.com" && uri.AbsolutePath.StartsWith("/wp-content/uploads/",StringComparison.Ordinal) &&
+              Regex.IsMatch(uri.AbsolutePath,@"\.(jpe?g|png|webp)$",RegexOptions.IgnoreCase) && uri.Query=="") ||
+             ((uri.Host is "shared.akamai.steamstatic.com" or "shared.fastly.steamstatic.com") &&
+              Regex.IsMatch(uri.AbsolutePath,@"^/store_item_assets/steam/apps/\d+/(?:[a-f0-9]{40}/)?library_(?:capsule|hero|600x900)(?:_2x)?\.jpg$")));
+        static async Task<byte[]?> StoreGet(Uri uri,int limit,CancellationToken ct)
+        {
+            if (!PosterHost(uri) && !(uri.Scheme=="https" && uri.IsDefaultPort && uri.UserInfo=="" &&
+                ((uri.Host=="store.steampowered.com" && uri.AbsolutePath=="/api/storesearch/") ||
+                 (uri.Host=="api.steampowered.com" && uri.AbsolutePath=="/IStoreBrowseService/GetItems/v1/")))) return null;
+            var gate=HostLocks.GetOrAdd(uri.Host,_=>new SemaphoreSlim(1,1));
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try {
+                var delay=HostNext.GetValueOrDefault(uri.Host)-DateTime.UtcNow;
+                if(delay.TotalSeconds>1) return null;
+                if(delay>TimeSpan.Zero) await Task.Delay(delay,ct).ConfigureAwait(false);
+                HostNext[uri.Host]=DateTime.UtcNow.AddMilliseconds(250);
+            } finally { gate.Release(); }
+            try {
+                using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(5500);
+                var r=TransportForTest is {} fake ? await fake(uri,timeout.Token).ConfigureAwait(false) :
+                    await LiveGetAsync(uri,limit,timeout.Token).ConfigureAwait(false);
+                if ((int)r.Status is 429 or 503)
+                    HostNext.AddOrUpdate(uri.Host,DateTime.UtcNow+(r.RetryAfter??TimeSpan.FromSeconds(60)),
+                        (_,old)=>new DateTime(Math.Max(old.Ticks,(DateTime.UtcNow+(r.RetryAfter??TimeSpan.FromSeconds(60))).Ticks),DateTimeKind.Utc));
+                return r.Status==HttpStatusCode.OK && r.Body.Length<=limit ? r.Body : null;
+            } catch(Exception e) when (e is HttpRequestException or IOException || e is OperationCanceledException && !ct.IsCancellationRequested) {return null;}
+        }
+        static string Field(JsonElement obj,string key) => obj.ValueKind==JsonValueKind.Object && obj.TryGetProperty(key,out var val) ? val.ToString() : "";
+        static bool Exact(string query,string name) => NormalizeForMatch(query.Replace("™","").Replace("®","")) ==
+            NormalizeForMatch(name.Replace("™","").Replace("®",""));
+        static async Task<GameInfo?> SteamInfo(string title,CancellationToken ct)
+        {
+            title=Regex.Replace(title,@"\s*[:–-]?\s*(?:Nintendo\s+)?Switch\s*2?\s+Edition$","",RegexOptions.IgnoreCase).Trim();
+            var data=await StoreGet(new Uri("https://store.steampowered.com/api/storesearch/?term="+Uri.EscapeDataString(title)+"&l=english&cc=US"),MaxApiBytes,ct).ConfigureAwait(false);
+            if(data==null)return null;
+            using var list=JsonDocument.Parse(data);
+            if(!list.RootElement.TryGetProperty("items",out var items)||items.ValueKind!=JsonValueKind.Array)return null;
+            var ids=items.EnumerateArray().Where(i=>Field(i,"type")=="app" && Exact(title,Field(i,"name")))
+                .Select(i=>Field(i,"id")).Distinct().ToArray();
+            if(ids.Length!=1||!int.TryParse(ids[0],out int id)||id<=0)return null;
+            return await Details(title,(uint)id,ct).ConfigureAwait(false);
+        }
+
+        static readonly ConcurrentDictionary<string,DateTime> DetailsRetry=new();
+        public static async Task<GameInfo?> RefreshDetails(string folder,string title,uint id,CancellationToken ct)
+        {
+            title=SanitizeTitle(title);
+            if(title.Length==0)return null;
+            var key=InfoFile(folder,title);
+            var existing=ReadInfo(folder,title);
+            if(Disabled || DetailsRetry.GetValueOrDefault(key)>DateTime.UtcNow)return existing;
+            DetailsRetry[key]=DateTime.UtcNow.AddHours(12);
+            var info=id>0?await Details(title,id,ct).ConfigureAwait(false):await SteamInfo(title,ct).ConfigureAwait(false);
+            if(info==null)return existing;
+            Directory.CreateDirectory(AutoDir(folder));
+            SaveBytes(key,JsonSerializer.SerializeToUtf8Bytes(info));
+            return info;
+        }
+        static async Task<GameInfo?> Details(string title,uint id,CancellationToken ct)
+        {
+            if(Disabled || id==0)return null;
+            var request=new { ids=new[]{new {appid=id}},context=new {language="english",country_code="US"},
+                data_request=new {include_trailers=true,include_tag_count=20,include_assets=true,include_basic_info=true,include_categories=true,include_release=true} };
+            var json=await StoreGet(new Uri("https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json="+
+                Uri.EscapeDataString(JsonSerializer.Serialize(request))),MaxApiBytes,ct).ConfigureAwait(false);
+            if(json==null)return null;
+            using var details=JsonDocument.Parse(json);
+            var game=details.RootElement.GetProperty("response").GetProperty("store_items")[0];
+            if(Field(game,"appid")!=id.ToString()||Field(game,"type")!="0"||!Exact(title,Field(game,"name")))return null;
+            game.TryGetProperty("basic_info",out var info);
+            string studio=info.ValueKind==JsonValueKind.Object && info.TryGetProperty("developers",out var devs) && devs.GetArrayLength()>0 ? Field(devs[0],"name"):"";
+            string year=game.TryGetProperty("release",out var release)&&long.TryParse(Field(release,"steam_release_date"),out var unix)&&unix>0&&unix<4102444800 ?
+                DateTimeOffset.FromUnixTimeSeconds(unix).Year.ToString():"";
+            var modes=new List<string>();
+            if(game.TryGetProperty("categories",out var cats)&&cats.TryGetProperty("supported_player_categoryids",out var players)){
+                var set=players.EnumerateArray().Select(x=>x.GetInt32()).ToHashSet();
+                if(set.Contains(2))modes.Add("Single-player");
+                if(set.Contains(1))modes.Add("Multiplayer");
+                if(set.Contains(38))modes.Add("Online co-op");
+                if(set.Contains(39))modes.Add("Local co-op");
+                if(set.Contains(9)&&!set.Contains(38)&&!set.Contains(39))modes.Add("Co-op");
+                if(set.Contains(36))modes.Add("Online PvP");
+                if(set.Contains(37))modes.Add("Local PvP");
+            }
+            var image=game.TryGetProperty("assets",out var assets)?Field(assets,"library_capsule_2x"):"";
+            if (image.Length==0) image=Field(assets,"library_capsule");
+            if(Regex.IsMatch(image,@"^(?:[a-f0-9]{40}/)?library_(?:capsule|600x900)(?:_2x)?\.jpg$"))
+                image="https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/"+id+"/"+image;
+            else image="";
+            string genre="", preview="";
+            if(game.TryGetProperty("tagids",out var tags))
+                genre=tags.EnumerateArray().Select(t=>t.ToString() switch {
+                    "19"=>"Action","21"=>"Adventure","122"=>"RPG","9"=>"Strategy","699"=>"Racing",
+                    "701"=>"Sports","599"=>"Simulation","1664"=>"Puzzle","1774"=>"Shooter","1625"=>"Platformer",
+                    "1743"=>"Fighting","597"=>"Casual","492"=>"Indie",_=>""
+                }).FirstOrDefault(t=>t.Length>0)??"";
+            if(game.TryGetProperty("trailers",out var trailers) && trailers.TryGetProperty("highlights",out var highlights))
+                foreach(var clip in highlights.EnumerateArray()){
+                    if(Field(clip,"all_ages")!="True")continue;
+                    // Prefer audio-enabled full MP4/WebM trailer when exposed; fall back to microtrailer
+                    string trailerId = Field(clip, "trailer_id");
+                    if (trailerId.Length > 0 && trailerId.All(char.IsAsciiDigit))
+                    {
+                        preview = $"{trailerId}/movie480.mp4";
+                        break;
+                    }
+                    if(!clip.TryGetProperty("microtrailer",out var versions))continue;
+                    var path=versions.EnumerateArray().Select(v=>Field(v,"filename")).FirstOrDefault(f=>ValidClip(id,f));
+                    if(path!=null){preview=path;break;}
+                }
+            return new(WebUtility.HtmlDecode(Field(info,"short_description")),string.Join("  ·  ",modes),studio,year,"Steam",image,Field(game,"name"),genre,id,preview);
+        }
+
+        public static bool ValidClip(uint id, string path) =>
+            id != 0 && (
+                Regex.IsMatch(path, @"\A" + id + @"/\d+/[a-f0-9]{40}/\d+/microtrailer\.mp4\z") ||
+                Regex.IsMatch(path, @"\Ahttps://(?:video|cdn)\.(?:akamai|fastly|cloudflare)\.steamstatic\.com/store_trailers/\d+/movie(?:480|_max)?\.(?:mp4|webm)(?:\?t=\d+)?\z", RegexOptions.IgnoreCase) ||
+                Regex.IsMatch(path, @"\A\d+/movie(?:480|_max)?\.(?:mp4|webm)\z", RegexOptions.IgnoreCase));
+
+        public static string HeroCacheKey(string url) =>
+            "hero_" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url)))[..16].ToLowerInvariant();
+
+        public static async Task<string> DirectArt(string folder, string alias, string url, CancellationToken ct)
+        {
+            // Never let URL-based hero aliases (e.g. ".../apps/{id}/library_hero.jpg") collide on "library_hero"!
+            string cacheKey = alias.StartsWith("hero|", StringComparison.OrdinalIgnoreCase) || alias.Contains('/')
+                ? HeroCacheKey(url)
+                : TitleKey(alias);
+            if (cacheKey.Length == 0) return "";
+            string dir = AutoDir(folder);
+            foreach (string ext in new[] { ".png", ".jpg" })
+            {
+                string p = Path.Combine(dir, cacheKey + ext);
+                try
+                {
+                    var file = new FileInfo(p);
+                    if (file.Exists && file.Length is >= 64 and <= MaxImageBytes &&
+                        ValidateImage(await File.ReadAllBytesAsync(p, ct).ConfigureAwait(false), out var actual) && actual == ext)
+                        return p;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !PosterHost(uri)) return "";
+            var bytes = await StoreGet(uri, MaxImageBytes, ct).ConfigureAwait(false);
+            if (bytes == null || !ValidateImage(bytes, out var detectedExt)) return "";
+            Directory.CreateDirectory(dir);
+            var dest = Path.Combine(dir, cacheKey + detectedExt);
+            SaveBytes(dest, bytes); PruneCache(dir);
+            return dest;
+        }
+        public static async Task<string> EnsurePosterAsync(string folder,string name,string? feed,CancellationToken ct,Func<byte[],byte[]?>? convert=null)
+        {
+            string title=SanitizeTitle(name);
+            if(Disabled||ct.IsCancellationRequested||title.Length==0||string.IsNullOrWhiteSpace(folder))return "";
+            string alias=PosterKey(title), key=TitleKey(alias), dir=AutoDir(folder);
+            string cached=CachedPath(folder,alias);
+            if(cached.Length>0 || IsBackedOff(dir,key))return cached;
+            var flight=folder+"|"+key;
+            var lazy=Posters.GetOrAdd(flight,_=>new Lazy<Task<string>>(async ()=>{
+                await PosterSlots.WaitAsync(ct).ConfigureAwait(false);
+                try {
+                    Directory.CreateDirectory(dir);
+                    if(feed!=null && (feed.StartsWith("https://recompstore.com/") || feed.StartsWith("https://img-eshop.cdn.nintendo.net/"))){
+                        var direct=await DirectArt(folder,alias,feed,ct).ConfigureAwait(false);
+                        if(direct.Length>0)return direct;
+                    }
+                    var info=ReadInfo(folder,title);
+                    if(info==null || info.Source=="Steam" && info.AppId==0){
+                        try {info=await SteamInfo(title,ct).ConfigureAwait(false);}
+                        catch(Exception e) when(e is JsonException or InvalidOperationException or KeyNotFoundException or IndexOutOfRangeException or FormatException) {}
+                        if(info!=null)SaveBytes(InfoFile(folder,title),JsonSerializer.SerializeToUtf8Bytes(info));
+                    }
+                    foreach(string? url in new[]{info?.Image,info?.Image?.Replace("_2x.jpg",".jpg"),feed}.Distinct()){
+                        if(!Uri.TryCreate(url,UriKind.Absolute,out var uri)||!PosterHost(uri))continue;
+                        var bytes=await StoreGet(uri,MaxImageBytes,ct).ConfigureAwait(false);
+                        if(bytes==null)continue;
+                        if(bytes.Length>12 && bytes.AsSpan(8,4).SequenceEqual("WEBP"u8)) bytes=convert?.Invoke(bytes);
+                        if(bytes==null||!ValidateImage(bytes,out string ext))continue;
+                        ct.ThrowIfCancellationRequested();
+                        string dest=Path.Combine(dir,key+ext);
+                        SaveBytes(dest,bytes);PruneCache(dir);return dest;
+                    }
+                    string summary="";
+                    var wiki=await LookupCandidatesAsync(title,ct,true,d=>summary=d).ConfigureAwait(false);
+                    if(info==null && summary.Length>0)SaveBytes(InfoFile(folder,title),JsonSerializer.SerializeToUtf8Bytes(new GameInfo(summary,"","","","Wikipedia","")));
+                    foreach(var uri in wiki.Candidates.Take(2)){
+                        var (data,status)=await DownloadBytesAsync(uri,MaxImageBytes,ct).ConfigureAwait(false);
+                        if(data==null||!ValidateImage(data,out string ext))continue;
+                        string dest=Path.Combine(dir,key+ext);
+                        SaveBytes(dest,data);PruneCache(dir);return dest;
+                    }
+                    if(!ct.IsCancellationRequested)WriteNegative(dir,key,"error");
+                    return "";
+                } finally {PosterSlots.Release();}
+            }));
+            try{return await lazy.Value.ConfigureAwait(false);}
+            catch(Exception e) when(e is OperationCanceledException or IOException or UnauthorizedAccessException or JsonException){return "";}
+            finally{((ICollection<KeyValuePair<string,Lazy<Task<string>>>>)Posters).Remove(new(flight,lazy));}
+        }
+
         enum FetchOutcome { Ok, Miss, Error, Throttled, Cancelled }
 
         static async Task<string> FetchAndCacheAsync(string friendsFolder, string dir, string title, string key, string flightKey, Lazy<Task<string>> self, CancellationToken ct)
@@ -327,7 +566,7 @@ namespace OpenSmash.FriendsCore
             finally { InFlight.TryRemove(new KeyValuePair<string, Lazy<Task<string>>>(flightKey, self)); }
         }
 
-        static async Task<(List<Uri> Candidates, FetchOutcome Outcome)> LookupCandidatesAsync(string title, CancellationToken ct)
+        static async Task<(List<Uri> Candidates, FetchOutcome Outcome)> LookupCandidatesAsync(string title, CancellationToken ct, bool strict=false, Action<string>? found=null)
         {
             var result = new List<Uri>();
             string query = Uri.EscapeDataString(title);
@@ -349,6 +588,12 @@ namespace OpenSmash.FriendsCore
                     int index = p.TryGetProperty("index", out var pi) && pi.TryGetInt32(out int idx) ? idx : 99;
                     string thumb = p.TryGetProperty("thumbnail", out var th) && th.TryGetProperty("source", out var ts) ? ts.GetString() ?? "" : "";
                     string orig = p.TryGetProperty("original", out var og) && og.TryGetProperty("source", out var os) ? os.GetString() ?? "" : "";
+                    if (strict) {
+                        var cleanPage = Regex.Replace(pageTitle, @"\s*\([^)]*game\)$", "", RegexOptions.IgnoreCase);
+                        if (!Exact(title,cleanPage) || !desc.Contains("game",StringComparison.OrdinalIgnoreCase) ||
+                            desc.Contains("series",StringComparison.OrdinalIgnoreCase)) continue;
+                        found?.Invoke(desc);
+                    }
                     if (thumb.Length == 0 && orig.Length == 0) continue;
                     int score = ScoreCandidate(title, pageTitle, desc, index);
                     if (score >= 30) scored.Add((score, index, thumb, orig));
@@ -635,6 +880,45 @@ namespace OpenSmash.FriendsCore
             finally { PaceLock.Release(); }
         }
 
+        static readonly uint[] PngTable = Enumerable.Range(0, 256).Select(i =>
+        {
+            uint c = (uint)i;
+            for (int j = 0; j < 8; j++) c = (c >> 1) ^ ((c & 1) == 0 ? 0 : 0xedb88320u);
+            return c;
+        }).ToArray();
+
+        static bool ValidRows(byte[] png, MemoryStream packed)
+        {
+            int w = (int)ReadBeU32(png,16), h = (int)ReadBeU32(png,20);
+            int depth = png[24], type = png[25];
+            int channels = type switch { 0 or 3 => 1, 2 => 3, 4 => 2, 6 => 4, _ => 0 };
+            if (channels == 0 || depth is not (1 or 2 or 4 or 8 or 16) || (type == 3 && depth == 16)
+                || (depth < 8 && type is not (0 or 3)) || png[26] != 0 || png[27] != 0 || png[28] > 1) return false;
+            int bits = depth * channels;
+            byte[] row = new byte[1 + (w * bits + 7) / 8];
+            packed.Position = 0;
+            using var z = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionMode.Decompress);
+            bool Pass(int x, int y, int dx, int dy)
+            {
+                int bytes = 1 + (((w - x + dx - 1) / dx) * bits + 7) / 8;
+                for (; y < h; y += dy)
+                {
+                    z.ReadExactly(row, 0, bytes);
+                    if (row[0] > 4) return false;
+                }
+                return true;
+            }
+            try
+            {
+                bool ok = png[28] == 0 ? Pass(0,0,1,1) :
+                    Pass(0,0,8,8) && Pass(4,0,8,8) && Pass(0,4,4,8) && Pass(2,0,4,4) &&
+                    Pass(0,2,2,4) && Pass(1,0,2,2) && Pass(0,1,1,2);
+                return ok && z.ReadByte() == -1;
+            }
+            catch (InvalidDataException) { return false; }
+            catch (EndOfStreamException) { return false; }
+        }
+
         /// <summary>Validates complete PNG (IHDR + IDAT + IEND chunks) or JPEG (SOI + SOF + SOS + EOI) structure and dimensions ([32..4096] px).</summary>
         public static bool ValidateImage(byte[] data, out string ext)
         {
@@ -646,13 +930,18 @@ namespace OpenSmash.FriendsCore
                 && data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A)
             {
                 int off = 8;
-                bool sawIhdr = false, sawIdat = false, sawIend = false;
+                using var packed = new MemoryStream();
+                bool sawIhdr = false, sawPalette = false, sawIdat = false, endedData = false, sawIend = false;
                 while (off + 12 <= data.Length)
                 {
                     uint len = ReadBeU32(data, off);
                     if (len > (uint)(data.Length - off - 12)) return false;   // truncated chunk
                     uint type = ReadBeU32(data, off + 4);
                     int payload = off + 8;
+                    uint crc = uint.MaxValue;
+                    for (int i = off + 4; i < payload + len; i++)
+                        crc = PngTable[(crc ^ data[i]) & 255] ^ (crc >> 8);
+                    if (~crc != ReadBeU32(data, payload + (int)len)) return false;
                     if (!sawIhdr)
                     {
                         if (type != 0x49484452u || len != 13) return false;   // IHDR must be first & 13 bytes
@@ -660,11 +949,27 @@ namespace OpenSmash.FriendsCore
                         if (w is < MinDimension or > MaxDimension || h is < MinDimension or > MaxDimension) return false;
                         sawIhdr = true;
                     }
-                    else if (type == 0x49444154u && len > 0) sawIdat = true;   // IDAT
-                    else if (type == 0x49454E44u) { sawIend = len == 0; break; }   // IEND
+                    else if (type == 0x504c5445u) // PLTE
+                    {
+                        if (sawPalette || sawIdat || len == 0 || len > 768 || len % 3 != 0 || data[25] is 0 or 4) return false;
+                        if (data[25] == 3 && len / 3 > (1u << data[24])) return false;
+                        sawPalette = true;
+                    }
+                    else if (type == 0x49444154u) // consecutive IDAT chunks
+                    {
+                        if (endedData || (data[25] == 3 && !sawPalette)) return false;
+                        packed.Write(data, payload, (int)len);
+                        sawIdat = true;
+                    }
+                    else if (type == 0x49454E44u) { sawIend = len == 0 && off + 12 == data.Length; break; }
+                    else
+                    {
+                        if ((data[off + 4] & 32) == 0) return false; // unexpected critical chunk
+                        endedData = sawIdat;
+                    }
                     off = payload + (int)len + 4;   // skip data + CRC
                 }
-                if (sawIhdr && sawIdat && sawIend) { ext = ".png"; return true; }
+                if (sawIhdr && sawIdat && sawIend && ValidRows(data, packed)) { ext = ".png"; return true; }
                 return false;
             }
 
@@ -709,15 +1014,21 @@ namespace OpenSmash.FriendsCore
 
         static void PruneCache(string dir)
         {
+            if ((Interlocked.Increment(ref _pruneCount) & 63) != 1) return;
             try
             {
                 var files = Directory.EnumerateFiles(dir)
                     .Where(f => CacheFileName.IsMatch(Path.GetFileName(f)))
                     .Select(f => new FileInfo(f))
                     .ToList();
-                if (files.Count <= MaxCachedFiles) return;
-                foreach (var old in files.OrderBy(f => f.LastWriteTimeUtc).Take(files.Count - MaxCachedFiles))
+                long bytes = files.Sum(f => f.Length);
+                int count = files.Count;
+                foreach (var old in files.OrderBy(f => f.LastWriteTimeUtc))
+                {
+                    if (count <= MaxCachedFiles && bytes <= 16L * 1024 * 1024 * 1024) break;
+                    count--; bytes -= old.Length;
                     try { old.Delete(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }

@@ -34,7 +34,7 @@ static class P
         var talk = new Talk(new Shell(), _ => null, _ => "Alex");
         void Got(string text) => talk.Got(new Presence.Word(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 1), "msg", Guid.NewGuid().ToString("N")[..16].ToUpperInvariant(), text));
         Got("rematch? 😂😂"); talk.Say("Alex", "you got lucky 🍀 first to 3, loser hosts").Wait(); Got("🐢💀🔥"); Got("I will take my time and write a long line so that it has to go onto the next one 👩‍🚒🏳️‍🌈 gg");
-        var window = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.ChatWindow", true)!, "Alex", talk, SystemIcons.Application, (Func<string, string>)(_ => "online"), (Action<string, string>)((_, _) => { }), (Action<string, string, string>)((_, _, _) => { }), (Func<bool?>)(() => null), null)!;
+        var window = (Form)Activator.CreateInstance(app.GetType("OpenSmash.Launcher.ChatWindow", true)!, "Alex", talk, SystemIcons.Application, (Func<string, string>)(_ => "online"), (Action<string, string>)((_, _) => { }), (Action<string, string, string>)((_, _, _) => { }), (Func<bool?>)(() => null), null, null, null, null)!;
         var typing = window.GetType().GetField("_typing", All)!.GetValue(window)!; var add = typing.GetType().GetMethod("Add")!;
         window.GetType().GetField("_picker", All)!.SetValue(window, true); add.Invoke(typing, new object[] { "gg :fire" });
         void Save(string name) { window.Show(); Application.DoEvents(); using var bmp = new Bitmap(window.Width, window.Height); using (var g = Graphics.FromImage(bmp)) window.GetType().GetMethod("OnPaint", All)!.Invoke(window, new object[] { new PaintEventArgs(g, window.ClientRectangle) }); bmp.Save(Path.Combine(folder, name), ImageFormat.Png); }
@@ -192,6 +192,8 @@ static class P
         if (args.Length > 2 && args[2] == "quick") { QuickChecks.Run(type.Assembly, Check); QuickChecks.Discord(type.Assembly, args[1], Check); return bad; }
         if (args.Length > 4 && args[2] == "native") return NativeChecks.Live(type.Assembly, args[1], int.Parse(args[3]), int.Parse(args[4]));
         if (args.Length > 2 && args[2] == "native") { NativeChecks.Run(type.Assembly, args[1], Check); return bad; }
+        if (args.Length > 2 && args[2] == "library") return Looks.LibraryReview(type.Assembly,args[1]);
+        if (args.Length > 2 && args[2] == "splash") return Looks.Splash(type.Assembly, args[1]);
         if (args.Length > 2 && args[2] == "looks") return Looks.Draw(type.Assembly, args[1], args.Length > 3 && args[3] == "bugs");
         if (args.Length > 2) return Pictures(type.Assembly, args[1], Check);
         int joined = 0;

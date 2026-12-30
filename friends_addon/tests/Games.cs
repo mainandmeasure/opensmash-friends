@@ -14,6 +14,49 @@ static class GamesTests
         Environment.SetEnvironmentVariable("OSF_LIBRARY_DATA", data);
         try
         {
+            Check(!GameIndex.Live && GameIndex.Title("End of Abyss v22954 [FitGirl]")=="End of Abyss" &&
+                GameIndex.Title("HeyListen")=="The Legend of Zelda: Ocarina of Time","isolated scan and title cleanup");
+            Check(CoverArt.ValidClip(620,"620/3746/"+new string('a',40)+"/1750108721/microtrailer.mp4") &&
+                !CoverArt.ValidClip(620,"../other.mp4"),"video URL limited to the matched Steam game");
+            {
+                var config=Directory.CreateDirectory(Path.Combine(box,"fake steam")).FullName;
+                var path=Path.Combine(config,"shortcuts.vdf");
+                var game=new GameEntry {Id="test",Name="One",File=Put(@"shortcuts\One.exe"),Folder=box,Args=new(){"--flag","two words"}};
+                string Merge(bool running,params GameEntry[] games)=>(string)typeof(SteamLibrary).GetMethods(System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static).Single(m=>m.Name=="Merge" && m.GetParameters().Length==3)
+                    .Invoke(null,new object[]{config,games,(Func<bool>)(()=>running)})!;
+                Check(Merge(false,new GameEntry {Id="missing",Name="Missing",FilesLost=true}).Contains("skipped") && !File.Exists(path),"Steam reports skipped items without claiming sync");
+                Check(Merge(true,game).Contains("queued")&&!File.Exists(path),"Steam running queues shortcuts");
+                var firstAccount = config;
+                config = Directory.CreateDirectory(Path.Combine(box,"second steam")).FullName;
+                var second = Path.Combine(config,"shortcuts.vdf");
+                Merge(true,new GameEntry { Id="other",Name="Other account",File=game.File,Folder=box });
+                Merge(false);
+                Check(File.ReadAllText(second).Contains("Other account") && !File.Exists(path) &&
+                    SteamLibrary.ReadQueue().Any(q=>q.AccountConfig==firstAccount),"only the second account replayed its pending shortcut");
+                config = firstAccount;
+                Merge(false);
+                Check(File.ReadAllText(path).Contains("One") && !SteamLibrary.ReadQueue().Any(q=>q.AccountConfig==firstAccount),
+                    "an empty catalog can replay the first account");
+                Merge(false,game,new GameEntry {Id="alias",Name="Alias",File=game.File,Folder=box,Args=game.Args});
+                Check(System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(path)), "appid").Count == 1, "one shortcut for equivalent launches in a batch");
+                var first=File.ReadAllBytes(path);
+                Merge(false,game);
+                Check(first.SequenceEqual(File.ReadAllBytes(path)) && System.Text.Encoding.UTF8.GetString(first).Contains("\"two words\""),"idempotent Steam shortcut preserves arguments");
+                // A title refresh must preserve the rest of the player's Steam record byte for byte.
+                var custom = System.Text.Encoding.UTF8.GetBytes("Custom Tags");
+                var modified = (byte[])first.Clone();
+                custom.CopyTo(modified, modified.AsSpan().IndexOf("Lumina Play"u8));
+                File.WriteAllBytes(path, modified);
+                var renamed = new GameEntry { Id=game.Id,Name="Renamed",File=game.File,Folder=box,Args=game.Args };
+                Merge(true,renamed);
+                Check(File.ReadAllBytes(path).SequenceEqual(modified),"Steam defers title changes while open");
+                Merge(false,renamed);
+                int titleAt = modified.AsSpan().IndexOf("One\0"u8);
+                Check(File.ReadAllBytes(path).SequenceEqual(modified.Take(titleAt).Concat("Renamed"u8.ToArray()).Concat(modified.Skip(titleAt+3))),"Steam title refresh preserves custom metadata");
+                File.WriteAllBytes(path,first);
+                Merge(false,game,new GameEntry {Id="test2",Name="Two",File=Put(@"shortcuts\Two.exe"),Folder=box});
+                Check(File.ReadAllBytes(path+".lumina.bak").SequenceEqual(first)&&File.ReadAllBytes(path).Take(first.Length-2).SequenceEqual(first.SkipLast(2)),"Steam append keeps original records and backup");
+            }
             string smash = Path.GetDirectoryName(Put(@"games\smash\OpenSmash.exe"))!;
             Put(@"games\one v1.2.0\star\star.exe"); Put(@"games\one v1.2.0\star\recomplauncher.json", """{"format":1,"name":"Star Runner","repo":"somebody/star","start":{"program":["star.exe"],"args":["--here","{install}"],"env":{"STAR_X":"1","PATH":"C:\\evil"}}}""");
             Put(@"games\one v1.2.0\star\cover.png");
@@ -109,16 +152,36 @@ static class GamesTests
                 var svgUrls = CoverArt.BuildImageUrls("https://upload.wikimedia.org/wikipedia/commons/e/e1/Logo.svg", "");
                 Check(svgUrls.Count == 0, "raw SVG URLs are skipped");
 
-                static byte[] MakePng(int w, int h, bool complete = true)
+                static byte[] MakePng(int w, int h, bool complete = true, bool badStream = false, byte color = 2)
                 {
                     using var ms = new MemoryStream();
                     void Be32(uint v) { ms.WriteByte((byte)(v >> 24)); ms.WriteByte((byte)(v >> 16)); ms.WriteByte((byte)(v >> 8)); ms.WriteByte((byte)v); }
                     ms.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
-                    Be32(13); ms.Write(System.Text.Encoding.ASCII.GetBytes("IHDR")); Be32((uint)w); Be32((uint)h); ms.Write(new byte[] { 8, 2, 0, 0, 0 }); Be32(0);
+                    void Chunk(string key, byte[] bytes)
+                    {
+                        Be32((uint)bytes.Length);
+                        uint crc = uint.MaxValue;
+                        foreach (byte b in System.Text.Encoding.ASCII.GetBytes(key).Concat(bytes))
+                        {
+                            ms.WriteByte(b);
+                            crc ^= b;
+                            for (int i = 0; i < 8; i++) crc = (crc >> 1) ^ ((crc & 1) == 0 ? 0 : 0xedb88320u);
+                        }
+                        Be32(~crc);
+                    }
+                    Chunk("IHDR", new byte[] {0,0,(byte)(w >> 8),(byte)w,0,0,(byte)(h >> 8),(byte)h,8,color,0,0,0});
                     if (complete)
                     {
-                        var idat = new byte[40]; Be32((uint)idat.Length); ms.Write(System.Text.Encoding.ASCII.GetBytes("IDAT")); ms.Write(idat); Be32(0);
-                        Be32(0); ms.Write(System.Text.Encoding.ASCII.GetBytes("IEND")); Be32(0);
+                        using var packed = new MemoryStream();
+                        using (var z = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Fastest, true))
+                        {
+                            byte[] row = new byte[1 + (color == 3 ? 1 : 3) * w];
+                            for (int i = 0; i < h && i < 4096; i++) z.Write(row);
+                        }
+                        var compressed = packed.ToArray();
+                        if (badStream) compressed[0] = 0;
+                        Chunk("IDAT", compressed);
+                        Chunk("IEND", Array.Empty<byte>());
                     }
                     return ms.ToArray();
                 }
@@ -131,7 +194,25 @@ static class GamesTests
                     return ms.ToArray();
                 }
                 var goodPng = MakePng(330, 330, true);
+                var broken = goodPng.ToArray();
+                broken[41] ^= 1;
+                Check(!CoverArt.ValidateImage(broken, out _), "PNG with corrupt IDAT rejected");
+                Check(!CoverArt.ValidateImage(MakePng(64,128,badStream:true), out _), "invalid zlib stream with valid chunk CRC rejected");
+                Check(!CoverArt.ValidateImage(MakePng(64,128,color:3), out _), "indexed PNG without palette rejected");
                 var goodJpg = MakeJpeg(250, 353, true);
+                var cacheRoot = Path.Combine(box, "poster-cache");
+                var autoPath = Directory.CreateDirectory(CoverArt.AutoDir(cacheRoot)).FullName;
+                string heroUrl = "https://example.org/hero.jpg";
+                string heroBase = Path.Combine(autoPath, CoverArt.HeroCacheKey(heroUrl));
+                File.WriteAllBytes(heroBase + ".png", broken);
+                File.WriteAllBytes(heroBase + ".jpg", goodJpg);
+                Check(CoverArt.DirectArt(cacheRoot, "hero|demo", heroUrl, default).GetAwaiter().GetResult() == heroBase + ".jpg",
+                    "corrupt hero skipped for valid alternate extension");
+                string posterAlias = CoverArt.PosterKey("Demo");
+                var badFile = Path.Combine(autoPath, CoverArt.TitleKey(posterAlias) + ".png");
+                File.WriteAllBytes(badFile, broken);
+                CoverArt.InvalidateCached(cacheRoot, "Demo", badFile);
+                Check(CoverArt.RetryAfterUtc(cacheRoot, posterAlias) > DateTime.UtcNow, "broken poster backs off under its own key");
                 Check(CoverArt.ValidateImage(goodPng, out var extP) && extP == ".png" && CoverArt.ValidateImage(goodJpg, out var extJ) && extJ == ".jpg", "complete PNG and JPEG structures accepted");
                 Check(!CoverArt.ValidateImage(MakePng(330, 330, false), out _) && !CoverArt.ValidateImage(MakeJpeg(250, 353, false), out _), "truncated PNG and JPEG missing IDAT/IEND or SOS/EOI rejected");
                 Check(!CoverArt.ValidateImage(System.Text.Encoding.UTF8.GetBytes("<html><body>404</body></html>" + new string(' ', 150)), out _) && !CoverArt.ValidateImage(MakePng(8, 8), out _) && !CoverArt.ValidateImage(MakePng(5000, 5000), out _), "HTML, tiny, and oversized images rejected");
@@ -314,6 +395,19 @@ static class GamesTests
                     && gh[0].Sha256 == new string('a', 64),
                     "FeedFetcher.ParseGitHubReleases parses releases, skips drafts, picks win64 zip & sha256");
 
+                var multi = FeedFetcher.ParseGitHubReleases("""
+                    [{"id":7,"tag_name":"v1.2","assets":[
+                      {"name":"x-Linux-Flatpak-X64.zip","browser_download_url":"https://example.org/linux.zip"},
+                      {"name":"x-mac-intel-x64.zip","browser_download_url":"https://example.org/mac.zip"},
+                      {"name":"internal-updater-win64.zip","browser_download_url":"https://example.org/tool.zip"},
+                      {"name":"x-Windows-x64-ModDev.zip","browser_download_url":"https://example.org/dev.zip"},
+                      {"name":"x-Windows.zip","browser_download_url":"https://example.org/game.zip"}]},
+                     {"id":8,"tag_name":"v1.1","assets":[
+                      {"name":"x-AppImage-X64.zip","browser_download_url":"https://example.org/linux.zip"}]}]
+                    """, "https://api.github.com/repos/test/demo/releases");
+                Check(multi[0].DownloadUrl == "https://example.org/game.zip" && multi[1].DownloadUrl == null,
+                    "Windows game package beats other platforms and tools, unsupported releases stay manual");
+
                 // Release deduplication & diag/builder-parts filtering
                 var noisyGh = FeedFetcher.ParseGitHubReleases("""
                     [
@@ -378,7 +472,213 @@ static class GamesTests
                     && jf[0].CoverUrl == "https://ports.example/mkw.jpg" && jf[0].Sha256 == new string('c', 64),
                     "FeedFetcher.ParseJsonFeed parses JSON Feed v1.1 items, attachments, and sha256");
 
-                using var db = CatalogDb.OpenInFolder(Path.Combine(box, "catalogdb"));
+                var importDir = Path.Combine(box, "download-library");
+                var imported = new GameLibrary(importDir);
+                string appFile = Put(@"ready-game\bin\Orbit.exe");
+                File.Copy(Environment.ProcessPath!, appFile, true);
+                File.Copy(appFile, Put(@"ready-game\setup.exe"), true);
+                File.Copy(appFile, Put(@"ready-game\bin\CrashReporter.exe"), true);
+                string catalogArt = Put(@"metadata\orbit.png");
+                var coverless = imported.ImportDownload(Path.Combine(box, "ready-game"), "Orbit");
+                Check(coverless != null && coverless.CatalogCover.Length == 0, "coverless first import");
+                var pc = imported.ImportDownload(Path.Combine(box, "ready-game"), "Orbit", catalogArt);
+                Check(pc is { Name: "Orbit", Kind: "PC" } && pc.File == appFile && pc.Cover == catalogArt,
+                    "Auto-add finds the game in a nested folder and uses catalog cover, skipping setup and crash helpers");
+                imported.ImportDownload(Path.Combine(box, "ready-game"), "Orbit", catalogArt);
+                Check(new GameLibrary(importDir).Look(smash).Count(g => g.File == appFile && g.Cover == catalogArt) == 1,
+                    "Auto-added game survives restart with its cover and no duplicate");
+                File.Copy(appFile, Put(@"installer-only\setup.exe"), true);
+                Check(imported.ImportDownload(Path.Combine(box, "installer-only"), "Demo") == null, "Never register an installer as a game");
+                File.Copy(appFile, Put(@"ambiguous\a.exe"), true);
+                File.Copy(appFile, Put(@"ambiguous\b.exe"), true);
+                Check(imported.ImportDownload(Path.Combine(box, "ambiguous"), "Demo") == null, "Ambiguous executables require a player choice");
+                string baseGame = Put(@"ready-rom\First [0100000000000000][v0].nsp");
+                Put(@"ready-rom\First [0100000000000800][v2].nsp");
+                Put(@"ready-rom\DLC.nsp");
+                string localArt = Put(@"ready-rom\cover.png");
+                imported.SetEmulator("Switch", emulator);
+                var addedRom = imported.ImportDownload(Path.Combine(box, "ready-rom"), "First Game", catalogArt);
+                Check(addedRom?.File == baseGame && addedRom.Emulator == emulator && addedRom.Cover == localArt,
+                    "Auto-add uses the base game, configured emulator and local art ahead of catalog art");
+                using (var due = CatalogDb.OpenMemory())
+                {
+                    var fresh = due.AddSource("Fresh", "https://example.org/fresh", "json_feed");
+                    due.RecordSyncOk(fresh.Id, null, null);
+                    Check(CatalogSync.SyncAllAsync(due, onlyDue: true).GetAwaiter().GetResult().SourcesChecked == 0,
+                        "Fresh feeds skip repeat background scan on restart");
+                }
+
+                var mirrors = ArchivePart.Group(new[] { "one.example", "two.example" }
+                    .SelectMany(host => Enumerable.Range(1, 20).Reverse().Select(n => new Uri($"https://{host}/demo.part{n}.rar?ticket={n}"))));
+                Check(mirrors.Count == 2 && mirrors.All(m => m.Length == 20 && m[9].Name == "demo.part10.rar" &&
+                    m.Select(p => p.Link.Host).Distinct().Count() == 1), "Select All keeps 20 numbered volumes in order per mirror");
+                ArchivePart.Validate(mirrors[0]);
+                var mirrorHtml = string.Concat(Enumerable.Range(1, 20).Reverse().Select(n =>
+                    $"<details><a href='https://datanodes.to/id{n}/Demo.part{n:00}.rar'>file</a>" +
+                    $"<a href='https://fuckingfast.co/id{n}#Demo.part{n:00}.rar'>file</a>" +
+                    $"<a href='https://filekeeper.net/id{n}/Demo.part{n:00}.rar'>file</a></details>"));
+                var choices = ArchivePart.Group(FeedFetcher.ArchiveLinks(mirrorHtml, new Uri("https://catalog.example/")));
+                Check(choices.Select(g => g[0].BrowserMirror).SequenceEqual(new[] { "DataNodes", "FuckingFast", "FileKeeper.net" }) &&
+                    choices.All(g => g.Length == 20 && g[0].Name == "Demo.part01.rar" && g[19].Number == 20) &&
+                    choices[1][0].Link.Fragment == "#Demo.part01.rar" &&
+                    ArchivePart.Parse(new Uri("https://filekeeper.net.example/Demo.rar")).BrowserMirror == null,
+                    "Three browser mirrors preserve filenames, separate parts and reject lookalike hosts");
+                foreach (var choice in choices) ArchivePart.Validate(choice);
+                bool gap = false, mix = false;
+                try { ArchivePart.Validate(mirrors[0].Where(p => p.Number != 8).ToArray()); } catch (InvalidDataException) { gap = true; }
+                try { ArchivePart.Validate(new[] { mirrors[0][0], mirrors[1][1] }); } catch (InvalidDataException) { mix = true; }
+                Check(gap && mix, "Unpacking rejects missing volumes and mixed sources");
+                var split = FeedFetcher.ArchiveLinks("""
+                    <a href="demo.7z.002">2</a><a href="demo.7z.001">1</a><a href="next.zip.001">1</a>
+                    """, new Uri("https://one.example/"));
+                var fragment = ArchivePart.Parse(new Uri("https://mirror.example/ref#Title%20Demo.part20.rar"));
+                Check(fragment.Number == 20 && fragment.Name == "Title Demo.part20.rar", "Mirror fragment filenames support multipart selection");
+                var sets = ArchivePart.Group(split);
+                Check(sets.Count == 2 && sets[0][0].Name == "demo.7z.001", "Numbered ZIP and 7z sets stay separate on the same host");
+                using (var multiDb = CatalogDb.OpenMemory())
+                {
+                    foreach (var host in new[] { "one.example", "two.example" })
+                    {
+                        var srcRow = multiDb.AddSource(host, "https://" + host, "json_feed");
+                        multiDb.UpsertGameRelease(srcRow.Id, new CatalogReleaseInput
+                            { SourcePostId = "one", Title = "Same Title", TitleKey = "same-title", SourceUrl = srcRow.Url, RawJson = "{}" });
+                    }
+                    Check(multiDb.ListCatalog().Single().OtherSources.Count == 1, "One catalog card retains both source choices");
+                }
+                if (OperatingSystem.IsWindows() && File.Exists(Path.Combine(Environment.SystemDirectory, "archiveint.dll")))
+                {
+                    string archive = Path.Combine(box, "fixture.zip");
+                    byte[] baseline = new byte[256000];
+                    new Random(73).NextBytes(baseline);
+                    using (var z = System.IO.Compression.ZipFile.Open(archive, System.IO.Compression.ZipArchiveMode.Create))
+                    using (var stream = z.CreateEntry("folder/demo.bin").Open()) stream.Write(baseline);
+                    byte[] bytes = File.ReadAllBytes(archive);
+                    string[] volumes = Enumerable.Range(0, 20).Select(n =>
+                    {
+                        string file = archive + "." + (n+1).ToString("D3");
+                        File.WriteAllBytes(file, bytes[(n*bytes.Length/20)..((n+1)*bytes.Length/20)]);
+                        return file;
+                    }).ToArray();
+                    string ready = Path.Combine(box, "ready");
+                    ArchiveReader.Unpack(volumes, ready, CancellationToken.None);
+                    Check(File.ReadAllBytes(Path.Combine(ready, "folder", "demo.bin")).SequenceEqual(baseline), "20-part ZIP joins and unpacks byte-for-byte");
+                    string rejected = Path.Combine(box, "must-not-exist");
+                    bool incomplete = false, canceled = false, traversal = false;
+                    try { ArchiveReader.Unpack(volumes[..^1], rejected, CancellationToken.None); }
+                    catch (InvalidDataException) { incomplete = true; }
+                    try { ArchiveReader.Unpack(volumes, rejected, new CancellationToken(true)); }
+                    catch (OperationCanceledException) { canceled = true; }
+                    string unsafeZip = Path.Combine(box, "escape.zip");
+                    using (var z = System.IO.Compression.ZipFile.Open(unsafeZip, System.IO.Compression.ZipArchiveMode.Create))
+                        z.CreateEntry("../escape-me");
+                    try { ArchiveReader.Unpack(new[] { unsafeZip }, rejected, CancellationToken.None); }
+                    catch (InvalidDataException) { traversal = true; }
+                    Check(incomplete && canceled && traversal && !Directory.Exists(rejected) &&
+                        !File.Exists(Path.Combine(box, "escape-me")) && !Directory.EnumerateDirectories(box, "must-not-exist.partial-*").Any(),
+                        "Incomplete, canceled and traversal archives leave no unpacked folder");
+                }
+
+                var files = FeedFetcher.ArchiveLinks("""
+                    <a href="/files/game.zip?ticket=abc&amp;expires=2">file</a>
+                    <a href="/files/game.zip?ticket=abc&amp;expires=2">same</a>
+                    <a href="http://example.org/bad.zip">HTTP</a><a href="https://localhost/x.rar">local</a>
+                    <a href="https://example.org/landing">html</a><a href="https://example.org/game.part1.rar">part</a>
+                    """, new Uri("https://example.org/item"));
+                Check(files.Count == 2 && FeedFetcher.IsZipPackage(files[0].AbsoluteUri) &&
+                    files[0].Query == "?ticket=abc&expires=2" && !FeedFetcher.IsZipPackage(files[1].AbsoluteUri),
+                    "In-app picker accepts archive links with signed queries and rejects pages and insecure links");
+                var direct = FeedFetcher.ParseJsonFeed("""
+                    {"items":[{"id":1,"title":"Demo","download_url":"https://example.org/g.7z"}]}
+                    """, "https://example.org/feed");
+                Check(direct.Single().DownloadUrl == "https://example.org/g.7z", "Direct file field passes through to Downloads");
+                var downloadTest = Path.Combine(box, "downloads-test");
+                Directory.CreateDirectory(downloadTest);
+                string tmpFile = Path.Combine(downloadTest, "test.tmp");
+                File.WriteAllText(tmpFile, "<html>confirm</html>");
+                bool refusedHtml = false;
+                try { CatalogSync.SaveDownloadedFile(tmpFile, downloadTest, files[0].AbsoluteUri); }
+                catch (InvalidDataException) { refusedHtml = true; }
+                Check(refusedHtml && !File.Exists(Path.Combine(downloadTest, "game.zip")), "Download rejects HTML pretending to be a ZIP");
+                File.Delete(tmpFile);
+                using (var demo = System.IO.Compression.ZipFile.Open(tmpFile, System.IO.Compression.ZipArchiveMode.Create))
+                    demo.CreateEntry("sample.txt");
+                string savedFile = CatalogSync.SaveDownloadedFile(tmpFile, downloadTest, files[0].AbsoluteUri);
+                Check(File.Exists(savedFile) && !File.Exists(Path.Combine(downloadTest, "sample.txt")), "Discovered archives save without extraction");
+                File.Copy(savedFile, tmpFile);
+                bool duplicateRefused = false;
+                try { CatalogSync.SaveDownloadedFile(tmpFile, downloadTest, files[0].AbsoluteUri); }
+                catch (IOException) { duplicateRefused = true; }
+                Check(duplicateRefused, "In-app downloads never overwrite a previous file");
+
+                var indexItems = FeedFetcher.ParseJsonFeed("""
+                    [{"id":72,"title":"Sample","image":{},"thumbnail":"https://example.org/thumb.png"},null,{"id":false}]
+                    """, "https://example.org/index.json");
+                Check(indexItems.Count == 1 && indexItems[0].SourcePostId == "72" &&
+                    indexItems[0].CoverUrl == "https://example.org/thumb.png", "Numeric index IDs and thumbnail fallback");
+                var elAmigos = FeedFetcher.ParseElAmigosList(
+                    "<div>05.12.2026</div><a href='/data/Test-Game.html'><b>Test Game</b> DOWNLOAD</a>", "https://www.elamigos.site/");
+                Check(elAmigos.Count == 1 && elAmigos[0].SourcePostId == "Test-Game" && elAmigos[0].Title == "Test Game" &&
+                    elAmigos[0].PublishedAt == "2026-12-05T12:00:00", "ElAmigos dated HTML list parser");
+                var jsonIndex = FeedFetcher.ParseJsonFeed(
+                    "[{\"id\":\"entry-1\",\"title\":\"Sized\",\"url\":\"https://example.org/post\",\"size\":\"2.1 GB\"}]",
+                    "https://example.org/index.json");
+                Check(jsonIndex.Count == 1 && jsonIndex[0].SourcePostId == "entry-1" && jsonIndex[0].SourceUrl == "https://example.org/post" &&
+                    jsonIndex[0].Version == "2.1 GB", "String index IDs, url fallback, and size metadata");
+
+                string feedFolder = Path.Combine(box, "feed-upgrade");
+                using (var existing = new CatalogDb(Path.Combine(feedFolder, "catalog.sqlite3")))
+                    existing.AddSource("Personal", "https://example.org/custom", "rss", false);
+                using (var upgraded = CatalogDb.OpenInFolder(feedFolder))
+                {
+                    var sources = upgraded.ListSources();
+                    Check(sources.Count(x => x.Kind == "json_feed" && x.Enabled) == 6 &&
+                        CatalogExtras.Feeds().All(feed=>sources.Any(x=>x.Name==feed.Name && x.Enabled)) &&
+                        new[]{"SteamRIP","Sakura Shop","NXbrew","DODI Repacks","Ziperto","Romslab Switch"}.All(name=>sources.Any(x=>x.Name==name && x.Enabled)) &&
+                        sources.Any(x => x.Name == "Personal" && !x.Enabled), "Built-in metadata feeds preserve custom sources");
+                    upgraded.DeleteSource(sources.Single(x => x.Name == "GameDrive").Id);
+                    upgraded.ToggleSource(sources.Single(x => x.Name == "NSWVault").Id, false);
+                }
+                using (var reopened = CatalogDb.OpenInFolder(feedFolder))
+                    Check(!reopened.ListSources().Any(x => x.Name == "GameDrive") &&
+                        !reopened.ListSources().Single(x => x.Name == "NSWVault").Enabled, "Deleted and disabled feeds stay that way on reopen");
+
+                using (var wp = CatalogDb.OpenMemory())
+                {
+                    var source = wp.AddSource("Posts", "https://example.org/wp-json/wp/v2/posts?categories=5&order=desc", "json_feed");
+                    var originalTransport = FeedFetcher.TestTransport;
+                    bool skip = FeedFetcher.SkipBackoffDelayForTest;
+                    try
+                    {
+                        FeedFetcher.SkipBackoffDelayForTest = true;
+                        var queries = new List<string>();
+                        FeedFetcher.TestTransport = (uri, _, _) =>
+                        {
+                            queries.Add(uri.Query);
+                            string page = uri.Query.Contains("orderby=modified")
+                                ? """[{"id":1,"title":{"rendered":"Day &amp; Night"},"date_gmt":"2025-01-02T00:00:00","modified_gmt":"2025-01-09T00:00:00"}]"""
+                                : uri.Query.Contains("page=2")
+                                ? """[{"id":101,"title":"Next","date_gmt":"2025-01-03T00:00:00"}]"""
+                                : System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(1,100).Select(k =>
+                                    new { id = k, title = "Sample " + k, date_gmt = "2025-01-02T00:00:00" }));
+                            return Task.FromResult((System.Net.HttpStatusCode.OK, page, (string)null, (TimeSpan?)null));
+                        };
+                        var first = CatalogSync.SyncAllAsync(wp).GetAwaiter().GetResult();
+                        Check(first.Errors.Count == 0 && wp.CountReleases() == 101 && queries.Count == 3 &&
+                            queries.All(q => q.Contains("categories=5")) && wp.ListCatalog().Any(r => r.Title == "Day & Night" && r.DownloadUrl == null),
+                            "WordPress pages, category filters, deduplication and modified sweep");
+                        queries.Clear();
+                        var again = CatalogSync.SyncAllAsync(wp).GetAwaiter().GetResult();
+                        Check(again.ChangedCount == 0 && queries[0].Contains("after=2025-01-02T23%3A59%3A59Z") &&
+                            !queries.Last().Contains("after="), "WordPress checkpoint resumes with boundary overlap");
+                        FeedFetcher.TestTransport = (_, _, _) => throw new System.Net.Http.HttpRequestException("offline");
+                        Check(CatalogSync.SyncAllAsync(wp).GetAwaiter().GetResult().Errors.Count == 1 &&
+                            wp.GetSyncState(source.Id)?.Cursor == "2025-01-03T00:00:00Z" && wp.CountReleases() == 101,
+                            "WordPress failures retain the committed checkpoint and cached posts");
+                    }
+                    finally { FeedFetcher.TestTransport = originalTransport; FeedFetcher.SkipBackoffDelayForTest = skip; }
+                }
+
+                using var db = new CatalogDb(Path.Combine(box, "catalogdb", "catalog.sqlite3"));
                 var s1 = db.AddSource("GH", "https://api.github.com/repos/a/b/releases", "github_releases", true);
                 db.RecordSyncOk(s1.Id, "\"etag-1\"", "cursor-1");
                 db.RecordSyncError(s1.Id, "HTTP 429");
@@ -653,6 +953,56 @@ static class GamesTests
                     && !Directory.Exists(newNonExistentDest)
                     && CatalogSync.IsDestinationOwnedOrEmpty(newNonExistentDest, "my-game"),
                     "CatalogSync.ExtractZipSafe removes newly created target and nested directories on mid-publication IO failure");
+
+                // Ad-redirect / popunder host blocking & strict same-site navigation checks
+                Check(FeedFetcher.IsBlockedAdHost("vault11.link-vault.org")
+                    && FeedFetcher.IsBlockedAdHost("free.helloword123.uk")
+                    && FeedFetcher.IsBlockedAdHost("link-vault.org")
+                    && !FeedFetcher.IsBlockedAdHost("github.com")
+                    && !FeedFetcher.IsArchiveLink("https://vault11.link-vault.org/file.zip")
+                    && FeedFetcher.IsAllowedSameSiteNavigation(new Uri("https://github.com/a/b"), new Uri("https://www.github.com/a/b/releases"))
+                    && !FeedFetcher.IsAllowedSameSiteNavigation(new Uri("https://github.com/a/b"), new Uri("https://free.helloword123.uk/offer")),
+                    "FeedFetcher blocks ad-locker hosts (link-vault.org, helloword123.uk) and cross-site redirects");
+
+                // Strict poster key versioning & GTA community leaderboard comparability + metadata refresh tests
+                Check(CoverArt.PosterKey("End of Abyss").StartsWith("catalogposter2", StringComparison.Ordinal),
+                    "CoverArt.PosterKey uses v2 namespace so stale pre-strict mismatched posters are never served");
+
+                var gtaProjects = GtaCommunity.DefaultProjects();
+                var gtaBench = GtaCommunity.DefaultBenchmarks();
+                var bFox = gtaBench.Single(b => b.Id == "foxhound-20261128");
+                var bVic = gtaBench.Single(b => b.Id == "victory-nvidia-20261130");
+                var bXcl = gtaBench.Single(b => b.Id == "xcl-unmeasured");
+                var bDrv = gtaBench.Single(b => b.Id == "foxhound-083-drives");
+                Check(gtaProjects.Any(p => p.Id == "victory-nvidia" && p.PipelineBookSupport)
+                    && gtaProjects.Any(p => p.Id == "foxhound" && p.PipelineBookSupport)
+                    && gtaProjects.Any(p => p.Id == "anyxboxx")
+                    && gtaProjects.Any(p => p.Id == "xcl" && p.License.Contains("GPL-2.0"))
+                    && gtaProjects.All(p => FeedFetcher.IsSafeHttpsUrl(p.OfficialRepoUrl) && !FeedFetcher.IsBlockedAdHost(new Uri(p.OfficialRepoUrl).Host))
+                    && GtaCommunity.AreDirectlyComparable(bFox, bVic)
+                    && !GtaCommunity.AreDirectlyComparable(bFox, bXcl)
+                    && !GtaCommunity.AreDirectlyComparable(bFox, bDrv),
+                    "GtaCommunity registry verifies official maintainer URLs, VICTORY_PIPELINE_BOOK support, and strict leaderboard comparability");
+
+                string gtaCacheDir = Path.Combine(box, "gta-cache");
+                var origGtaTransport = GtaCommunity.TestTransport;
+                try
+                {
+                    GtaCommunity.TestTransport = (uri, _) =>
+                    {
+                        if (uri.AbsolutePath.Contains("readmet3xt-lab/foxhound", StringComparison.OrdinalIgnoreCase))
+                            return Task.FromResult((System.Net.HttpStatusCode.OK,
+                                """[{"tag_name":"v0.8.4","published_at":"2026-12-27T10:00:00Z","html_url":"https://github.com/readmet3xt-lab/foxhound/releases/tag/v0.8.4"}]"""));
+                        return Task.FromResult((System.Net.HttpStatusCode.NotFound, "[]"));
+                    };
+                    var refresh = GtaCommunity.RefreshMetadataAsync(gtaCacheDir, gtaProjects).GetAwaiter().GetResult();
+                    var reloadedGta = GtaCommunity.LoadProjectsWithCache(gtaCacheDir);
+                    var fhReloaded = reloadedGta.Single(p => p.Id == "foxhound");
+                    Check(refresh.Updated == 1 && fhReloaded.LatestVersion == "v0.8.4" && fhReloaded.UpdatedDate == "2026-12-27"
+                        && fhReloaded.ReleasesUrl == "https://github.com/readmet3xt-lab/foxhound/releases/tag/v0.8.4",
+                        "GtaCommunity.RefreshMetadataAsync safely refreshes and caches official GitHub release metadata only");
+                }
+                finally { GtaCommunity.TestTransport = origGtaTransport; }
             }
         }
         finally { try { Directory.Delete(box, true); } catch (IOException) { } }

@@ -308,7 +308,8 @@ namespace OpenSmash.Launcher
             _statusLabel.Text = "Checking enabled feeds...";
             try
             {
-                var summary = await CatalogSync.SyncAllAsync(_db);
+                var summary = await CatalogSync.SyncAllAsync(_db,
+                    browserFeed: DownloadConfirmation.BrowserFeedReader(this, interactive: true));
                 Changed = true;
                 _statusLabel.Text = summary.Errors.Count > 0
                     ? $"Checked {summary.SourcesChecked} \u2022 {summary.ChangedCount} new \u2022 {summary.Errors.Count} err"
@@ -362,7 +363,17 @@ namespace OpenSmash.Launcher
 
                 string pillText;
                 Color pillBack, pillFore;
-                if (!string.IsNullOrEmpty(src.LastError))
+                if (DownloadConfirmation.BrowserFeedsEnabled && src.LastError?.StartsWith("Challenged:", StringComparison.Ordinal) == true)
+                {
+                    pillText = "Challenged";
+                    pillBack = RedSoft; pillFore = RedInk;
+                }
+                else if (DownloadConfirmation.BrowserFeedsEnabled && src.LastError?.StartsWith("Blocked:", StringComparison.Ordinal) == true)
+                {
+                    pillText = "Blocked";
+                    pillBack = RedSoft; pillFore = RedInk;
+                }
+                else if (!string.IsNullOrEmpty(src.LastError))
                 {
                     pillText = "Error: " + (src.LastError.Length > 22 ? src.LastError[..22] + "..." : src.LastError);
                     pillBack = RedSoft; pillFore = RedInk;
@@ -370,7 +381,8 @@ namespace OpenSmash.Launcher
                 else if (!string.IsNullOrEmpty(src.LastOkAt))
                 {
                     string t = DateTime.TryParse(src.LastOkAt, out var dt) ? dt.ToLocalTime().ToString("t") : src.LastOkAt;
-                    pillText = "\u2713 Synced " + t;
+                    pillText = DownloadConfirmation.BrowserFeedsEnabled && src.Cursor == "browser:rss" ? "OK · Browser RSS" :
+                        DownloadConfirmation.BrowserFeedsEnabled && src.Cursor == "browser:wp-rest" ? "OK · Browser REST" : "\u2713 Synced " + t;
                     pillBack = GreenSoft; pillFore = GreenInk;
                 }
                 else

@@ -1,10 +1,10 @@
-# OpenSmash Friends
+# Lumina Play
 
-An add-on for the OpenSmash launcher: a friends list with private rollback lobbies, invites, online status, messages and voice.
-It is not part of OpenSmash and not made by its authors. No game files are in here: you need your own OpenSmash.
+An independent game launcher with a library, catalog, downloads, and tools for supported games. Its OpenSmash integration also has a friends list, private rollback lobbies, invites, messages, and voice.
+It is not part of OpenSmash and not made by its authors. No game files are included; you need your own game files.
 
-**Install:** take `OpenSmash_FriendsAddon.zip` from the newest release, unpack it anywhere, run `Install.cmd`. `Restore.cmd` takes it away again.
-**Updates:** Friends asks before it installs a new version, and takes only signed ones.
+**Install:** download `LuminaPlaySetup.exe` from the newest release and open it. It unpacks the signed package and starts the guided setup. The ZIP is still available for people who prefer to unpack it and run `Install.cmd` themselves. `Restore.cmd` removes the add-on again.
+**Updates:** Lumina Play asks before it installs a new version, and takes only signed ones.
 
 **Features:** the whole list is in [FEATURES.md](FEATURES.md).
 

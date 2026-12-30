@@ -49,7 +49,7 @@ function Say($m, $seconds) {
     if ($NoStart -or $env:OPENSMASH_FRIENDS_QUIET -eq '1') { return }
     . "$addon\window.ps1"
     Wait-Reopen
-    Open-SetupWindow -Title 'OpenSmash Friends' -Steps @()
+    Open-SetupWindow -Title 'Lumina Play' -Steps @()
     try { $null = Ask-Setup -Question $m -Buttons @('OK') -After $seconds }
     finally { Close-SetupWindow }
 }
@@ -80,7 +80,7 @@ function Test-Dotnet {
     $ErrorActionPreference = 'Continue'
     if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { return 'the .NET 8 SDK is not installed' }
     $sdks = @(& dotnet --list-sdks 2>$null | Where-Object { $_ -match '^(\d+)\.' -and [int]$Matches[1] -ge 8 })
-    $desktop = @(& dotnet --list-runtimes 2>$null | Where-Object { $_ -match '^Microsoft\.WindowsDesktop\.App (\d+)\.' -and [int]$Matches[1] -ge 8 })
+    $desktop = @(& dotnet --list-runtimes 2>$null | Where-Object { $_ -match '^Microsoft\.WindowsDesktop\.App (\d+)\.' -and [int]$Matches[1] -eq 8 })
     if (-not $sdks) { return 'the .NET SDK 8 or later is not installed' }
     if (-not $desktop) { return 'the .NET 8 desktop runtime is not installed' }
     ''
@@ -121,6 +121,8 @@ function Invoke-Dotnet($what, $arguments, $exe = 'dotnet', [switch]$Any) {
 # What is built is the package's own files, the ones files.txt names: a copy of an old source that lies beside them, or a file of a
 # version before, does not get into it. (A source folder without files.txt is built as it is.)
 function Copy-Sources($to, [string[]]$folders) {
+    if ($folders -contains 'core') { Copy-Item -LiteralPath "$addon\firewall.ps1" -Destination $to }
+    if ($folders -contains 'companion') { Copy-Item -LiteralPath "$addon\version.txt" -Destination $to }
     $names = @(Get-Names)
     foreach ($d in $folders) {
         if (-not $names) { Copy-Item (Join-Path $addon $d) $to -Recurse; continue }
@@ -228,7 +230,7 @@ function Update-Companion {
         $whole = $true
         Write-Log 'the companion before was put back'
     }
-    $stamp = Get-Stamp @("$addon\core", "$addon\ui", "$addon\companion", "$addon\route")
+    $stamp = Get-Stamp @("$addon\core", "$addon\ui", "$addon\companion", "$addon\route") @("$addon\version.txt", "$addon\firewall.ps1")
     if ($whole -and (Get-Content (Join-Path $folder 'built.txt') -TotalCount 1) -eq $stamp) {
         try { Add-Route $folder } catch { Write-Log "the route: $_" }   # (all else works without it)
         return ''
@@ -280,8 +282,8 @@ function Update-Tab {
     if (Test-Path (Join-Path $root 'config\update-game-build.pending')) { return 'the OpenSmash update is not finished' }
     # (the launcher's icon: the player's own launcher.ico in Friends' folder, else ours)
     $icon = Join-Path $(if ($env:OPENSMASH_FRIENDS_DIR) { $env:OPENSMASH_FRIENDS_DIR } else { Join-Path $env:LOCALAPPDATA 'OpenSmashFriends' }) 'launcher.ico'
-    if (-not (Test-Path $icon)) { $icon = Join-Path $addon 'companion\opensmash.ico' }
-    $key = Get-Stamp @("$root\OpenSmash.Launcher", "$root\OpenSmash.Core", "$root\locales", "$addon\core", "$addon\ui", "$addon\integration", "$addon\patcher") @($icon, "$root\OpenSmash.Avalonia\Core\ThemePresets.cs")
+    if (-not (Test-Path $icon)) { $icon = Join-Path $addon 'companion\LuminaPlay.ico' }
+    $key = Get-Stamp @("$root\OpenSmash.Launcher", "$root\OpenSmash.Core", "$root\locales", "$addon\core", "$addon\ui", "$addon\integration", "$addon\patcher") @($icon, "$addon\firewall.ps1", "$root\OpenSmash.Avalonia\Core\ThemePresets.cs")
     $key = "$version-" + $key.Substring(0, 24)
     $ready = Join-Path $kept "$key.exe"
     $running = [bool](Get-Process OpenSmash -ErrorAction SilentlyContinue)
@@ -473,12 +475,49 @@ if (-not $can) {   # (a tab with no companion behind it does nothing)
 $repairLinks = -not (Get-Process -Name OpenSmash.Friends -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $app })
 $show = if ($automatic) { '--show --reopen' } else { '--show' }
 Wait-Reopen
-if (Get-Process OpenSmash -ErrorAction SilentlyContinue) {   # (open already: its window comes to the front)
-    Wait-Reopen
-    $p = Start-Process $app "--root `"$root`" --addon `"$addon`" $show" -PassThru; $null = $p.Handle
-    if ($p.WaitForExit(10000) -and $p.ExitCode -eq 3) { Say 'Friends is in use by another OpenSmash folder. Close that OpenSmash first, then open this one.' 15; exit 8 }
-    return
-}
+# Setup is serialized above, but two shortcuts can reach this final start together.
+# Hold the launch lock until the new process exists, then a later click can focus it.
+$launchOne = New-Object Threading.Mutex($false, ('Local\OpenSmashFriendsLaunch' + ($root -replace '\W', '_')))
+try { $launchGot = $launchOne.WaitOne(10000) } catch [Threading.AbandonedMutexException] { $launchGot = $true }
+if (-not $launchGot) { $launchOne.Dispose(); Say 'Lumina Play is opening. Try again in a moment.' 8; exit 4 }
+try {
+    $runningLaunchers = @(Get-Process OpenSmash -ErrorAction SilentlyContinue | Where-Object {
+        try {
+            $command = (Get-CimInstance Win32_Process -Filter "ProcessId = $($_.Id)" -ErrorAction SilentlyContinue).CommandLine
+            $command -notmatch '(?i)(?:^|\s)--play(?:\s|$)' # --play waits for the game without showing a launcher
+        } catch { $true }
+    })
+    if ($runningLaunchers.Count) {
+        $ours = @($runningLaunchers | Where-Object {
+            try { $_.Path -and $_.Path.StartsWith($root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) } catch { $false }
+        })
+        if (-not $ours.Count) {
+            Say 'Another OpenSmash launcher is already running. Close it before opening this one.' 15
+            exit 8
+        }
+        Add-Type -Namespace LuminaPlay -Name ExistingWindow -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool ShowWindow(System.IntPtr window, int how);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool SetForegroundWindow(System.IntPtr window);
+'@
+        for ($i = 0; $i -lt 30; $i++) {
+            foreach ($p in $ours) {
+                try {
+                    $p.Refresh()
+                    if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
+                        Wait-Reopen
+                        [LuminaPlay.ExistingWindow]::ShowWindow($p.MainWindowHandle, 9) | Out-Null
+                        [LuminaPlay.ExistingWindow]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+                        return
+                    }
+                } catch { }
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        # A live launcher can still be starting or doing hidden update work. Do not start a second one.
+        return
+    }
 if ($may -match '^go (\S+)') { $env:OSF_KEEP = '1'; $env:OSF_UPDATE_OK = $Matches[1] } elseif ($may -and $may -ne 'own') { $env:OSF_KEEP = '1'; $env:OSF_UPDATE_OK = ''; $env:OPENSMASH_FORCED_UPDATE = '0' }
 $env:OPENSMASH_FRIENDS_APP = $app; $env:OPENSMASH_FRIENDS_ROOT = $root; $env:OPENSMASH_FRIENDS_ADDON = $addon
 if ($Play) { $env:OSF_PLAY = '1' }
@@ -490,6 +529,8 @@ else {
     Start-Process $app "--root `"$root`" --addon `"$addon`" --no-tab `"$($why -replace '["\\]', '')`" $show"
     if ($why -eq 'the OpenSmash update is not finished') { Wait-Reopen; Start-Process $official -WorkingDirectory $root -WindowStyle Minimized }
 }
+}
+finally { $launchOne.ReleaseMutex(); $launchOne.Dispose() }
 if ($repairLinks) {
     try { . "$addon\shortcuts.ps1"; $did = @(Set-Shortcuts $addon $root); if ($did) { Write-Log "now open this launcher: $($did -join ', ')" } } catch { Write-Log "the shortcuts: $_" }
 }

@@ -34,7 +34,7 @@ namespace OpenSmash.Launcher
         /// <summary>true: Steam has to be restarted for it, and that was not known before</summary>
         public async Task<bool> Look(bool now = false)
         {
-            if (Busy || !now && DateTime.UtcNow - _last < TimeSpan.FromHours(1) || !File.Exists(Path.Combine(_addon, "steam.ps1")) || File.Exists(Path.Combine(_addon, "restored.txt")) || Runs == Script && !Here()) return false;
+            if (Busy || !now && DateTime.UtcNow - _last < TimeSpan.FromHours(1) || !File.Exists(Path.Combine(_addon, "steam.ps1")) || File.Exists(Path.Combine(_addon, "restored.txt")) || Runs == Script && (!SteamLibrary.IsAutoSyncEnabled() || !Here())) return false;
             string before = State;
             await Go("-Quiet");
             return State == "restart" && before != "restart";

@@ -137,16 +137,27 @@ namespace OpenSmash.FriendsCore
             ReadLogs();
         }
 
+        Task? _networkTask;
         // The router keeps an opened port for two hours, or less when it says so: asked again after half of that. A failed try: again after five minutes.
-        async Task OpenPorts(bool now = false)
+        async Task OpenPorts(bool now = false, bool manual = false)
         {
-            if (_portsBusy || _disposed) return;
+            if (_disposed) return;
+            if (_portsBusy)
+            {
+                if ((now || manual) && _networkTask != null) await _networkTask;
+                if (_portsBusy || _disposed) return;
+            }
             if (!Data.Ports) { _portsHeld = false; _portsBusy = true; try { if (_ports.State != PortState.Off) await Task.Run(_ports.Dispose); if (!_tidied) { _tidied = true; await Task.Run(_ports.Tidy); } } finally { _portsBusy = false; } return; }
             if (!now && DateTime.UtcNow - _portsAt < (_ports.State is PortState.Open or PortState.ByHand or PortState.Shared ? _ports.Renew : TimeSpan.FromMinutes(_portsHeld ? 1 : 5))) return;
             _portsBusy = true;
             _portsAt = DateTime.UtcNow;
             var before = _ports.State;
-            try { await Task.Run(_ports.Open); }
+            try
+            {
+                _networkTask = Task.Run(() => _ports.Reconcile(_root, Addon, manual));
+                await _networkTask;
+                if (_ports.Status.Length > 0) Note(_ports.Status);
+            }
             finally { _portsBusy = false; }
             _portsHeld = _ports.State is PortState.Open or PortState.ByHand or PortState.Shared || _portsHeld && _playing;
             if (_ports.State != before) { Note("router: " + _ports.State); Changed(); }
@@ -736,22 +747,7 @@ namespace OpenSmash.FriendsCore
                 }
                 if (host)
                 {
-                    if (Data.Ports) await OpenPorts(_ports.State is PortState.Off or PortState.None);
-                    if (_ports.State is PortState.Off or PortState.None && !Data.RouterWarnOff && !GameStart.Ini(_root, "upnp_warn").Equals("off", StringComparison.OrdinalIgnoreCase))
-                    {
-                        Message = "Checking the router...";
-                        Changed();
-                        if (await Task.Run(PrivatePlay.LookAtRouter) == PrivatePlay.Router.None)
-                        {
-                            var (go, never) = await front.Ask(new FriendsAsk
-                            {
-                                Text = "The port could not be opened by itself.\n\nDid you forward UDP 39420 (and 39421) to this PC in your router? Then all is well: tick the box and host. If not, turn on UPnP in the router, or friends outside your network may not be able to join.",
-                                Yes = "Host anyway", No = "Back", CanSilence = true,
-                            });
-                            if (!go) return Say("");
-                            if (never) Data.RouterWarnOff = true;
-                        }
-                    }
+                    if (Data.Ports) await OpenPorts(true);
                 }
                 else
                 {
@@ -1157,7 +1153,7 @@ namespace OpenSmash.FriendsCore
                 case "unblock": Data.Unblock(c.Name); Save(); break;
                 case "forget": Data.History.RemoveAll(h => h.Name == c.Name); Save(); break;
                 case "online": Data.Online = !Data.Online; Save(); Tick(); break;
-                case "ports": Data.Ports = !Data.Ports; Save(); await OpenPorts(true); Message = Data.Ports ? PortsSay() : "The ports opened by Friends are closed again. Your router's own rules are untouched."; break;
+                case "ports": Data.Ports = !Data.Ports; _tidied = false; Save(); await OpenPorts(true, true); Message = Data.Ports ? PortsSay() : "The ports opened by Friends are closed again. Your router's own rules are untouched."; break;
                 case "kartjoin": if (friend != null) HopKart(friend); break;
                 case "kartnotes": Data.KartNotes = !Data.KartNotes; Save(); break;
                 case "onlinenotes": Data.OnlineNotes = !Data.OnlineNotes; Save(); Message = Data.OnlineNotes ? "You are told when a friend comes online." : "You are not told when a friend comes online."; break;
@@ -1285,19 +1281,15 @@ namespace OpenSmash.FriendsCore
         {
             Message = "Testing your router...";
             Changed();
-            if (Data.Ports) { await OpenPorts(true); Message = PortsSay(); return; }
-            Message = await Task.Run(PrivatePlay.LookAtRouter) switch
-            {
-                PrivatePlay.Router.Open => "UDP 39420 is open to this PC: friends should be able to join you.",
-                PrivatePlay.Router.Ready => "Your router can open ports (UPnP): the game asks it for UDP 39420 when you host. Nothing was changed.",
-                _ => "No router with UPnP answered. Friends may still get in; if not, turn on UPnP or forward UDP 39420 to this PC.",
-            };
+            if (!Data.Ports) { Message = "Automatic port forwarding is off."; return; }
+            await OpenPorts(true, true);
+            Message = PortsSay();
         }
 
-        string PortsSay() => _ports.State switch
+        string PortsSay() => _ports.Status.Length > 0 ? _ports.Status : _ports.State switch
         {
             PortState.Open => "UDP 39420 and 39421 are open to this PC: friends can join, message and call you.",
-            PortState.ByHand => "Your router already uses these ports by a rule of its own. If that rule is for this PC, all is well.",
+            PortState.ByHand => "Already configured (existing manual port forward)",
             PortState.Taken => "Another device in your network has UDP 39420 or 39421 in the router: close it there, or friends may not reach you.",
             PortState.Shared => "The ports are open, but your internet provider shares your address with others: friends may not reach you. Let the friend host, or ask the provider for a public address.",
             _ => "No router answered that opens ports by itself. If you forwarded UDP 39420 and 39421 to this PC yourself, all is well; if not, turn on UPnP in the router.",

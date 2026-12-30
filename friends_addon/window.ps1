@@ -7,7 +7,7 @@ function Get-FirewallHelper($folder) {
         $hash = [Security.Cryptography.SHA256]::Create()
         try { $sum = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','') }
         finally { $hash.Dispose() }
-        if ($sum -ne '8116FC4999D140DA2447389F44B542285A1D70BB15616ADF474B1D625BA84146') { return }
+        if ($sum -ne '8D5477DC4DBAAE341DC0E3873392E55AAEDE7A8849710515B6AC2AFEC7A14B5B') { return }
         $source = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff)
         [scriptblock]::Create($source)
     } catch { return }

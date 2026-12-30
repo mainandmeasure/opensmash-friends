@@ -95,7 +95,22 @@ try {
         Check ((Sync-FriendsFirewall $policy $specs $false $false) -eq 'change' -and !$policy.Rules.Count) 'read-only preflight'
         Check ((Sync-FriendsFirewall $policy $specs $false $true) -eq 'ready' -and $policy.Rules.Count -eq 2) 'both stand-in rules created'
         Check ((Sync-FriendsFirewall $policy $specs $false $false) -eq 'ready') 'second setup needs no prompt'
-        $policy.Rules[0].Enabled = $false
+        $stale = $policy.Rules[0].PSObject.Copy()
+        $stale.Name = 'old game'
+        $stale.ApplicationName = "$box\previous\ssbu.exe"
+        $policy.Rules.Add($stale)
+        $stray = $stale.PSObject.Copy()
+        $stray.Name = 'old launcher'
+        $stray.ApplicationName = "$box\OpenSmash.exe"
+        $policy.Rules.Add($stray)
+        Add-Member -InputObject $policy.Rules -MemberType ScriptMethod -Name Remove -Force -Value {
+            param($name)
+            for ($i=0; $i -lt $this.Count; $i++) { if ($this[$i].Name -eq $name) { $this.RemoveAt($i); break } }
+        }
+        Check ((Sync-FriendsFirewall $policy $specs $false $false) -eq 'change' -and $policy.Rules.Count -eq 4) 'scan sees both obsolete paths without writing'
+        Check ((Sync-FriendsFirewall $policy $specs $false $true) -eq 'ready' -and $policy.Rules.Count -eq 2 -and
+            @($policy.Rules | Where-Object ApplicationName -eq $specs[0].Path).Count -eq 1) 'one game rule and one companion after repair'
+        ($policy.Rules | Where-Object ApplicationName -eq $specs[1].Path).Enabled = $false
         Check ((Sync-FriendsFirewall $policy $specs $false $false) -eq 'conflict') 'respect disabled rule'
     } elseif ($Finish) {
         function Get-ItemProperty { @{ SteamPath = $box } }
@@ -119,12 +134,18 @@ try {
             $null = & $saved -Folder $folder -Remove -Apply
             Check ($setup.Command.Contains($saved.ToString()) -and !$setup.Command.Contains('swapped')) 'elevate only the checked copy'
         }
-        function Get-FirewallHelper { { param($Folder,[switch]$Apply); if ($Apply) { 'failed' } else { 'change' } } }
         Finish-Friends $folder
+        $env:OPENSMASH_FRIENDS_DIR = $box
+        foreach ($value in '0','false','bad','') {
+            [IO.File]::WriteAllText("$box\steam_sync.txt",$value)
+            Add-Steam $folder
+            Check (!(Test-Path "$box\steam-ran.txt")) "Steam disabled for [$value]"
+        }
+        [IO.File]::WriteAllText("$box\steam_sync.txt",'1')
         Add-Steam $folder
         Open-Friends $folder
         $log = Get-SetupLog
-        Check ($setup.Notes -match 'Firewall access') 'declined elevation is kept in mind'
+        Check ($setup.Notes -match 'Firewall access') 'unavailable network helper is kept in mind'
         Check ((Test-Path "$box\steam-ran.txt") -and (Test-Path "$box\opened.txt")) 'Steam and the start still happen after a firewall failure'
         Check (!($log | Where-Object { $_ -cmatch '^(ALLOW|SKIP|ADD TO STEAM|OPEN|CLOSE|INSTALL SDK)$' })) 'nothing was asked'
     } elseif ($Copy -or $Tab) {

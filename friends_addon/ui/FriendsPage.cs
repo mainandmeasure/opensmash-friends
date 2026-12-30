@@ -12,6 +12,11 @@ using OpenSmash.FriendsCore;
 
 namespace OpenSmash.Launcher
 {
+    static class LauncherBrand
+    {
+        public const string Name = "Lumina Play";
+    }
+
     /// <summary>the window a page is drawn in</summary>
     interface IFriendsHost
     {
@@ -53,6 +58,8 @@ namespace OpenSmash.Launcher
     {
         readonly IFriendsHost _h;
         readonly IFriendsLink _link;
+        readonly BackgroundMusic _bgm = new();
+        readonly PcHardwareProfile _pcProfile;
         int _tab;   // tab: 0 friends, 1 recent, 2 blocked, 3 Steam, 4 the game's settings, 5 the switches
         string _chosen = "", _note = "";   // _chosen: who the row on the screen is, whatever place it has now
         int _answered;
@@ -61,7 +68,24 @@ namespace OpenSmash.Launcher
         public FriendsPage(IFriendsHost host, IFriendsLink link)
         {
             _h = host; _link = link; _press = Click; _motion = new Beat(host.Window, Moved);
-            BufferedGraphicsManager.Current.MaximumBuffer = new Size(3840, 2160);   // (kept from picture to picture, not made anew)
+            _pcProfile = PcProfile.Current(FriendsPlace.Folder);
+            try
+            {
+                // This is a reuse limit, not an allocation. A window larger than the primary
+                // display otherwise allocates a temporary back buffer for every paint.
+                BufferedGraphicsManager.Current.MaximumBuffer = _pcProfile.PerformanceTier == "Compatibility"
+                    ? new Size(1920, 1080) : new Size(3840, 2160);
+            }
+            catch { } // safe on low-memory / varied GPU PCs
+            host.Window.MouseDown += (_, e) => { if (!_disposed && e.Button == MouseButtons.Left) TryDragBgmVolume(e.Location, true); };
+            host.Window.MouseUp += (_, _) => EndBgmVolumeDrag();
+            host.Window.MouseCaptureChanged += (_, _) => { if (_draggingBgmVol && !_h.Window.IsDisposed && !_h.Window.Capture) EndBgmVolumeDrag(); };
+            host.Window.MouseMove += (_, e) => { if (!_disposed) { if (!TryDragBgmVolume(e.Location, false)) SyncPointerImmediate(e.Location); } };
+            host.Window.KeyPress += (_, e) => { if (!_disposed) HandleCharInput(e); };
+            host.Window.Activated += (_, _) => { if (!_disposed) UpdateBgmState(); };
+            host.Window.Deactivate += (_, _) => { if (!_disposed) { EndBgmVolumeDrag(); ClosePreview(); _pointerActive = false; _bgm.SetFocusState(false); } };
+            host.Window.MouseLeave += (_, _) => { if (!_disposed && !InsideClip()) { ClosePreview(); _pointerActive = false; _hovered = ""; _h.Redraw(); } };
+            host.Window.Resize += (_, _) => { if (!_disposed) { UpdateIntroBounds(); UpdateBgmState(); if (!InsideClip()) { ClosePreview(); _pointerActive = false; _h.Redraw(); } } };
             RefreshMotionPreference();
             Look.RefreshSystemTheme();
             InitCatalog();
@@ -77,12 +101,103 @@ namespace OpenSmash.Launcher
             host.Window.Disposed += (s, e) =>
             {
                 Microsoft.Win32.SystemEvents.UserPreferenceChanged -= onPref;
+                DisposeIntroView();
+                _bgm.Dispose();
                 _motion.Dispose();
                 _air?.Dispose(); _airBig?.Dispose();
                 foreach (var f in _fonts.Values) f.Dispose(); _fonts.Clear();
                 DisposeGamesResources();
+                DisposeShelvesResources();
                 DisposeCatalogResources();
             };
+        }
+
+        void StartBgmAfterIntro()
+        {
+            if (_disposed) return;
+            bool focused = !_h.Window.IsDisposed && _h.Window.Visible && _h.Window.WindowState != FormWindowState.Minimized && Form.ActiveForm == _h.Window;
+            bool suppressed = _link.View.Playing || !_link.View.Sound || InsideClip();
+            _bgm.Start(_h.Root, focused, suppressed);
+        }
+
+        RectangleF _bgmSliderRect;
+        bool _draggingBgmVol;
+        internal bool IsDraggingBgmVol => _draggingBgmVol;
+
+        void EndBgmVolumeDrag()
+        {
+            if (!_draggingBgmVol) return;
+            _draggingBgmVol = false;
+            if (!_h.Window.IsDisposed && _h.Window.Capture) _h.Window.Capture = false;
+            _bgm.FlushVolume();
+            _h.Redraw();
+        }
+
+        bool TryDragBgmVolume(Point pt, bool start)
+        {
+            if (_bgmSliderRect.Width <= 10)
+            {
+                if (_draggingBgmVol) EndBgmVolumeDrag();
+                return false;
+            }
+            if (start)
+            {
+                if (!RectangleF.Inflate(_bgmSliderRect, 14, 10).Contains(pt)) return false;
+                _draggingBgmVol = true;
+                if (!_h.Window.IsDisposed) _h.Window.Capture = true;
+            }
+            if (!_draggingBgmVol) return false;
+            if (!start && (Control.MouseButtons & MouseButtons.Left) == 0)
+            {
+                EndBgmVolumeDrag();
+                return false;
+            }
+            float frac = Math.Clamp((pt.X - _bgmSliderRect.X) / _bgmSliderRect.Width, 0f, 1f);
+            _bgm.SetVolume(frac, persist: false);
+            _movedAt = _clock.Elapsed.TotalSeconds;
+            _h.Redraw();
+            return true;
+        }
+
+        void OpenMusicPicker()
+        {
+            float scale = _h.Window.DeviceDpi / 96f;
+            using var sheet = new Sheet("Background Music", 540, scale);
+            sheet.Title("Choose launcher soundtrack");
+            sheet.Words("Loops smoothly at half volume after the opening animation, and fades out when minimized.", 14, Modern.MutedInk);
+            void Pick(string modeId, string label)
+            {
+                bool active = _bgm.Mode == modeId;
+                sheet.Pill("bgm-" + modeId, active ? "✓  " + label : label, active, () =>
+                {
+                    _bgm.SelectMode(modeId);
+                    UpdateBgmState();
+                    _note = modeId == "rotate" ? $"Music: Rotate each launch (now playing {_bgm.CurrentTitle})" : $"Music: {_bgm.CurrentTitle}";
+                    sheet.Close();
+                });
+            }
+            Pick("rotate", $"Rotate on Every Launch  (Playing: {_bgm.CurrentTitle})");
+            foreach (var track in BackgroundMusic.Catalog)
+            {
+                if (FindMediaAsset(_h.Root, track.FileName).Length > 0)
+                    Pick(track.Id, track.Title);
+            }
+            sheet.Row((_bgm.Muted ? "Unmute Music" : "Mute Music", false, () =>
+            {
+                _bgm.ToggleMute();
+                UpdateBgmState();
+                sheet.Close();
+            }), ("Close", true, () => sheet.Close()));
+            sheet.ShowDialog(_h.Window);
+            _h.Redraw();
+        }
+
+        void UpdateBgmState()
+        {
+            if (_disposed || _h.Window.IsDisposed) return;
+            bool focused = _h.Window.Visible && _h.Window.WindowState != FormWindowState.Minimized && Form.ActiveForm == _h.Window;
+            _bgm.SetFocusState(focused);
+            _bgm.SetSuppressed(_link.View.Playing || !_link.View.Sound || InsideClip());
         }
 
 
@@ -97,7 +212,7 @@ namespace OpenSmash.Launcher
         bool Sure(string text) => Modern.Ask(_h.Window, "Are you sure?", text, "YES", "NO") == 0;
 
         /// <summary>null: closed without an answer, so it is asked again later</summary>
-        bool? Ask3(string text) => Modern.Ask(_h.Window, "OpenSmash Friends", text, "YES", "NO") switch { 0 => true, 1 => false, _ => null };
+        bool? Ask3(string text) => Modern.Ask(_h.Window, LauncherBrand.Name, text, "YES", "NO") switch { 0 => true, 1 => false, _ => null };
 
         public void Enter()
         {
@@ -111,6 +226,7 @@ namespace OpenSmash.Launcher
         public void Changed(bool shown)
         {
             SyncAutoCoversPreference();
+            UpdateBgmState();
             if (_link.View.Ask is { } ask && ask.Id != _answered)
             {
                 _answered = ask.Id;
@@ -210,12 +326,93 @@ namespace OpenSmash.Launcher
 
         public void Key(KeyEventArgs e)
         {
+            if (IntroActive) { SkipIntro(); e.Handled = true; return; }
             _pad = _h.FromPad;
+            _pointerActive = false;
+            if (e.KeyCode == Keys.F11 || (_cinema && e.KeyCode == Keys.Escape && _card.Length == 0 && !_searchEditing))
+            { ToggleCinema(); e.Handled = true; return; }
+
+            // Inline catalog search editing (no pop-out modal!)
+            if (_screen == "catalog" && _card.Length == 0 && _searchEditing)
+            {
+                if (e.KeyCode == Keys.Escape)
+                {
+                    if (_catalogSearch.Length > 0) { SetCatalogSearch(""); }
+                    else { _searchEditing = false; _h.Redraw(); }
+                    e.Handled = e.SuppressKeyPress = true;
+                    return;
+                }
+                if (e.KeyCode == Keys.Enter)
+                {
+                    _searchEditing = false;
+                    _h.Redraw();
+                    e.Handled = e.SuppressKeyPress = true;
+                    return;
+                }
+                if (e.KeyCode == Keys.Back || (_searchSelected && e.KeyCode == Keys.Delete))
+                {
+                    if (_catalogSearch.Length > 0)
+                    {
+                        if (_searchSelected) SetCatalogSearch("");
+                        else if (e.Control)
+                        {
+                            string t = _catalogSearch.TrimEnd();
+                            int sp = t.LastIndexOf(' ');
+                            SetCatalogSearch(sp > 0 ? t[..sp] : "");
+                        }
+                        else SetCatalogSearch(_catalogSearch[..^1]);
+                    }
+                    e.Handled = e.SuppressKeyPress = true;
+                    return;
+                }
+                if (e.Control && e.KeyCode == Keys.V)
+                {
+                    try
+                    {
+                        if (Clipboard.ContainsText())
+                        {
+                            string clip = Clipboard.GetText().Replace("\r", " ").Replace("\n", " ").Trim();
+                            var prefix = _searchSelected ? "" : _catalogSearch;
+                            if (clip.Length > 0) SetCatalogSearch((prefix + clip)[..Math.Min(80, prefix.Length + clip.Length)]);
+                        }
+                    }
+                    catch { }
+                    e.Handled = e.SuppressKeyPress = true;
+                    return;
+                }
+                if (e.Control && e.KeyCode == Keys.A)
+                {
+                    _searchSelected = _catalogSearch.Length > 0;
+                    _h.Redraw();
+                    e.Handled = e.SuppressKeyPress = true;
+                    return;
+                }
+                if (e.KeyCode is Keys.Down or Keys.Up)
+                {
+                    _searchEditing = false;
+                    _steer = true;
+                    Go(e.KeyCode);
+                    e.Handled = true;
+                    return;
+                }
+                // Let normal typing keys flow through to HandleCharInput
+                return;
+            }
+
+            if (_screen == "catalog" && _card.Length == 0 && e.KeyCode == Keys.OemQuestion && !e.Control && !e.Alt)
+            {
+                _searchEditing = true;
+                _focus = "fr:catsearch";
+                _h.Redraw();
+                e.Handled = e.SuppressKeyPress = true;
+                return;
+            }
+
             if (e.KeyCode is Keys.Escape or Keys.Back) Leave();
             else if (e.KeyCode is Keys.Up or Keys.Down or Keys.Left or Keys.Right) { _steer = true; Go(e.KeyCode); }
-            else if ((e.KeyCode is Keys.OemOpenBrackets or Keys.OemCloseBrackets || (_pad && e.KeyCode is Keys.PageUp or Keys.PageDown)) && _card.Length == 0 && _screen is "games" or "catalog" or "downloads")
+            else if ((e.KeyCode is Keys.OemOpenBrackets or Keys.OemCloseBrackets || (_pad && e.KeyCode is Keys.PageUp or Keys.PageDown)) && _card.Length == 0 && _screen is "games" or "catalog" or "downloads" or "gta")
             {
-                var tabs = new[] { "games", "catalog", "downloads" };
+                var tabs = new[] { "home", "games", "catalog", "downloads", "gta" };
                 int idx = Array.IndexOf(tabs, _screen);
                 bool prev = e.KeyCode is Keys.OemOpenBrackets or Keys.PageUp;
                 string next = tabs[(idx + (prev ? tabs.Length - 1 : 1)) % tabs.Length];
@@ -237,8 +434,16 @@ namespace OpenSmash.Launcher
 
         public void Wheel(int delta)
         {
-            if (_card.Length > 0) return;
-            if (_screen.Length > 0 || _tab != 0) { _slide -= Math.Sign(delta) * 110; _h.Redraw(); }
+            if (_card.Length > 0 || delta == 0) return;
+            if (_screen.Length > 0 || _tab != 0)
+            {
+                _steer = false;
+                _wheelAt = _clock.Elapsed.TotalSeconds;
+                float step = (delta / 120f) * 165f;
+                if (Math.Abs(step) < 42f) step = Math.Sign(delta) * 42f;
+                _slide -= step;
+                _h.Redraw();
+            }
             else Go(delta > 0 ? Keys.Left : Keys.Right);
         }
 
@@ -283,8 +488,20 @@ namespace OpenSmash.Launcher
         /// <summary>true when the id was one of the page's</summary>
         public bool Click(string id)
         {
+            if (IntroActive) { SkipIntro(); return true; }
             if (!id.StartsWith("fr:")) return false;
-            if (id == "fr:leave") { Leave(); return true; }
+            if (_spots.FirstOrDefault(p => p.Id == id) is { Id: not null } clickedSpot)
+                _lastClickOrigin = new PointF(clickedSpot.R.X + clickedSpot.R.Width / 2f, clickedSpot.R.Y + clickedSpot.R.Height / 2f);
+            else if (!_h.Window.IsDisposed)
+                _lastClickOrigin = _h.Window.PointToClient(Cursor.Position);
+            if (id is not ("fr:catsearch" or "fr:catsearchclear")) _searchEditing = false;
+            if (id is "fr:leave" or "fr:backdrop" or "fr:closecard") { Leave(); return true; }
+            if (id=="fr:panel") return true;
+            if (id == "fr:bgm") { _bgm.ToggleMute(); UpdateBgmState(); _h.Redraw(); return true; }
+            if (id == "fr:bgmvol") { if (TryDragBgmVolume(_h.Window.PointToClient(Cursor.Position), true)) { _draggingBgmVol = false; if (!_h.Window.IsDisposed) _h.Window.Capture = false; _bgm.FlushVolume(); _h.Redraw(); } return true; }
+            if (id == "fr:bgmsong") { OpenMusicPicker(); return true; }
+            if (id=="fr:cinema") { ToggleCinema(); return true; }
+            if (id=="fr:max") { ToggleMaximizeAnimated(); return true; }
             if (id == "fr:options") { Menu(_focus, default); return true; }
             if (id == "fr:ok")
             {
@@ -342,7 +559,12 @@ namespace OpenSmash.Launcher
                 else if (Sure("Sign out of OpenSmash? Then sign in with any account you like. Your friends and settings stay.")) { _screen = ""; _h.SignOut(); }
             }
             else if (id == "fr:more") _more = true;
-            else if (id.StartsWith("fr:go:")) { Tab(0); _screen = id[6..]; if (_screen == "add") Send("enter"); else if (_screen is "games" or "menu" or "updates") LookForGames(); }
+            else if (id.StartsWith("fr:go:"))
+            {
+                string dest = id[6..];
+                if (dest is "games" or "catalog" or "downloads" or "gta") SwitchTab(dest);
+                else { Tab(0); _screen = dest; if (_screen == "add") Send("enter"); else if (_screen is "menu" or "updates") LookForGames(); }
+            }
             else if (id == "fr:updatelook") { Send("update"); LookForGames(true); }
             else if (id.StartsWith("fr:page:")) _h.OpenPage(id[8..]);
             else if (id == "fr:tennis" && Tennis.Executable(_link.View.TennisExe)) PlayTennis();
@@ -350,6 +572,7 @@ namespace OpenSmash.Launcher
             else if (id == "fr:kartback") KartBack();
             else if (id.StartsWith("fr:kart") && id != "fr:kartnotes") PlayKart(row?.Name ?? "");
             else if (CatalogClick(id)) { }
+            else if (GtaClick(id)) { }
             else if (id.StartsWith("fr:game")) GameClick(id);
             else if (id.StartsWith("fr:web:") && GameLibrary.More.Any(m => m.Repo == id[7..]))
                 try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/" + id[7..] + "/releases/latest") { UseShellExecute = true })?.Dispose(); _note = "Opened in your browser. When it is set up, press Look Again."; }
@@ -457,7 +680,7 @@ namespace OpenSmash.Launcher
         public static (bool Yes, bool Silence) Show(IWin32Window? owner, FriendsAsk ask)
         {
             var parts = ask.Text.Split("\n\n", 2);
-            var (said, silent) = Modern.Question(owner, parts.Length > 1 ? parts[0] : "OpenSmash Friends", parts[^1], ask.CanSilence ? ask.Silence : "", ask.Yes, ask.No);
+            var (said, silent) = Modern.Question(owner, parts.Length > 1 ? parts[0] : LauncherBrand.Name, parts[^1], ask.CanSilence ? ask.Silence : "", ask.Yes, ask.No);
             return (said == 0, said == 0 && silent);
         }
     }

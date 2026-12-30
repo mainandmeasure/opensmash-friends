@@ -20,7 +20,7 @@ namespace OpenSmash.Launcher
         static string RouterStatus(FriendsView v) => !v.Ports ? "Automatic port forwarding is off" : v.Router switch
         {
             "Open" => "Both router ports are open",
-            "ByHand" => "Check that your router forwards both ports to this PC",
+            "ByHand" => "Already configured (manual port forward)",
             "Taken" => "Another device has a port. Let a friend host.",
             "Shared" => "Your internet address is shared. Let a friend host.",
             "None" => "Could not open ports. Turn on UPnP or let a friend host.",
@@ -36,6 +36,7 @@ namespace OpenSmash.Launcher
             if (seen && _guide > 0) _guide = 0;
             else if (_more) _more = false;
             else if (_card.Length > 0) _card = "";
+            else if (_screen=="details") ReturnDetails();
             else if (_screen.Length == 0 && _tab == 0) { _h.Back(); return; }
             else
             {

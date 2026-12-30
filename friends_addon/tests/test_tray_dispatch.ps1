@@ -12,32 +12,33 @@ try {
     Set-Content -Path "$addon\shortcuts.ps1" -Value 'function Set-Shortcuts { $events.Add("scan"); Start-Sleep -Milliseconds 200; throw "slow shell" }'
     function Write-Log($message) { $events.Add('logged') }
     function Wait-Reopen { $events.Add('wait') }
+    function Start-Sleep { param($Milliseconds) }
+    function Get-CimInstance { [pscustomobject]@{ CommandLine = 'OpenSmash.exe' } }
     function Get-Process($Name,$ErrorAction) {
         if ($Name -eq 'OpenSmash.Friends' -and $warm) { [pscustomobject]@{Path=$app} }
-        if ($Name -eq 'OpenSmash' -and $opened) { $true }
+        if ($Name -eq 'OpenSmash' -and $opened) {
+            # Same-root launcher without a window while it starts. It must not be duplicated.
+            $process = [pscustomobject]@{ Id = 123456; Path = "$root\OpenSmash.exe"; MainWindowHandle = [IntPtr]::Zero }
+            $process | Add-Member ScriptMethod Refresh { }
+            $process
+        }
     }
-    function Start-Process($FilePath,$ArgumentList,$WorkingDirectory,$WindowStyle,[switch]$PassThru) {
+    function Start-Process($FilePath,$ArgumentList,$WorkingDirectory,$WindowStyle) {
         $events.Add($FilePath)
         if($Play -and $FilePath -eq $tabbed -and $env:OSF_PLAY -ne '1'){throw 'Play lost'}
         if($automatic -and $FilePath -eq $app -and $ArgumentList -match '--show' -and $ArgumentList -notmatch '--reopen'){throw 'reopen flag missing'}
-        if($PassThru){
-            if($ArgumentList -notmatch '--show'){throw 'activation missing'}
-            $p=[pscustomobject]@{Handle=1;ExitCode=0}
-            $p | Add-Member ScriptMethod WaitForExit { $true }
-            $p
-        }
     }
     function Check($warm,$opened,$why,$Play,$automatic,$expected) {
         $events=New-Object 'System.Collections.Generic.List[string]'
-        $app='companion'; $root='test'; $tabbed='launcher'; $official='official'; $can=$true; $may='own'
+        $app='companion'; $root=$addon; $tabbed='launcher'; $official='official'; $can=$true; $may='own'
         $env:OSF_PLAY=$null
         & $dispatch
         if(($events -join ',') -ne $expected){throw "got $($events -join ',') expected $expected"}
         "PASS $expected"
     }
     Check 1 0 '' 0 0 'wait,companion,wait,launcher'
-    Check 1 1 '' 0 0 'wait,wait,companion'
-    Check 1 1 '' 0 1 'wait,wait,companion'
+    Check 1 1 '' 0 0 'wait'
+    Check 1 1 '' 0 1 'wait'
     Check 0 0 '' 0 0 'wait,companion,wait,launcher,scan,logged'
     Check 0 0 '' 1 0 'wait,companion,wait,launcher,scan,logged'
     Check 1 0 'missing tab' 0 0 'wait,wait,companion'

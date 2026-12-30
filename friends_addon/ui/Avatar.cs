@@ -254,13 +254,17 @@ namespace OpenSmash.Launcher
                 using var full = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
                 using (var to = Graphics.FromImage(full))
                 {
-                    to.InterpolationMode = InterpolationMode.HighQualityBicubic; to.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    to.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    to.SmoothingMode = SmoothingMode.HighQuality;
+                    to.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     using var how = new ImageAttributes();
                     float l = there ? 0 : .28f;   // (offline: grey)
                     if (!there) how.SetColorMatrix(new ColorMatrix(new[] { new[] { .22f, .22f, .22f, 0, 0 }, new[] { .43f, .43f, .43f, 0, 0 }, new[] { .07f, .07f, .07f, 0, 0 }, new[] { 0, 0, 0, 1f, 0 }, new[] { l, l, l, 0, 1f } }));
                     how.SetWrapMode(WrapMode.TileFlipXY);
                     to.DrawImage(image, new[] { new PointF(pad, pad), new PointF(size - pad, pad), new PointF(pad, size - pad) }, new RectangleF(0, 0, image.Width, image.Height), GraphicsUnit.Pixel, how);
                 }
+                // Auto-sharpen upscaled small profile avatars so they look crisp instead of blurry
+                if (image.Width < size * 1.15f || image.Height < size * 1.15f) SharpenAvatar(full, 0.55f);
                 using var paint = new TextureBrush(full, WrapMode.Clamp);
                 g.FillPath(paint, shape);
                 return;
@@ -306,6 +310,41 @@ namespace OpenSmash.Launcher
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var pen = new Pen(a(line), Math.Max(1, size / 26))) g.DrawPath(pen, shape);
             g.Restore(state);
+        }
+
+        /// <summary>Fast 3x3 unsharp-mask pass on upscaled profile avatars so small source images look crisp.</summary>
+        static void SharpenAvatar(Bitmap bmp, float amount)
+        {
+            int w = bmp.Width, h = bmp.Height;
+            if (w < 16 || h < 16) return;
+            var rect = new Rectangle(0, 0, w, h);
+            var data = bmp.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppPArgb);
+            try
+            {
+                int stride = data.Stride;
+                var src = new byte[stride * h];
+                var dst = new byte[stride * h];
+                Marshal.Copy(data.Scan0, src, 0, src.Length);
+                Buffer.BlockCopy(src, 0, dst, 0, src.Length);
+                for (int y = 1; y < h - 1; y++)
+                {
+                    int row = y * stride;
+                    for (int x = 1; x < w - 1; x++)
+                    {
+                        int off = row + x * 4;
+                        if (src[off + 3] < 24) continue;
+                        for (int c = 0; c < 3; c++)
+                        {
+                            int center = src[off + c];
+                            int avg = (src[off - 4 + c] + src[off + 4 + c] + src[off - stride + c] + src[off + stride + c]) >> 2;
+                            int v = (int)(center + (center - avg) * amount);
+                            dst[off + c] = (byte)Math.Clamp(v, 0, 255);
+                        }
+                    }
+                }
+                Marshal.Copy(dst, 0, data.Scan0, dst.Length);
+            }
+            finally { bmp.UnlockBits(data); }
         }
     }
 

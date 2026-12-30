@@ -15,7 +15,7 @@
 #   -Shortcut the desktop shortcut for this folder (Install.cmd); one that starts another folder stays, ours then gets a number
 #   -List    writes files.txt for the package in this folder (whoever makes a ZIP of it)
 # Exit code: 0 done; 1 not done, nothing was changed; 3 another setup is running; 10 this folder is in its place already.
-param([string]$To, [switch]$Close, [switch]$Quiet, [switch]$NoSetup, [switch]$Keep, [switch]$List, [switch]$Auto, [switch]$Reopen, [switch]$Recover, [switch]$Back, [switch]$Shortcut, $Panel, [switch]$MissingTab)
+param([switch]$Wizard, [string]$To, [switch]$Close, [switch]$Quiet, [switch]$NoSetup, [switch]$Keep, [switch]$List, [switch]$Auto, [switch]$Reopen, [switch]$Recover, [switch]$Back, [switch]$Shortcut, $Panel, [switch]$MissingTab)
 $ErrorActionPreference = 'Stop'
 $env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\system32\WindowsPowerShell\v1.0\Modules"
 $here = $PSScriptRoot
@@ -23,7 +23,9 @@ if ($Auto) { $Quiet = $true }
 if ($Panel) { $script:SetupSession = $Panel }
 $data = if ($env:OPENSMASH_FRIENDS_DIR) { $env:OPENSMASH_FRIENDS_DIR } else { Join-Path $env:LOCALAPPDATA 'OpenSmashFriends' }
 $sources = 'core', 'ui', 'companion', 'integration', 'patcher', 'route', 'tests'   # (all in them is the package's)
-$bins = '\\(bin|obj|__pycache__)(\\|$)'
+$bins = '\\(bin|obj|__pycache__)(\\|$)|^tests\\fixtures\\'
+# The local Dire, Dire Docks track is not a redistributable asset.
+$localOnlyAssets = @('ui\Assets\bgm_dire_dire_docks.mp3')
 
 # the add-on's folder for something inside an OpenSmash folder, or '' (the add-on can also be beside its downloads folder)
 function Get-Addon([string]$path) {
@@ -34,7 +36,65 @@ function Get-Addon([string]$path) {
     ''
 }
 
+function Find-OpenSmashOnPc {
+    # 1. Check Steam shortcuts.vdf (if user already added OpenSmash to Steam)
+    try {
+        $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
+        if ($steam -and (Test-Path -LiteralPath "$steam\userdata")) {
+            foreach ($vdf in Get-ChildItem -LiteralPath "$steam\userdata" -Filter 'shortcuts.vdf' -Recurse -Depth 3 -ErrorAction SilentlyContinue) {
+                $raw = [IO.File]::ReadAllText($vdf.FullName, [Text.Encoding]::UTF8)
+                foreach ($m in [regex]::Matches($raw, '(?i)[A-Z]:\\[^"\x00-\x1f]{1,220}OpenSmash\.exe')) {
+                    if ((Test-Path -LiteralPath $m.Value -PathType Leaf) -and (Get-Addon $m.Value)) { return $m.Value }
+                }
+            }
+        }
+    } catch { }
+    # 2. Scan common user folders and all ready fixed drives (bounded depth <= 3)
+    $roots = [System.Collections.Generic.List[string]]::new()
+    foreach ($u in @(
+        (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'LuminaPlay'),
+        (Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OpenSmash'),
+        (Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads'),
+        ([Environment]::GetFolderPath('Desktop')),
+        ([Environment]::GetFolderPath('MyDocuments'))
+    )) { if ($u -and (Test-Path -LiteralPath $u)) { $roots.Add($u) } }
+    foreach ($d in [IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady }) {
+        foreach ($rel in @('Games', 'Games\PC Recompilations', 'PC Recompilations', 'Emulators', 'Recomp', 'OpenSmash', 'LuminaPlay', 'SteamLibrary')) {
+            $cand = Join-Path $d.Name $rel
+            if (Test-Path -LiteralPath $cand) { $roots.Add($cand) }
+        }
+        try {
+            foreach ($top in [IO.Directory]::GetDirectories($d.Name)) {
+                $tn = [IO.Path]::GetFileName($top)
+                if ($tn -match '(?i)opensmash|smash|lumina|recomp|games') { $roots.Add($top) }
+            }
+        } catch { }
+    }
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $q = [System.Collections.Generic.Queue[object]]::new()
+    foreach ($r in $roots) { if ($seen.Add($r)) { $q.Enqueue(@($r, 0)) } }
+    while ($q.Count -gt 0) {
+        $item = $q.Dequeue()
+        $dir = [string]$item[0]; $depth = [int]$item[1]
+        $exe = Join-Path $dir 'OpenSmash.exe'
+        if ((Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath (Join-Path $dir 'tools\install_opensmash.ps1'))) { return $exe }
+        if ($depth -ge 3) { continue }
+        try {
+            foreach ($sub in [IO.Directory]::GetDirectories($dir)) {
+                $bn = [IO.Path]::GetFileName($sub)
+                if ($bn -match '^\.|^(Windows|ProgramData|\$Recycle\.Bin|node_modules|work|backups|AppData|System Volume Information)$') { continue }
+                if ($seen.Add($sub)) { $q.Enqueue(@($sub, $depth + 1)) }
+            }
+        } catch { }
+    }
+    ''
+}
+
 function Find-Addon {
+    if ($Wizard) {
+        if (!$To -or !(Test-Path -LiteralPath $To -PathType Container)) { throw 'Select an installation folder.' }
+        return Join-Path ([IO.Path]::GetFullPath($To)) 'friends_addon'
+    }
     if ($To) { return Get-Addon ([IO.Path]::GetFullPath($To)) }
     $places = @($here)   # (in its place already, or unpacked somewhere in the OpenSmash folder)
     foreach ($p in Get-Process OpenSmash.Friends, OpenSmash -ErrorAction SilentlyContinue) { try { $places += $p.Path } catch { } }
@@ -43,6 +103,11 @@ function Find-Addon {
     $official = Join-Path ([Environment]::GetFolderPath('Desktop')) 'OpenSmash.lnk'
     if (Test-Path -LiteralPath $official) { $places += (New-Object -ComObject WScript.Shell).CreateShortcut($official).TargetPath }
     foreach ($p in $places | Where-Object { $_ }) { $a = Get-Addon $p; if ($a) { return $a } }
+    # Automatic multi-drive & Steam scan before ever asking the user to pick manually
+    if ($env:OPENSMASH_FRIENDS_NO_SCAN -ne '1' -and !$Quiet) {
+        $scanFound = Find-OpenSmashOnPc
+        if ($scanFound) { $a = Get-Addon $scanFound; if ($a) { return $a } }
+    }
     if ($Quiet) { return '' }
     if ($Panel) {
         $file = Select-SetupFile -Title 'Choose OpenSmash.exe' -Filter 'OpenSmash|OpenSmash.exe'
@@ -67,6 +132,11 @@ function Get-Launchers($root) {
     })
 }
 
+function Test-WizardBusy($folder) {
+    [bool](Get-Process OpenSmash.Friends -ErrorAction SilentlyContinue | Where-Object {
+        !$_.Path -or $_.Path.StartsWith("$folder\app\", 'OrdinalIgnoreCase')
+    })
+}
 function Test-Game { [bool](Get-Process ssbu, mkw, mtf-recomp -ErrorAction SilentlyContinue) }
 # Once replacement has begun, finish it after play, even on the way back.
 function Wait-Game { while (Test-Game) { Start-Sleep 1 } }
@@ -111,7 +181,7 @@ function Close-Launcher($root) {
 function Find-Files($folder) {
     $all = @{}
     foreach ($f in Get-ChildItem -LiteralPath $folder -File) { if ($f.Extension -in '.ps1', '.cmd', '.md', '.py' -or $f.Name -in 'version.txt', 'versions.json', 'update_source.json') { $all[$f.Name] = $f.FullName } }
-    foreach ($d in $sources) { if (Test-Path -LiteralPath "$folder\$d") { foreach ($f in Get-ChildItem -LiteralPath "$folder\$d" -Recurse -File) { $name = $f.FullName.Substring($folder.TrimEnd('\').Length + 1); if ($name -notmatch $bins) { $all[$name] = $f.FullName } } } }
+    foreach ($d in $sources) { if (Test-Path -LiteralPath "$folder\$d") { foreach ($f in Get-ChildItem -LiteralPath "$folder\$d" -Recurse -File) { $name = $f.FullName.Substring($folder.TrimEnd('\').Length + 1); if ($name -notmatch $bins -and $name -notin $localOnlyAssets) { $all[$name] = $f.FullName } } } }
     if (Test-Path -LiteralPath "$folder\steam") { foreach ($f in Get-ChildItem -LiteralPath "$folder\steam" -File) { if ($f.Extension -in '.cs', '.png', '.ico', '.jpg', '.md') { $all["steam\$($f.Name)"] = $f.FullName } } }
     $all
 }
@@ -140,9 +210,19 @@ function Get-Safe($folder) { if (Test-Path -LiteralPath $folder) { Get-ChildItem
 function Get-Stamp($folder) { if (Test-Path -LiteralPath "$folder\built.txt") { Get-Content -LiteralPath "$folder\built.txt" -TotalCount 1 } else { '' } }
 function Get-Root($addon) { $up = [IO.Path]::GetDirectoryName($addon); if (Test-Path -LiteralPath "$up\tools\install_opensmash.ps1") { $up } else { "$up\downloads\OpenSmash" } }
 
+# Launches a process with CREATE_NO_WINDOW via .NET ProcessStartInfo (avoids Windows Terminal flash on Win11).
+function Start-HiddenProcess([string]$FilePath, [string]$Arguments) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $FilePath
+    $psi.Arguments = $Arguments
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    [System.Diagnostics.Process]::Start($psi)
+}
+
 # The companion that runs out of this folder ends: when asked, and one that hangs too.
 function Close-Friends($folder) {
-    if (Test-Path -LiteralPath "$folder\app\OpenSmash.Friends.dll") { try { Wait-Game; $q = Start-Process dotnet "`"$folder\app\OpenSmash.Friends.dll`" --quit --root `"$(Get-Root $folder)`"" -WindowStyle Hidden -PassThru; if (-not $q.WaitForExit(25000)) { $q.Kill() } } catch { } }
+    if (Test-Path -LiteralPath "$folder\app\OpenSmash.Friends.dll") { try { Wait-Game; $q = Start-HiddenProcess 'dotnet' "`"$folder\app\OpenSmash.Friends.dll`" --quit --root `"$(Get-Root $folder)`""; try { if ($q -and -not $q.WaitForExit(25000)) { $q.Kill() } } finally { if ($q) { $q.Dispose() } } } catch { } }
     foreach ($p in Get-Process OpenSmash.Friends -ErrorAction SilentlyContinue) { if ($p.Path -and $p.Path.StartsWith("$folder\app\", 'OrdinalIgnoreCase')) { Wait-Game; $p.Kill(); [void]$p.WaitForExit(5000) } }   # (one that hangs)
 }
 
@@ -153,9 +233,11 @@ function Restore-App($folder, $safe) {
     elseif ($none -contains 'state.json' -and (Test-Path -LiteralPath "$folder\state.json")) { Remove-Item -LiteralPath "$folder\state.json" -Force }
     $is = Test-Path -LiteralPath "$folder\app"
     if ($none -contains 'app') { if (-not $is) { return } }
-    elseif (-not (Test-Path -LiteralPath "$safe\app") -or ($is -and (Get-Stamp "$safe\app") -eq (Get-Stamp "$folder\app"))) { return }
+    elseif (-not (Test-Path -LiteralPath "$safe\app") -or (!$Wizard -and $is -and (Get-Stamp "$safe\app") -eq (Get-Stamp "$folder\app"))) { return }
     if (!$Auto -and (Test-Game)) { throw 'a game runs: it is put back at the next start' }
-    Close-Friends $folder
+    if ($Wizard) {
+        if (Test-WizardBusy $folder) { throw 'Close the launcher before restoring the previous files.' }
+    } else { Close-Friends $folder }
     if ($none -contains 'app') { Remove-Item -LiteralPath "$folder\app" -Recurse -Force; return }
     if (Test-Path -LiteralPath "$folder\app.back") { Remove-Item -LiteralPath "$folder\app.back" -Recurse -Force }
     foreach ($f in Get-ChildItem -LiteralPath "$safe\app" -Recurse -File) { Copy-Whole $f.FullName ("$folder\app.back" + $f.FullName.Substring("$safe\app".Length)) }
@@ -375,7 +457,8 @@ if ($Auto) {   # (Friends looked at all this a moment ago; it can have changed s
         elseif ($(if ($env:OPENSMASH_FRIENDS_DISK) { [long]$env:OPENSMASH_FRIENDS_DISK } else { try { (New-Object IO.DriveInfo([IO.Path]::GetPathRoot($place))).AvailableFreeSpace } catch { [long]::MaxValue } }) -lt 500MB) { 'there is not enough free disk space' }
     if ($wait) { $wait; Tell 'later' $new $wait; exit 1 }
 }
-if (-not $NoSetup -and -not (Close-Launcher (Get-Root $place))) { 'Nothing was changed.'; Tell 'later' $new 'OpenSmash was busy or did not close'; exit 1 }
+if ($Wizard -and ((Test-WizardBusy $place) -or (Get-Launchers (Get-Root $place)) -or (Test-Game))) { throw "Close OpenSmash and games first." }
+if (-not $Wizard -and -not $NoSetup -and -not (Close-Launcher (Get-Root $place))) { 'Nothing was changed.'; Tell 'later' $new 'OpenSmash was busy or did not close'; exit 1 }
 
 if (-not $all) { $all = Enter 'OpenSmashFriendsUpdate' $(if ($Quiet) { 1000 } else { 600000 }) }   # (held until the end: nobody takes this setup for one that was stopped)
 if (-not $all) { 'Friends is being set up by another window: run this again later. Nothing was changed.'; Tell 'later' $new 'another setup runs'; exit 3 }
@@ -416,6 +499,29 @@ finally { $mutex.ReleaseMutex() }
 if (-not $done) { Tell 'again' $new $why; exit 1 }
 if ($fresh) { "Friends $new is in $place." } elseif ($old -eq $new) { "Friends $new was put in place again." } else { "Friends $new replaces $(if ($old.Major) { $old } else { 'the version before' }). Your friends and settings stay." }
 if ($NoSetup) { exit 0 }
+if ($Wizard) {
+    # Keep the update lock until this build passes. An independent -NoStart would recover the old version.
+    try {
+        $build = Build-Placed $place
+        if ($build.Code -notin 0, 2) { throw "Companion build failed ($($build.Code)): $($build.Said -join ' ')" }
+        $check = Start-HiddenProcess "$place\app\OpenSmash.Friends.exe" '--check'
+        if (!$check) { throw 'Launcher self-check failed to start.' }
+        try {
+            if (!$check.WaitForExit(60000)) {
+                $check.Kill()
+                if (!$check.WaitForExit(5000)) { exit 1 }
+                throw 'Launcher self-check timed out.'
+            }
+            if ($check.ExitCode -ne 0) { throw 'Launcher self-check failed.' }
+        } finally { $check.Dispose() }
+        Keep-Before $place
+        exit $build.Code
+    } catch {
+        Write-Warning "$_"
+        if (Test-Path -LiteralPath "$safe\undo.txt") { [void](Undo $place $safe) }
+        exit 1
+    } finally { $all.ReleaseMutex() }
+}
 if ($Auto) {
     # build it, then see that this very build starts; each step can say why it goes back
     $why = ''; $again = $false
@@ -425,6 +531,7 @@ if ($Auto) {
     elseif ($code -notin 0, 2 -or $said -match '^(the companion before is kept|no companion)' -or ($hadTab -and $said -match '^no tab')) { $why = "it did not build here: $line"; $again = $line -match 'did not finish|a game|still running|not whole|is put in place' }
     elseif ($hadRoute -and (Test-Path -LiteralPath "$root\deps\llvm\bin\clang-cl.exe") -and -not (Test-HadRoute $place)) { $why = 'the in-game arena/menu add-in did not build here' }
     $mark = "$data\started.txt"
+    # Test-Startup launches the installed companion. Its Engine.Tick runs the shared network reconciler.
     if (-not $why) { $why = Test-Startup $place $root $mark }
     if ($why) {
         $why
@@ -442,7 +549,7 @@ if ($Auto) {
     }
     else { Keep-Before $place; Tell 'done' $new ''; Remove-Item -LiteralPath $mark -Force -ErrorAction SilentlyContinue }
     $all.ReleaseMutex()
-    if ($Reopen) { Wait-Game; $env:OSF_REOPEN = '1'; Start-Process powershell.exe "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$place\friends.ps1`"" -WindowStyle Hidden }
+    if ($Reopen) { Wait-Game; $env:OSF_REOPEN = '1'; $reopenProc = Start-HiddenProcess 'powershell.exe' "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$place\friends.ps1`""; if ($reopenProc) { $reopenProc.Dispose() } }
     exit $(if ($why) { 1 } else { 0 })
 }
 $env:OSF_SETUP = $place   # (its calls of friends.ps1 are a part of this setup: they do not wait for its end)

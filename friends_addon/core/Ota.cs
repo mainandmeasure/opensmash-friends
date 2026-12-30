@@ -29,7 +29,7 @@ namespace OpenSmash.FriendsCore
     public static class Ota
     {
         public const string App = "OpenSmash Friends", Manifest = "update.json", Signature = "update.sig", Package = "OpenSmash_FriendsAddon.zip", Top = "friends_addon/";
-        const long PackageMax = 64L << 20, UnpackedMax = 256L << 20;
+        public const long PackageMax = 64L << 20, UnpackedMax = 256L << 20;
         const int FilesMax = 3000;
         public const long Room = 1L << 30;   // free disk space for the build, beside the version before
 
@@ -122,6 +122,29 @@ namespace OpenSmash.FriendsCore
         }
 
         internal static HttpClient Http() => new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = Timeout.InfiniteTimeSpan };
+
+        /// <summary>tiny zero-body HEAD probe on GitHub releases/latest redirect for near-instant push detection without REST API rate limits.</summary>
+        public static async Task<Version?> PeekLatestTag(string from, CancellationToken stop)
+        {
+            if (string.IsNullOrEmpty(from) || from.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return null;
+            using var http = Http();
+            using var req = new HttpRequestMessage(HttpMethod.Head, from + "releases/latest");
+            using var quiet = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            quiet.CancelAfter(10000);
+            using var r = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, quiet.Token);
+            if ((int)r.StatusCode is >= 301 and <= 308 && r.Headers.Location is { } loc)
+            {
+                string path = loc.IsAbsoluteUri ? loc.AbsolutePath : loc.ToString();
+                int idx = path.LastIndexOf("/tag/v", StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0)
+                {
+                    string raw = path[(idx + 6)..].TrimEnd('/');
+                    if (Regex.IsMatch(raw, @"^\d{1,4}\.\d{1,4}\.\d{1,4}\z") && Version.TryParse(raw, out var v))
+                        return v;
+                }
+            }
+            return null;
+        }
 
         /// <summary>the newest published release; null when it has no good signature. Throws HttpRequestException or OperationCanceledException without a network.</summary>
         public static async Task<Release?> Look(string from, string[] keys, CancellationToken stop)
@@ -248,7 +271,7 @@ namespace OpenSmash.FriendsCore
 
     public sealed partial class Engine
     {
-        static readonly TimeSpan UpdateEvery = TimeSpan.FromMinutes(10), UpdateAgain = TimeSpan.FromHours(1);
+        static readonly TimeSpan UpdateEvery = TimeSpan.FromMinutes(10), PushEvery = TimeSpan.FromSeconds(45), UpdateAgain = TimeSpan.FromHours(1);
         /// <summary>the add-on's folder; "": no updates (tests)</summary>
         public string Addon { get; set; } = "";
         Release? _release;
@@ -257,7 +280,9 @@ namespace OpenSmash.FriendsCore
         bool _ready;   // its package is here and checked
         string _news = "";   // the package that the player was told of
         readonly DateTime _began = DateTime.UtcNow;
-        DateTime _updateAt = DateTime.UtcNow + (Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_TICK") is null ? TimeSpan.FromSeconds(3) : TimeSpan.Zero);
+        DateTime _updateAt = DateTime.UtcNow + (Environment.GetEnvironmentVariable("OPENSMASH_FRIENDS_TICK") is null ? TimeSpan.FromSeconds(1) : TimeSpan.Zero);
+        DateTime _pushAt = DateTime.UtcNow + TimeSpan.FromSeconds(45);
+        bool _peeking;
         Process? _setup;
         CancellationTokenSource? _net;   // the look or the download that runs
 
@@ -302,6 +327,7 @@ namespace OpenSmash.FriendsCore
             }
             ReadResult();   // (the setup that started this Friends writes it a moment later)
             if (DateTime.UtcNow >= _updateAt) { _ = CheckUpdate(false); return; }
+            if (DateTime.UtcNow >= _pushAt && !_peeking) { _ = PeekPushUpdate(); }
             if (_release is not { } r) return;
             string version = r.Version.ToString();
             bool later = Data.UpdateLater == version && Data.UpdateLaterUntil > DateTime.UtcNow;
@@ -349,6 +375,29 @@ namespace OpenSmash.FriendsCore
 
         /// <summary>a game starts: no download beside it. It goes on after the game</summary>
         void PauseUpdate() { if (_updating is "checking" or "loading") _net?.Cancel(); }
+
+        async Task PeekPushUpdate()
+        {
+            if (_peeking || _updating.Length > 0 || Addon.Length == 0) return;
+            var (from, _) = Ota.Source(Addon);
+            _pushAt = DateTime.UtcNow + PushEvery;
+            if (from.Length == 0 || from.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return;
+            _peeking = true;
+            try
+            {
+                using var cts = new CancellationTokenSource();
+                var tag = await Task.Run(() => Ota.PeekLatestTag(from, cts.Token));
+                if (_disposed || tag == null) return;
+                var current = _release != null && _release.Version > Ota.Installed(Addon) ? _release.Version : Ota.Installed(Addon);
+                if (tag > current)
+                {
+                    _updateAt = DateTime.UtcNow;
+                    _ = CheckUpdate(false);
+                }
+            }
+            catch { }
+            finally { _peeking = false; }
+        }
 
         bool _wanted;   // the player pressed the button, also while Friends was looking by itself
         async Task CheckUpdate(bool asked)

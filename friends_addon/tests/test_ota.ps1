@@ -8,7 +8,15 @@ $box = Join-Path ([IO.Path]::GetTempPath()) "friends ota $Part $PID"; $src = Spl
 $r = "$box\Open Smash"; $a = "$r\friends_addon"; $data = "$box\data"; $pack = "$data\update\3.1.0\friends_addon"; $script:bad = 0
 foreach ($v in @{ DIR = $data; ROUTER = 'off'; STEAM = 'off'; UPDATE = 'off'; QUIET = '1'; PORT = "$(41000 + $PID % 2000)" }.GetEnumerator()) { Set-Item "env:OPENSMASH_FRIENDS_$($v.Key)" $v.Value }
 function Check($ok, $what) { if ($ok) { "PASS $what" } else { "FAIL $what  [$script:code $script:said]"; $script:bad++ } }
-function Get-All { (Get-ChildItem -LiteralPath $a -Recurse -File | Where-Object { $_.FullName -notmatch '\\friends_addon\\(kept|work|before-\w+)\\|\.log$' } | Sort-Object FullName | ForEach-Object { $_.FullName.Substring($a.Length) + ' ' + (Get-FileHash -LiteralPath $_.FullName).Hash }) -join "`n" }
+function Get-All {
+    $files = Get-ChildItem -LiteralPath $a -Recurse -File | Sort-Object FullName
+    ($files | ForEach-Object {
+        $name = $_.FullName.Substring($a.Length)
+        if ($name -notmatch '^\\(kept|work|before-\w+)\\|\.log$') {
+            "$name $((Get-FileHash -LiteralPath $_.FullName).Hash)"
+        }
+    }) -join "`n"
+}
 function Update { $script:t = [Diagnostics.Stopwatch]::StartNew(); $script:said = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$pack\update.ps1" -Auto -To $a @args) -join ' | '; $script:code = $LASTEXITCODE; $script:t.Stop() }
 function Result { $f = "$data\update\result.txt"; if (Test-Path $f) { $all = [IO.File]::ReadAllLines($f); Remove-Item $f; if ($all.Count -eq 2 -and $all[1] -eq $a) { $all[0] } else { "for another folder: $all" } } else { '' } }
 function Mine { @(Get-Process OpenSmash.Friends -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$($a.Replace('[', '`['))\app\*" }) }

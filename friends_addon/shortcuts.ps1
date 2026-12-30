@@ -23,7 +23,7 @@ function Get-ShortcutStart($addon, [switch]$Play) { "--headless powershell.exe -
 
 function Set-Shortcuts($addon, $root) {
     $shell = New-Object -ComObject WScript.Shell
-    $keep = Join-Path $addon 'shortcuts'; $list = Join-Path $keep 'list.txt'; $icon = Join-Path $addon 'companion\opensmash.ico'
+    $keep = Join-Path $addon 'shortcuts'; $list = Join-Path $keep 'list.txt'; $icon = Join-Path $addon 'companion\LuminaPlay.ico'
     foreach ($place in Get-ShortcutPlaces) {
         foreach ($f in Get-ChildItem -LiteralPath $place -Filter '*.lnk' -Recurse -File -ErrorAction SilentlyContinue) {
             try {

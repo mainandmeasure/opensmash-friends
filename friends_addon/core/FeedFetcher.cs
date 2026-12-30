@@ -129,7 +129,21 @@ namespace OpenSmash.FriendsCore
         public static bool IsSafeHttpsUrl(string? url) => IsSafeHttpUrl(url, allowLoopbackHttp: false);
 
         /// <summary>True for absolute HTTPS URLs (or loopback HTTP during tests).</summary>
-        public static bool IsSafeDownloadUrl(string? url, bool allowLoopbackHttp = false) => IsSafeHttpUrl(url, allowLoopbackHttp);
+        public static bool IsSafeDownloadUrl(string? url, bool allowLoopbackHttp = false)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.UserInfo.Length != 0) return false;
+            if (allowLoopbackHttp && uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback) return true;
+            if (uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || uri.IsLoopback ||
+                uri.HostNameType != UriHostNameType.Dns || !uri.Host.Contains('.') || IsBlockedAdHost(uri.IdnHost)) return false;
+            // A gateway or unsupported redirect target is never a confirmed transfer.
+            string host = uri.IdnHost.TrimEnd('.');
+            foreach (var domain in UnresolvedHosts)
+                if (host.Equals(domain, StringComparison.OrdinalIgnoreCase) ||
+                    host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
+        }
+
+        static readonly string[] UnresolvedHosts = { "zovo.to", "paste.fitgirl-repacks.site", "filecrypt.cc", "up-4ever.net" };
 
         static readonly HashSet<string> ReservedWinNames = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -148,14 +162,135 @@ namespace OpenSmash.FriendsCore
             return clean;
         }
 
-        public static async Task<FeedFetchOutcome> FetchSourceAsync(string url, string kind, string? etag, CancellationToken ct)
+        internal static Uri FeedEndpoint(Uri source,string kind) => (kind,source.AbsoluteUri) switch
+        {
+            ("rss","https://dodi-repacks.site/" or "https://nxbrew.net/" or "https://romslab.com/category/switch-games-1/") => new Uri(source,"feed/"),
+            ("rss","https://www.ziperto.com/home/") => new Uri(source,"/feed/"),
+            ("json_feed","https://sakurashop.st/") => new Uri(source,"/data/games.json"),
+            _ => source
+        };
+
+        static List<CatalogReleaseInput> ReadShopIndex(string body)
+        {
+            using var doc=JsonDocument.Parse(body);
+            if(doc.RootElement.ValueKind!=JsonValueKind.Array)throw new FormatException("Invalid Sakura game index");
+            var games=new Dictionary<string,CatalogReleaseInput>();
+            foreach(var game in doc.RootElement.EnumerateArray()){
+                if(game.ValueKind!=JsonValueKind.Object)continue;
+                string Field(string key)=>game.TryGetProperty(key,out var value)?value.ToString().Trim():"";
+                string slug=Field("slug"),title=Field("name"),id=Field("id");
+                if(slug.Length==0)slug=id.ToLowerInvariant();
+                if(title.Length==0 || !Regex.IsMatch(slug,@"\A[a-zA-Z0-9_-]{1,250}\z"))continue;
+                if(id.Length==0)id=slug;
+                string icon=Field("icon");
+                games[id]=new CatalogReleaseInput {SourcePostId=id,Title=title,TitleKey=NormalizeTitleKey(title),
+                    SourceUrl="https://sakurashop.st/games/"+slug,PublishedAt=Field("releaseDate"),
+                    CoverUrl=Regex.IsMatch(icon,@"\Ahttps://img-eshop\.cdn\.nintendo\.net/i/[a-f0-9]{64}\.jpg\z")?icon:null,
+                    RawJson=JsonSerializer.Serialize(new {platform="Nintendo Switch",id,slug})};
+            }
+            if(games.Count==0)throw new FormatException("Sakura Shop returned no game metadata");
+            return games.Values.ToList();
+        }
+
+        static List<CatalogReleaseInput> ReadSteamRipIndex(string html)
+        {
+            var listings=new Dictionary<string,CatalogReleaseInput>();
+            foreach(Match m in Regex.Matches(html,@"<a\s+[^>]{0,350}?href=[""'](?:https://steamrip\.com/|/)?([a-z0-9-]+-free-download[a-z0-9-]*)/?[""'][^>]{0,350}>([^<]{1,450})</a>",RegexOptions.IgnoreCase)){
+                string slug=m.Groups[1].Value;
+                string title=Regex.Replace(WebUtility.HtmlDecode(m.Groups[2].Value),@"(?i)\s+(?:Free Download|\(Build \d+).*$","").Trim();
+                if(title.Length>0)listings[slug]=new CatalogReleaseInput{SourcePostId=slug,Title=title,TitleKey=NormalizeTitleKey(title),SourceUrl="https://steamrip.com/"+slug+"/"};
+            }
+            if(listings.Count==0)throw new FormatException("SteamRIP returned no public game listings");
+            return listings.Values.ToList();
+        }
+
+        public static async Task<FeedFetchOutcome> FetchSourceAsync(string url, string kind, string? etag, CancellationToken ct, string? previousCursor = null)
         {
             if (!CatalogDb.IsValidKind(kind)) throw new ArgumentException("Unsupported feed kind: " + kind);
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
                 throw new InvalidOperationException("Feed URL must use HTTPS (or loopback HTTP for tests).");
 
+            if (kind == "json_feed" && uri.AbsolutePath.TrimEnd('/').EndsWith("/wp-json/wp/v2/posts", StringComparison.OrdinalIgnoreCase))
+                return await FetchWordPressAsync(uri, previousCursor, ct).ConfigureAwait(false);
+            if (kind == "json_feed" && uri.Host.Contains("elamigos.site", StringComparison.OrdinalIgnoreCase))
+                return await FetchHtmlListAsync(uri, etag, ct).ConfigureAwait(false);
+
+            uri = FeedEndpoint(uri,kind);
+            var (body, respEtag, _) = await ReadPageAsync(uri, etag, ct).ConfigureAwait(false);
+            if (body == null) return new FeedFetchOutcome(true, new(), respEtag, null);
+            var items = kind switch
+            {
+                "github_releases" => ParseGitHubReleases(body, url),
+                "rss" => ParseRss(body, url),
+                "json_feed" when uri.AbsoluteUri=="https://sakurashop.st/data/games.json" => ReadShopIndex(body),
+                "json_feed" when uri.AbsoluteUri=="https://steamrip.com/" => ReadSteamRipIndex(body),
+                "json_feed" => ParseJsonFeed(body, url),
+                _ => throw new ArgumentException("Unsupported feed kind: " + kind)
+            };
+            string? cursor = items.Count > 0 ? items[0].SourcePostId : null;
+            return new FeedFetchOutcome(false, items, respEtag, cursor);
+        }
+
+        static async Task<FeedFetchOutcome> FetchHtmlListAsync(Uri uri, string? etag, CancellationToken ct)
+        {
+            var (body, responseEtag, _) = await ReadPageAsync(uri, etag, ct).ConfigureAwait(false);
+            return body == null
+                ? new FeedFetchOutcome(true, new(), responseEtag, null)
+                : new FeedFetchOutcome(false, ParseElAmigosList(body, uri.AbsoluteUri), responseEtag, null);
+        }
+
+        static readonly Regex ElAmigosDateOrLink = new(
+            @"(?<date>\b\d{1,2}\.\d{1,2}\.\d{4}\b)|<a\b[^>]{0,4096}?\bhref\s*=\s*[""'](?<url>[^""'<>]*?/data/[^""'<>]+?\.html(?:\?[^""'<>]*)?)[""'][^>]*>(?<title>.*?)</a>",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(750));
+
+        public static List<CatalogReleaseInput> ParseElAmigosList(string html, string sourceUrl)
+        {
+            var result = new List<CatalogReleaseInput>();
+            if (!Uri.TryCreate(sourceUrl, UriKind.Absolute, out var source) || source.Scheme != Uri.UriSchemeHttps ||
+                !(source.Host.Equals("elamigos.site", StringComparison.OrdinalIgnoreCase) || source.Host.EndsWith(".elamigos.site", StringComparison.OrdinalIgnoreCase)))
+                return result;
+
+            string? currentDate = null;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match match in ElAmigosDateOrLink.Matches(html))
+            {
+                if (match.Groups["date"].Success)
+                {
+                    if (DateTime.TryParseExact(match.Groups["date"].Value, "d.M.yyyy", System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None, out var date))
+                        currentDate = date.ToString("yyyy-MM-dd'T'12:00:00", System.Globalization.CultureInfo.InvariantCulture);
+                    continue;
+                }
+                string href = WebUtility.HtmlDecode(match.Groups["url"].Value.Trim());
+                if (!Uri.TryCreate(source, href, out var link) || !IsSafeHttpsUrl(link.AbsoluteUri) ||
+                    !(link.Host.Equals("elamigos.site", StringComparison.OrdinalIgnoreCase) || link.Host.EndsWith(".elamigos.site", StringComparison.OrdinalIgnoreCase)))
+                    continue;
+                string slug = Uri.UnescapeDataString(Path.GetFileNameWithoutExtension(link.AbsolutePath)).Trim();
+                if (slug.Length == 0 || !seen.Add(slug)) continue;
+                string title = Regex.Replace(match.Groups["title"].Value, @"<[^>]{0,4096}>", " ");
+                title = WebUtility.HtmlDecode(Regex.Replace(title, @"\s+", " ")).Trim();
+                title = Regex.Replace(title, @"\s*DOWNLOAD\s*$", "", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant).Trim();
+                if (title.Length == 0) title = slug;
+                result.Add(new CatalogReleaseInput
+                {
+                    SourcePostId = slug,
+                    SourceUrl = link.AbsoluteUri,
+                    Title = title,
+                    TitleKey = RepackTitleKey(title),
+                    PublishedAt = currentDate,
+                    ModifiedAt = currentDate,
+                    RawJson = JsonSerializer.Serialize(new { slug })
+                });
+            }
+            return result.OrderByDescending(item => item.PublishedAt ?? "", StringComparer.Ordinal)
+                .ThenBy(item => item.TitleKey, StringComparer.Ordinal).ToList();
+        }
+
+        static async Task<(string? Body, string? Etag, int? Pages)> ReadPageAsync(Uri uri, string? etag, CancellationToken ct)
+        {
             for (int attempt = 0; attempt <= MaxRetries; attempt++)
             {
+                int? pages = null;
                 HttpStatusCode status;
                 string body = "";
                 string? respEtag;
@@ -169,12 +304,15 @@ namespace OpenSmash.FriendsCore
                 {
                     using var req = new HttpRequestMessage(HttpMethod.Get, uri);
                     req.Headers.UserAgent.ParseAdd(UserAgent);
+                    if(uri.AbsoluteUri=="https://steamrip.com/")req.Headers.Accept.ParseAdd("text/html");
                     if (!string.IsNullOrWhiteSpace(etag)) req.Headers.TryAddWithoutValidation("If-None-Match", etag);
 
                     using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     timeoutCts.CancelAfter(RequestTimeout);
                     using var resp = await SharedHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token).ConfigureAwait(false);
                     status = resp.StatusCode;
+                    if (resp.Headers.TryGetValues("X-WP-TotalPages", out var values) &&
+                        int.TryParse(values.FirstOrDefault(), out int count) && count >= 0) pages = count;
                     respEtag = resp.Headers.ETag?.ToString();
                     retryAfter = resp.Headers.RetryAfter?.Delta ?? (resp.Headers.RetryAfter?.Date is { } dt ? dt - DateTimeOffset.UtcNow : null);
 
@@ -195,7 +333,7 @@ namespace OpenSmash.FriendsCore
                 }
 
                 if (status == HttpStatusCode.NotModified)
-                    return new FeedFetchOutcome(true, new List<CatalogReleaseInput>(), respEtag, null);
+                    return (null, respEtag, pages);
 
                 if (status is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden && attempt < MaxRetries)
                 {
@@ -210,18 +348,218 @@ namespace OpenSmash.FriendsCore
                 if ((int)status is < 200 or >= 300)
                     throw new HttpRequestException($"HTTP {(int)status} {status}");
 
-                var items = kind switch
+                return (body, respEtag, pages);
+            }
+            throw new HttpRequestException("HTTP 429 rate limited after retries");
+        }
+
+        static string WithQuery(Uri uri, params (string Key, string? Value)[] changes)
+        {
+            var kept = new List<string>();
+            if (uri.Query.Length > 1)
+            {
+                foreach (string part in uri.Query[1..].Split('&', StringSplitOptions.RemoveEmptyEntries))
                 {
-                    "github_releases" => ParseGitHubReleases(body, url),
-                    "rss" => ParseRss(body, url),
-                    "json_feed" => ParseJsonFeed(body, url),
-                    _ => throw new ArgumentException("Unsupported feed kind: " + kind)
-                };
-                string? cursor = items.Count > 0 ? items[0].SourcePostId : null;
-                return new FeedFetchOutcome(false, items, respEtag, cursor);
+                    int eq = part.IndexOf('=');
+                    string key = Uri.UnescapeDataString(eq < 0 ? part : part[..eq]);
+                    if (changes.Any(c => string.Equals(c.Key, key, StringComparison.OrdinalIgnoreCase))) continue;
+                    kept.Add(part);
+                }
+            }
+            foreach (var change in changes)
+            {
+                if (change.Value is null) continue;
+                kept.Add(Uri.EscapeDataString(change.Key) + "=" + Uri.EscapeDataString(change.Value));
+            }
+            string path = uri.GetLeftPart(UriPartial.Path);
+            return kept.Count == 0 ? path : path + "?" + string.Join("&", kept);
+        }
+
+        static async Task<FeedFetchOutcome> FetchWordPressAsync(Uri feed, string? cursor, CancellationToken ct)
+        {
+            var posts = new Dictionary<string, CatalogReleaseInput>(StringComparer.Ordinal);
+            // Replay the boundary second so posts with identical timestamps survive paging.
+            var utc = System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal;
+            bool resume = DateTimeOffset.TryParse(cursor, System.Globalization.CultureInfo.InvariantCulture, utc, out var latest)
+                          && latest > DateTimeOffset.MinValue.AddSeconds(1);
+            string? after = resume ? latest.AddSeconds(-1).ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture) : null;
+            async Task<bool> Read(int page, bool modified)
+            {
+                if ((page > 1 || modified) && !SkipBackoffDelayForTest)
+                    await Task.Delay(1000, ct).ConfigureAwait(false);
+                var uri = new Uri(WithQuery(feed, ("orderby", modified ? "modified" : "date"),
+                    ("order", modified ? "desc" : "asc"), ("per_page", "100"),
+                    ("page", page.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("after", modified ? null : after)));
+                var (body, _, total) = await ReadPageAsync(uri, null, ct).ConfigureAwait(false);
+                var items = ParseWordPressPosts(body ?? throw new HttpRequestException("Unexpected 304"), feed.AbsoluteUri);
+                foreach (var post in items)
+                {
+                    posts[post.SourcePostId] = post;
+                    if (!modified && DateTimeOffset.TryParse(post.PublishedAt, System.Globalization.CultureInfo.InvariantCulture, utc, out var date)
+                        && date > latest) latest = date;
+                }
+                return total.HasValue ? page < total : items.Count >= 100;
             }
 
-            throw new HttpRequestException("HTTP 429 rate limited after retries");
+            // Bound memory and requests during initial import. Next sync resumes from the committed date.
+            for (int page = 1; page <= 10; page++)
+                if (!await Read(page, false).ConfigureAwait(false)) break;
+            // Older edited entries must never advance the publication checkpoint.
+            await Read(1, true).ConfigureAwait(false);
+            return new(false, posts.Values.ToList(), null, latest == DateTimeOffset.MinValue ? null :
+                latest.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        public static bool IsZipPackage(string? url) => IsSafeHttpsUrl(url) &&
+            new Uri(url!).AbsolutePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+
+        static readonly Regex ArchiveName = new(@"\.(?:(zip|rar|7z)(?:\.\d{3,5})?|r\d{2,3}|nsp|xci|nsz|xcz)\z",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        public static string ArchiveFileName(Uri uri)
+        {
+            var name = Uri.UnescapeDataString(Path.GetFileName(uri.AbsolutePath));
+            if (ArchiveName.IsMatch(name)) return name;
+            // Some mirrors put the original filename after the fragment. The request URL stays unchanged.
+            return uri.Fragment.Length > 1 ? Uri.UnescapeDataString(uri.Fragment[1..]) : name;
+        }
+
+        static readonly string[] BlockedAdRedirectDomains =
+        {
+            "link-vault.org",
+            "helloword123.uk",
+            "addlayer.io",
+            "ad-maven.com",
+            "linkvertise.com",
+            "loot-link.com",
+            "lootdest.org",
+            "work.ink",
+            "shrinkme.io",
+            "ouo.io",
+            "bc.vc"
+        };
+
+        /// <summary>True for known ad-locker / popunder redirector domains (including subdomains) that cannot be safely distinguished from ads.</summary>
+        public static bool IsBlockedAdHost(string? host)
+        {
+            if (string.IsNullOrWhiteSpace(host)) return true;
+            string clean = host.Trim().TrimEnd('.').ToLowerInvariant();
+            foreach (string bad in BlockedAdRedirectDomains)
+            {
+                if (clean == bad || clean.EndsWith("." + bad, StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
+        }
+
+        public static bool IsAllowedSameSiteNavigation(Uri source, Uri target)
+        {
+            if (!target.IsAbsoluteUri || target.Scheme != Uri.UriSchemeHttps || !target.IsDefaultPort || target.IsLoopback ||
+                target.UserInfo.Length != 0 || target.HostNameType != UriHostNameType.Dns || !target.Host.Contains('.') ||
+                IsBlockedAdHost(target.Host))
+                return false;
+            static string StripWww(string h) => h.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? h[4..] : h;
+            return string.Equals(StripWww(source.Host), StripWww(target.Host), StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static bool IsArchiveLink(string? url) => IsSafeDownloadUrl(url) && ArchiveName.IsMatch(ArchiveFileName(new Uri(url!)));
+
+        public static List<Uri> ArchiveLinks(string html, Uri page)
+        {
+            var links = new List<Uri>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (Match m in Regex.Matches(html, @"<a\b[^>]{0,4096}?\s+href\s*=\s*[""']([^""'<>]{1,4096})[""']",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
+            {
+                if (!Uri.TryCreate(page, WebUtility.HtmlDecode(m.Groups[1].Value), out var file) ||
+                    file.Scheme != Uri.UriSchemeHttps || file.IsLoopback || file.UserInfo.Length != 0 || !file.IsDefaultPort ||
+                    !IsArchiveLink(file.AbsoluteUri) || !seen.Add(file.AbsoluteUri)) continue;
+                links.Add(file);
+                if (links.Count == 1000) break;
+            }
+            return links;
+        }
+
+        public static async Task<List<Uri>> FindFilesAsync(string url, CancellationToken ct)
+        {
+            if (!IsSafeHttpsUrl(url)) return new();
+            var page = new Uri(url);
+            if (page.IsLoopback || page.UserInfo.Length > 0 || !page.IsDefaultPort) return new();
+            if (IsArchiveLink(url)) return new() { page };
+            var (body, _, _) = await ReadPageAsync(page, null, ct).ConfigureAwait(false);
+            return ArchiveLinks(body ?? "", page);
+        }
+
+        public static async Task<IReadOnlyList<Uri>> FindGatewayListingsAsync(Uri source, GatewayListing profile, CancellationToken ct)
+        {
+            if (!profile.MatchesSource(source)) return Array.Empty<Uri>();
+            var (body, _, _) = await ReadPageAsync(source, null, ct).ConfigureAwait(false);
+            return profile.FindListingLinks(body ?? "").ToArray();
+        }
+
+        static readonly HashSet<string> RepackTail = new(StringComparer.Ordinal)
+        {
+            "dlc", "dlcs", "bonus", "bonuses", "ost", "soundtrack", "edition", "supporter", "pack", "bundle"
+        };
+
+        static string RepackTitleKey(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return "";
+            string s = WebUtility.HtmlDecode(title).Trim();
+            s = Regex.Replace(s, @"\[[^\]]*\]|\([^)]*\)", " ");
+            var cut = Regex.Match(s, @"(?:,\s*|\s+)(?=v\d|\bbuild\b)", RegexOptions.IgnoreCase);
+            if (cut.Success) s = s[..cut.Index];
+            var tokens = Regex.Split(s.ToLowerInvariant(), @"[^\p{L}\p{N}]+").Where(t => t.Length > 0).ToList();
+            while (tokens.Count > 1 && RepackTail.Contains(tokens[^1])) tokens.RemoveAt(tokens.Count - 1);
+            return tokens.Count == 0 ? NormalizeTitleKey(title) : string.Join('-', tokens);
+        }
+
+        public static List<CatalogReleaseInput> ParseWordPressPosts(string json, string sourceUrl)
+        {
+            var result = new List<CatalogReleaseInput>();
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                throw new JsonException("Expected an array of WordPress posts.");
+            foreach (var el in doc.RootElement.EnumerateArray())
+            {
+                if (el.ValueKind != JsonValueKind.Object) continue;
+                string postId = "";
+                if (el.TryGetProperty("id", out var idProp))
+                    postId = idProp.ValueKind == JsonValueKind.Number ? idProp.GetRawText() : idProp.ValueKind == JsonValueKind.String ? idProp.GetString()?.Trim() ?? "" : "";
+                if (postId.Length == 0) continue;
+
+                string title = "";
+                if (el.TryGetProperty("title", out var titleProp))
+                {
+                    if (titleProp.ValueKind == JsonValueKind.Object && titleProp.TryGetProperty("rendered", out var rendered) && rendered.ValueKind == JsonValueKind.String)
+                        title = rendered.GetString() ?? "";
+                    else if (titleProp.ValueKind == JsonValueKind.String)
+                        title = titleProp.GetString() ?? "";
+                }
+                title = WebUtility.HtmlDecode(title).Trim();
+                if (title.Length == 0) title = "Untitled";
+
+                string link = sourceUrl;
+                if (el.TryGetProperty("link", out var linkProp) && linkProp.ValueKind == JsonValueKind.String)
+                    link = linkProp.GetString() ?? sourceUrl;
+                string? published = el.TryGetProperty("date_gmt", out var dateProp) ? dateProp.GetString() : null;
+                string? modified = el.TryGetProperty("modified_gmt", out var modProp) ? modProp.GetString() : null;
+
+                result.Add(new CatalogReleaseInput
+                {
+                    SourcePostId = postId,
+                    SourceUrl = IsSafeHttpUrl(link, true) ? link : sourceUrl,
+                    Title = title,
+                    TitleKey = RepackTitleKey(title),
+                    Version = null,
+                    DownloadUrl = null,
+                    Sha256 = null,
+                    PublishedAt = published,
+                    ModifiedAt = modified ?? published,
+                    CoverUrl = null,
+                    RawJson = el.GetRawText()
+                });
+            }
+            return result;
         }
 
         static readonly Regex JunkReleaseTag = new(@"\b(diag\d*|builder[-_ ]?parts?|toolchain|symbols|pdb|test[-_ ]?build|broken|nightly[-_ ]?test|canary[-_ ]?diag)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
@@ -317,9 +655,37 @@ namespace OpenSmash.FriendsCore
         /// "mkw-recomp", "Dewey Delta 9.3.3", "Bolognese Alfa 1.0.0", "Starship - Barnard Alfa", "MTF Recomp v1.1.0", "HeyListen v0.4.4").
         /// Underlying technical release title and repo slug remain available on CatalogReleaseRow for Details / Easy Setup.
         /// </summary>
+        static readonly Regex CatalogSuffix = new(
+            @"(?:\s+|,\s*)(?:[-–—:]\s*)?(?:\(?v(?:er(?:sion)?\.?\s*)?\d+(?:\.\d+|[a-z]\b)|\(?build\s*#?\d+|\+ ?(?:\d+\s+|all\s+)?(?:dlcs?|bonus|updates?|ost|soundtrack|switch\s*2?\s+emulator|multiplayer|online)\b|\[[^\]]*(?:repack|gamedrive|fitgirl|dodi|elamigos|steamrip)[^\]]*\]|\((?:yuzu|ryujinx|switch|recompiled for pc|multi\d+|19\d\d\)|20\d\d\))|(?:digital\s+)?(?:deluxe|ultimate|gold|collector['’]s|complete|definitive|game of the year|premium|standard|special|anniversary)\s+edition\b).*",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(120));
+
+        internal static string ConsoleOf(CatalogReleaseRow row)
+        {
+            string platform = "";
+            if (row.RawJson.Contains("\"platform\"", StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(row.RawJson);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("platform", out var value))
+                        platform = value.ToString();
+                }
+                catch (JsonException) { }
+            }
+            if (Regex.IsMatch(platform, @"switch\s*2|^ns2$", RegexOptions.IgnoreCase)) return "Nintendo Switch 2";
+            if (platform.Contains("switch", StringComparison.OrdinalIgnoreCase) || platform == "NSW") return "Nintendo Switch";
+            if (row.SourceKind == "github_releases") return CatalogExtras.Match(row) is {Platform.Length:>0} app ? app.Platform : "PC";
+            if (Regex.IsMatch(row.Title, @"\bSwitch\s*2\b", RegexOptions.IgnoreCase)) return "Nintendo Switch 2";
+            if (row.SourceName.Equals("NSWVault", StringComparison.OrdinalIgnoreCase) ||
+                Regex.IsMatch(row.Title, @"\b(?:Nintendo Switch|Yuzu|Ryujinx|NSP|XCI)\b", RegexOptions.IgnoreCase)) return "Nintendo Switch";
+            return "PC";
+        }
+
         public static string ResolveGameTitle(CatalogReleaseRow rel)
         {
+            if(CatalogExtras.Match(rel) is {Title.Length:>0} app)return app.Title;
             string probe = $"{rel.SourceUrl} {rel.SourceName} {rel.Title}".ToLowerInvariant();
+            if (rel.SourceKind == "github_releases" || probe.Contains("github.com/"))
             foreach (var (token, gameTitle) in KnownRecompTitles)
                 if (probe.Contains(token, StringComparison.OrdinalIgnoreCase)) return gameTitle;
 
@@ -328,12 +694,17 @@ namespace OpenSmash.FriendsCore
                 && !rel.SourceName.StartsWith("GitHub", StringComparison.OrdinalIgnoreCase)
                 && !rel.SourceName.Contains("Releases", StringComparison.OrdinalIgnoreCase))
             {
-                return rel.SourceName.Trim();
+                return GameIndex.Title(rel.SourceName);
             }
+
+            if(rel.SourceName is "Romslab Switch" or "NXbrew" or "Ziperto")
+                return GameIndex.Title(Regex.Replace(rel.Title,@"(?i)\s+(?:\(?(?:Nintendo )?Switch\s+)?(?:NSP|XCI|Free Download)\b.*$","").Trim());
 
             // Strip trailing version / recomp noise from custom RSS/JSON feed titles
             string cleaned = Regex.Replace(rel.Title, @"\s*[-–—]?\s*\bv?\d+(\.\d+){1,3}(?:[-_a-z0-9]*)?\b\s*$", "", RegexOptions.IgnoreCase).Trim();
-            return cleaned.Length > 0 ? cleaned : rel.Title;
+            cleaned = Regex.Replace(cleaned, @"\s+[-–—]?\s*v\d{3,}\b.*$", "", RegexOptions.IgnoreCase);
+            cleaned = CatalogSuffix.Replace(cleaned, "").TrimEnd(' ', ',', ':', '-', '–', '—');
+            return GameIndex.Title(cleaned.Length > 0 ? cleaned : rel.Title);
         }
 
         public static List<CatalogReleaseInput> ParseGitHubReleases(string json, string sourceUrl)
@@ -399,13 +770,21 @@ namespace OpenSmash.FriendsCore
                         if (aUrl.Length > 0) assets.Add((aName, aUrl, aDig));
                     }
 
-                    var chosen = assets.FirstOrDefault(a =>
+                    // x64 alone is not a platform. A release can ship several operating
+                    // systems, updater tools, and a map editor alongside the playable build.
+                    static int WindowsZip(string name)
                     {
-                        string low = a.Name.ToLowerInvariant();
-                        return low.EndsWith(".zip") && (low.Contains("win") || low.Contains("x64") || low.Contains("pc"));
-                    });
-                    if (string.IsNullOrEmpty(chosen.Url)) chosen = assets.FirstOrDefault(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase));
-                    if (string.IsNullOrEmpty(chosen.Url) && assets.Count > 0) chosen = assets[0];
+                        string n = name.ToLowerInvariant();
+                        if (!n.EndsWith(".zip", StringComparison.Ordinal) ||
+                            Regex.IsMatch(n, @"(?:linux|flatpak|appimage|macos|darwin|android|aarch64|arm64|updater|mapeditor|moddev|(?:^|[-_. ])(?:mac|osx|ios|src|source|symbols|pdb|debug|switch|icons|sdk)(?:[-_. ]|$))"))
+                            return -1;
+                        if (Regex.IsMatch(n, @"(?:^|[-_. ])(?:windows|win64|win|pc)(?:[-_. ]|$)")) return 3;
+                        if (n.Contains("win64") || n.Contains("windows")) return 2;
+                        return n.Contains("x64") ? 1 : 0;
+                    }
+                    var chosen = assets.Select(a => (Asset: a, Score: WindowsZip(a.Name)))
+                        .Where(x => x.Score >= 0 && IsSafeHttpUrl(x.Asset.Url, allowLoopbackHttp: true))
+                        .OrderByDescending(x => x.Score).Select(x => x.Asset).FirstOrDefault();
                     if (!string.IsNullOrEmpty(chosen.Url) && IsSafeHttpUrl(chosen.Url, allowLoopbackHttp: true))
                     {
                         downloadUrl = chosen.Url;
@@ -454,6 +833,13 @@ namespace OpenSmash.FriendsCore
                     item.Elements().FirstOrDefault(e => names.Contains(e.Name.LocalName))?.Value?.Trim();
 
                 string title = Elem("title") ?? "";
+                if (sourceUrl=="https://dodi-repacks.site/"){
+                    title=WebUtility.HtmlDecode(title);
+                    if(!Regex.IsMatch(title,@"^\d+\s*[-\u2013\u2014]"))continue;
+                    title=Regex.Replace(title,@"^\d+\s*[-\u2013\u2014]\s*","");
+                }
+                if(sourceUrl is "https://romslab.com/category/switch-games-1/" or "https://nxbrew.net/" or "https://www.ziperto.com/home/")
+                    title=WebUtility.HtmlDecode(title);
                 string link = Elem("link") ?? "";
                 if (link.Length == 0)
                 {
@@ -517,24 +903,37 @@ namespace OpenSmash.FriendsCore
         {
             var result = new List<CatalogReleaseInput>();
             using var doc = JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("items", out var itemsProp) || itemsProp.ValueKind != JsonValueKind.Array)
+            var itemsProp = doc.RootElement;
+            if (itemsProp.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty("items", out itemsProp))
                 return result;
+            if (itemsProp.ValueKind != JsonValueKind.Array) return result;
 
             foreach (var item in itemsProp.EnumerateArray())
             {
-                string postId = item.TryGetProperty("id", out var idProp) ? idProp.GetString()?.Trim() ?? "" : "";
+                if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("id", out var idProp)) continue;
+                string postId = idProp.ValueKind == JsonValueKind.Number ? idProp.GetRawText() :
+                    idProp.ValueKind == JsonValueKind.String ? idProp.GetString()?.Trim() ?? "" : "";
                 if (postId.Length == 0) continue;
 
-                string title = item.TryGetProperty("title", out var tProp) ? tProp.GetString()?.Trim() ?? "Untitled Entry" : "Untitled Entry";
-                string url = item.TryGetProperty("url", out var uProp) ? uProp.GetString()?.Trim() ?? sourceUrl : sourceUrl;
+                string title = item.TryGetProperty("title", out var tProp) && tProp.ValueKind == JsonValueKind.String
+                    ? tProp.GetString()?.Trim() ?? "Untitled Entry" : "Untitled Entry";
+                string url = item.TryGetProperty("link", out var linkProp) && linkProp.ValueKind == JsonValueKind.String
+                    ? linkProp.GetString()?.Trim() ?? sourceUrl
+                    : item.TryGetProperty("url", out var uProp) && uProp.ValueKind == JsonValueKind.String
+                        ? uProp.GetString()?.Trim() ?? sourceUrl : sourceUrl;
                 string? pub = item.TryGetProperty("date_published", out var pProp) ? pProp.GetString() : null;
                 string? mod = item.TryGetProperty("date_modified", out var mProp) ? mProp.GetString() : null;
-                string? ver = item.TryGetProperty("version", out var vProp) ? vProp.GetString() : ExtractVersionFromTitle(title);
-                string? img = item.TryGetProperty("image", out var iProp) ? iProp.GetString() : null;
-                if (string.IsNullOrEmpty(img) && item.TryGetProperty("banner_image", out var bProp)) img = bProp.GetString();
+                string? ver = item.TryGetProperty("version", out var vProp) && vProp.ValueKind == JsonValueKind.String
+                    ? vProp.GetString() : ExtractVersionFromTitle(title);
+                if (string.IsNullOrWhiteSpace(ver) && item.TryGetProperty("size", out var sizeProp))
+                    ver = sizeProp.ValueKind == JsonValueKind.String ? sizeProp.GetString() : sizeProp.ValueKind == JsonValueKind.Number ? sizeProp.GetRawText() : null;
+                string? Image(string field) => item.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String
+                    && IsSafeHttpUrl(value.GetString(), true) ? value.GetString() : null;
+                string? img = Image("image") ?? Image("banner_image") ?? Image("thumbnail");
 
-                string? downloadUrl = null;
-                if (item.TryGetProperty("attachments", out var attProp) && attProp.ValueKind == JsonValueKind.Array)
+                string? downloadUrl = item.TryGetProperty("download_url", out var direct) &&
+                    direct.ValueKind == JsonValueKind.String && IsSafeHttpsUrl(direct.GetString()) ? direct.GetString() : null;
+                if (downloadUrl == null && item.TryGetProperty("attachments", out var attProp) && attProp.ValueKind == JsonValueKind.Array)
                 {
                     string? firstUrl = null;
                     foreach (var a in attProp.EnumerateArray())
@@ -557,6 +956,7 @@ namespace OpenSmash.FriendsCore
                 if (safeUrl.Length == 0) continue;
                 if (!IsSafeHttpUrl(downloadUrl, allowLoopbackHttp: true)) downloadUrl = null;
                 if (!IsSafeHttpUrl(img, allowLoopbackHttp: true)) img = null;
+                if (downloadUrl == null && IsArchiveLink(safeUrl)) downloadUrl = safeUrl;
 
                 result.Add(new CatalogReleaseInput
                 {

@@ -26,6 +26,8 @@ namespace OpenSmash.FriendsCore
         public string Title { get; init; } = "";
         public string CoverPath { get; init; } = "";
         public double Percent { get; set; }
+        public long BytesReceived { get; set; }
+        public long TotalBytes { get; set; }
         public string Speed { get; set; } = "";
         public string Eta { get; set; } = "";
         public string Stage { get; set; } = "";
@@ -35,13 +37,24 @@ namespace OpenSmash.FriendsCore
         public bool Done { get; set; }
         public string Error { get; set; } = "";
         internal CancellationTokenSource? Cts;
+        internal TaskCompletionSource<bool>? Pending;
+        public bool NeedsConfirmation => Pending != null;
+        public void Confirm() => Pending?.TrySetResult(true);
     }
 
     public static class CatalogSync
     {
-        static readonly HttpClient DownloadHttp = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+        static readonly HttpClient DownloadHttp = new(new SocketsHttpHandler
         {
-            Timeout = TimeSpan.FromMinutes(5)
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            AutomaticDecompression = System.Net.DecompressionMethods.None,
+            MaxConnectionsPerServer = 16,
+            EnableMultipleHttp2Connections = true,
+            ConnectTimeout = TimeSpan.FromSeconds(15)
+        })
+        {
+            Timeout = TimeSpan.FromMinutes(15)
         };
 
         public static event Action<int>? CatalogUpdated;
@@ -98,9 +111,11 @@ namespace OpenSmash.FriendsCore
         /// Syncs all enabled sources in CatalogDb. Never holds DB locks across await.
         /// Fires CatalogUpdated(changedCount) ONLY when changedCount > 0.
         /// </summary>
-        public static async Task<CatalogSyncSummary> SyncAllAsync(CatalogDb db, CancellationToken ct = default)
+        public static async Task<CatalogSyncSummary> SyncAllAsync(CatalogDb db, CancellationToken ct = default, bool onlyDue = false,
+            Func<CustomSourceRow, CancellationToken, Task<FeedFetchOutcome>?>? browserFeed = null)
         {
-            var enabled = await Task.Run(() => db.ListSources().Where(s => s.Enabled).ToList(), ct).ConfigureAwait(false);
+            var enabled = await Task.Run(() => db.ListSources().Where(s => s.Enabled &&
+                (!onlyDue || !DateTimeOffset.TryParse(s.LastOkAt, out var last) || last <= DateTimeOffset.UtcNow.AddMinutes(-30))).ToList(), ct).ConfigureAwait(false);
             int totalChanged = 0;
             var errors = new List<string>();
 
@@ -109,7 +124,8 @@ namespace OpenSmash.FriendsCore
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    var outcome = await FeedFetcher.FetchSourceAsync(src.Url, src.Kind, src.Etag, ct).ConfigureAwait(false);
+                    var outcome = await (browserFeed?.Invoke(src, ct) ??
+                        FeedFetcher.FetchSourceAsync(src.Url, src.Kind, src.Etag, ct, src.Cursor)).ConfigureAwait(false);
                     if (outcome.NotModified)
                     {
                         await Task.Run(() => db.RecordSyncOk(src.Id, outcome.Etag, null, src.Url, src.Kind), ct).ConfigureAwait(false);
@@ -440,13 +456,428 @@ namespace OpenSmash.FriendsCore
         static string FormatEta(long secs) =>
             secs >= 60 ? $"{secs / 60}m {secs % 60}s remaining" : $"{Math.Max(0, secs)}s remaining";
 
-        static async Task<HttpResponseMessage> SendValidatedDownloadAsync(string startUrl, CancellationToken ct)
+        // Discovered files are saved only. Never run them or feed them to the installer.
+        public static string SaveDownloadedFile(string staged, string folder, string url)
+        {
+            if (!FeedFetcher.IsArchiveLink(url)) throw new InvalidDataException("Unsupported file type.");
+            var name = Path.GetFileName(Uri.UnescapeDataString(new Uri(url).AbsolutePath));
+            if (string.IsNullOrWhiteSpace(name) || ArchivePart.ReservedName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                !Path.GetExtension(name).Equals(Path.GetExtension(new Uri(url).AbsolutePath), StringComparison.OrdinalIgnoreCase) ||
+                name.Length > 210 || name.Any(ch => char.GetUnicodeCategory(ch) == System.Globalization.UnicodeCategory.Format))
+                throw new InvalidDataException("Invalid download name.");
+            var extension = Path.GetExtension(name).ToLowerInvariant();
+            Span<byte> header = stackalloc byte[512];
+            using (var input = File.OpenRead(staged))
+            {
+                int count = input.ReadAtLeast(header, header.Length, false);
+                var bytes = header[..count];
+                bool valid = extension switch
+                {
+                    ".zip" => bytes.StartsWith("PK\u0003\u0004"u8) || bytes.StartsWith("PK\u0005\u0006"u8),
+                    ".rar" => bytes.StartsWith("Rar!\u001a\u0007"u8),
+                    ".7z" => bytes.StartsWith(new byte[] { 55, 122, 188, 175, 39, 28 }),
+                    ".nsp" or ".nsz" => bytes.StartsWith("PFS0"u8),
+                    ".xci" or ".xcz" => count >= 260 && bytes[256..].StartsWith("HEAD"u8),
+                    _ => false
+                };
+                if (!valid) throw new InvalidDataException("No direct file returned. This mirror may require confirmation.");
+            }
+            if (IsReparsePoint(folder)) throw new IOException("Select a regular downloads folder.");
+            string target = Path.Combine(folder, name);
+            if (OperatingSystem.IsWindows())
+                File.WriteAllText(staged + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+            File.Move(staged, target, false);
+            return target;
+        }
+
+        static async Task ReceiveAsync(string downloadUrl, string stagedArchive, DownloadProgressInfo state,
+            CancellationToken ct, int index = 0, int count = 0)
+        {
+            var (resp, resolvedUrl) = await SendValidatedDownloadWithUrlAsync(downloadUrl, ct).ConfigureAwait(false);
+            using (resp)
+            {
+                if (count > 0 && string.Equals(resp.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase))
+                    throw new HostPageException();
+                if (resp.StatusCode != System.Net.HttpStatusCode.OK ||
+                    resp.Content.Headers.ContentType?.MediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true)
+                    throw new InvalidDataException("This host returned a page instead of a direct file.");
+                long total = resp.Content.Headers.ContentLength ?? 0;
+
+                // Reuse the initial GET as segment zero for large direct files (>= 8 MiB) when the CDN advertises byte ranges.
+                // If any mirror throttles concurrent ranges or returns an inconsistent range, fall back cleanly to single-stream download.
+                bool parallelFailed = false;
+                if (total >= 8 * 1024 * 1024 && resp.Headers.AcceptRanges.Contains("bytes"))
+                {
+                    try
+                    {
+                        if (await TryReceiveParallelRangesAsync(resp, resolvedUrl, total, stagedArchive, state, ct, index, count).ConfigureAwait(false))
+                        {
+                            DownloadProgress?.Invoke(state);
+                            return;
+                        }
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        parallelFailed = true;
+                        try { if (File.Exists(stagedArchive)) File.Delete(stagedArchive); } catch { }
+                    }
+                }
+
+                HttpResponseMessage streamResp = resp;
+                HttpResponseMessage? retryResp = null;
+                if (parallelFailed)
+                {
+                    (retryResp, _) = await SendValidatedDownloadWithUrlAsync(downloadUrl, ct).ConfigureAwait(false);
+                    streamResp = retryResp;
+                    if (count > 0 && string.Equals(streamResp.Content.Headers.ContentType?.MediaType, "text/html", StringComparison.OrdinalIgnoreCase))
+                    {
+                        retryResp.Dispose();
+                        throw new HostPageException();
+                    }
+                    if (streamResp.StatusCode != System.Net.HttpStatusCode.OK ||
+                        streamResp.Content.Headers.ContentType?.MediaType?.StartsWith("text/", StringComparison.OrdinalIgnoreCase) == true)
+                    {
+                        retryResp.Dispose();
+                        throw new InvalidDataException("This host returned a page instead of a direct file.");
+                    }
+                    total = streamResp.Content.Headers.ContentLength ?? total;
+                }
+
+                using (retryResp)
+                {
+                    long downloaded = 0;
+                    state.BytesReceived = 0;
+                    state.TotalBytes = total;
+                    var sw = Stopwatch.StartNew();
+                    long lastEmitMs = -1000;
+                    const int bufSize = 524288;
+
+                    await using (var from = await streamResp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+                        await using (var to = new FileStream(stagedArchive, FileMode.Create, FileAccess.Write, FileShare.None, bufSize, true))
+                    {
+                        var buf = new byte[bufSize];
+                        int n;
+                        while ((n = await from.ReadAsync(buf, ct).ConfigureAwait(false)) > 0)
+                        {
+                            while (state.Paused) await Task.Delay(150, ct).ConfigureAwait(false);
+                            await to.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
+                            downloaded += n;
+                            state.BytesReceived = downloaded;
+                            if (sw.ElapsedMilliseconds - lastEmitMs >= 120)
+                            {
+                                double bps = downloaded / Math.Max(0.001, sw.Elapsed.TotalSeconds);
+                                state.Percent = (index + (total > 0 ? Math.Min(1d, (double)downloaded / total) : .4)) * (count > 0 ? 96d / count : .75 * 100);
+                                state.Speed = FormatSpeed(bps);
+                                state.Eta = total > downloaded && bps > 0 ? FormatEta((long)((total - downloaded) / bps)) : "Downloading...";
+                                DownloadProgress?.Invoke(state);
+                                lastEmitMs = sw.ElapsedMilliseconds;
+                            }
+                        }
+                    }
+
+                    if (downloaded == 0 || total > 0 && downloaded != total)
+                        throw new InvalidDataException("Empty or incomplete file.");
+                }
+            }
+        }
+
+        static async Task<bool> TryReceiveParallelRangesAsync(HttpResponseMessage original, string resolvedUrl, long total, string stagedArchive,
+            DownloadProgressInfo state, CancellationToken ct, int index, int count)
+        {
+            // Cap parallel connections at 4 (2 for smaller files) so file hosts do not throttle segments with 429/inconsistent ranges.
+            int segments = total >= 64L * 1024 * 1024 ? 4 : 2;
+            var tag = original.Headers.ETag;
+            var modified = original.Content.Headers.LastModified;
+            if (original.Content.Headers.ContentEncoding.Count != 0) return false;
+            void SetRange(HttpRequestMessage request, long start, long end)
+            {
+                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(start, end);
+                if (tag is { IsWeak: false }) request.Headers.IfRange = new(tag);
+                else if (modified.HasValue) request.Headers.IfRange = new(modified.Value);
+            }
+            bool Matches(HttpResponseMessage response, long start, long end)
+            {
+                var h = response.Content.Headers;
+                var range = h.ContentRange;
+                return response.StatusCode == System.Net.HttpStatusCode.PartialContent &&
+                    range != null && range.Unit.Equals("bytes", StringComparison.OrdinalIgnoreCase) &&
+                    range.From == start && range.To == end && range.Length == total &&
+                    (h.ContentLength == null || h.ContentLength == end - start + 1) &&
+                    h.ContentEncoding.Count == 0 &&
+                    (tag == null || response.Headers.ETag == null || response.Headers.ETag.Equals(tag)) &&
+                    (modified == null || h.LastModified == null || modified == h.LastModified);
+            }
+            const int bufSize = 524288;
+            long segSize = (total + segments - 1) / segments;
+
+            // Probe segment 1 first to prove the host actually honors Range with 206 PartialContent before committing
+            long probeStart = segSize;
+            long probeEnd = Math.Min(total - 1, probeStart + segSize - 1);
+            if (probeStart >= total) return false;
+
+            HttpResponseMessage? probeResp = null;
+            try
+            {
+                using var probeReq = new HttpRequestMessage(HttpMethod.Get, resolvedUrl);
+                probeReq.Headers.UserAgent.ParseAdd(FeedFetcher.UserAgent);
+                SetRange(probeReq, probeStart, probeEnd);
+                probeResp = await DownloadHttp.SendAsync(probeReq, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                if (!Matches(probeResp, probeStart, probeEnd))
+                {
+                    probeResp.Dispose();
+                    return false;
+                }
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                probeResp?.Dispose();
+                return false;
+            }
+
+            using var probeLease = probeResp;
+            using var siblings = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            long downloaded = 0;
+            var sw = Stopwatch.StartNew();
+            long lastEmitMs = -1000;
+            using var handle = File.OpenHandle(stagedArchive, FileMode.Create, FileAccess.Write, FileShare.None, FileOptions.Asynchronous);
+            RandomAccess.SetLength(handle, total);
+
+            async Task PumpSegmentAsync(int seg, HttpResponseMessage? preOpened)
+            {
+                var segmentToken = siblings.Token;
+                long start = seg * segSize;
+                long end = Math.Min(total - 1, start + segSize - 1);
+                if (start > end) { preOpened?.Dispose(); return; }
+                HttpResponseMessage? segResp = preOpened;
+                try
+                {
+                    if (segResp == null)
+                    {
+                        for (int attempt = 0; attempt < 3; attempt++)
+                        {
+                            using var req = new HttpRequestMessage(HttpMethod.Get, resolvedUrl);
+                            req.Headers.UserAgent.ParseAdd(FeedFetcher.UserAgent);
+                            SetRange(req, start, end);
+                            var candidate = await DownloadHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, segmentToken).ConfigureAwait(false);
+                            if (Matches(candidate, start, end)) { segResp = candidate; break; }
+                            candidate.Dispose();
+                            if (attempt < 2) await Task.Delay(350 * (attempt + 1), segmentToken).ConfigureAwait(false);
+                        }
+                        if (segResp == null)
+                            throw new InvalidDataException($"Host returned an inconsistent file range for segment {seg}.");
+                    }
+                    long pos = start;
+                    long expected = end - start + 1;
+                    long got = 0;
+                    var buf = new byte[bufSize];
+                    await using var stream = await segResp.Content.ReadAsStreamAsync(segmentToken).ConfigureAwait(false);
+                    int n;
+                    while (got < expected && (n = await stream.ReadAsync(buf.AsMemory(0, (int)Math.Min(buf.Length, expected - got)), segmentToken).ConfigureAwait(false)) > 0)
+                    {
+                        while (state.Paused) await Task.Delay(150, segmentToken).ConfigureAwait(false);
+                        await RandomAccess.WriteAsync(handle, buf.AsMemory(0, n), pos, segmentToken).ConfigureAwait(false);
+                        pos += n;
+                        got += n;
+                        long cur = Interlocked.Add(ref downloaded, n);
+                        long nowMs = sw.ElapsedMilliseconds;
+                        long prevMs = Interlocked.Read(ref lastEmitMs);
+                        if (nowMs - prevMs >= 120 && Interlocked.CompareExchange(ref lastEmitMs, nowMs, prevMs) == prevMs)
+                        {
+                            double bps = cur / Math.Max(0.001, sw.Elapsed.TotalSeconds);
+                            state.Percent = (index + Math.Min(1d, (double)cur / total)) * (count > 0 ? 96d / count : .75 * 100);
+                            state.BytesReceived = cur;
+                            state.TotalBytes = total;
+                            state.Speed = FormatSpeed(bps);
+                            state.Eta = total > cur && bps > 0 ? FormatEta((long)((total - cur) / bps)) : "Downloading...";
+                            DownloadProgress?.Invoke(state);
+                        }
+                    }
+                    if (got != expected)
+                        throw new InvalidDataException($"Incomplete range segment {seg} ({got}/{expected} bytes).");
+                }
+                catch { siblings.Cancel(); throw; }
+                finally { segResp?.Dispose(); }
+            }
+
+            try
+            {
+                var tasks = new Task[segments];
+                for (int s = 0; s < segments; s++)
+                    tasks[s] = PumpSegmentAsync(s, s == 0 ? original : s == 1 ? probeResp : null);
+                probeResp = null;
+                await Task.WhenAll(tasks).ConfigureAwait(false);
+                return Interlocked.Read(ref downloaded) == total;
+            }
+            catch (Exception)
+            {
+                probeResp?.Dispose();
+                throw;
+            }
+        }
+
+        sealed class HostPageException : IOException
+        {
+            public HostPageException() : base("This mirror requires confirmation.") { }
+        }
+
+        static bool IsPage(string path)
+        {
+            using var input = File.OpenRead(path);
+            if (input.Length == 0) throw new InvalidDataException("The download is empty.");
+            var head = new byte[512];
+            int size = input.ReadAtLeast(head, head.Length, false);
+            string text = System.Text.Encoding.UTF8.GetString(head, 0, size).TrimStart('\uFEFF', ' ', '\r', '\n', '\t');
+            return text.StartsWith("<html", StringComparison.OrdinalIgnoreCase) || text.StartsWith("<!doctype", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static async Task<string> DownloadPartsAsync(CatalogDb? db, string gameId, string title, string cover,
+            ArchivePart[] selected, bool unpack, string downloads, string? digest = null, CancellationToken ct = default,
+            Func<ArchivePart, string, CancellationToken, Func<long, long, bool>, Task>? confirm = null,
+            bool batchConfirmed = false, long? mirrorEntryId = null, ListingPlan? listing = null)
+        {
+            if (selected.Length == 0) throw new InvalidOperationException("Select some files.");
+            listing?.ValidateSelection(selected);
+            var groups = listing?.Combined == true ? new List<ArchivePart[]> { selected } : ArchivePart.Group(selected.Select(p => p.Link));
+            if (groups.Count != 1 || groups[0].Length != selected.Length) throw new InvalidDataException("Select a single archive from one source.");
+            var parts = groups[0];
+            if (unpack && listing == null) ArchivePart.Validate(parts);
+            var first = parts[0];
+            string key = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+                gameId + "\n" + first.Link.IdnHost + "\n" + first.Set + (listing?.Combined == true ? "\n" + string.Join(",", parts.Select(p => p.Link.IdnHost)) : ""))))[..12];
+            string folder = Path.Combine(downloads, FeedFetcher.SafeFolderSlug(title, 1) + "-" + key);
+            if (IsReparsePoint(downloads) || IsReparsePoint(folder)) throw new IOException("Use a regular downloads folder.");
+            string ready = Path.Combine(folder, "Unpacked");
+            if (unpack && Directory.Exists(ready)) throw new IOException("Already unpacked. Open the downloads folder.");
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var state = new DownloadProgressInfo { GameId = gameId, Title = title, CoverPath = cover, Cts = cts };
+            if (!ActiveTasks.TryAdd(gameId, state)) throw new InvalidOperationException("Already downloading this game.");
+            try
+            {
+                Directory.CreateDirectory(folder);
+                var paths = new List<string>();
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    cts.Token.ThrowIfCancellationRequested();
+                    var part = parts[i];
+                    string path = Path.Combine(folder, part.Name);
+                    if (IsReparsePoint(path)) throw new IOException("Unexpected file link in downloads.");
+                    string stamp = path + ":FriendsSource";
+                    string identity = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(part.Link.AbsoluteUri)));
+                    paths.Add(path);
+                    if (File.Exists(path))
+                    {
+                        if (File.ReadAllText(stamp) != identity + ":" + new FileInfo(path).Length)
+                            throw new IOException("File already exists and does not match this source.");
+                        if (digest != null && parts.Length == 1 && !VerifySha256(path, digest, out _))
+                            throw new InvalidDataException("Checksum mismatch in the existing download.");
+                        continue;
+                    }
+                    state.Stage = $"Part {i+1}/{parts.Length} · {first.Link.Host}";
+                    state.Percent = 96d * i / parts.Length;
+                    state.BytesReceived = 0;
+                    state.TotalBytes = 0;
+                    DownloadProgress?.Invoke(state);
+                    string temp = path + "." + Guid.NewGuid().ToString("N") + ".partial";
+                    try
+                    {
+                        try
+                        {
+                            // Interactive mirrors need a browser session and may reject a preliminary GET.
+                            if (confirm != null && part.BrowserMirror != null && FeedFetcher.IsSafeDownloadUrl(part.Link.AbsoluteUri))
+                                throw new HostPageException();
+                            await ReceiveAsync(part.Link.AbsoluteUri, temp, state, cts.Token, i, parts.Length).ConfigureAwait(false);
+                            if (IsPage(temp)) throw new HostPageException();
+                        }
+                        catch (HostPageException) when (confirm != null)
+                        {
+                            File.Delete(temp);
+                            state.Stage = $"Confirm {i + 1} of {parts.Length} on {part.Link.Host}";
+                            state.Speed = state.Eta = "";
+                            while (state.Paused) await Task.Delay(150, cts.Token).ConfigureAwait(false);
+                            if (!batchConfirmed)
+                            {
+                                var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                                state.Pending = pending;
+                                DownloadProgress?.Invoke(state);
+                                try { await pending.Task.WaitAsync(cts.Token).ConfigureAwait(false); }
+                                finally { state.Pending = null; }
+                                batchConfirmed = true;
+                            }
+                            state.Stage = $"Waiting for {part.Link.Host} · {i+1}/{parts.Length}";
+                            DownloadProgress?.Invoke(state);
+                            var sw = new Stopwatch();
+                            bool Report(long bytes, long total)
+                            {
+                                if (state.Paused) sw.Stop(); else sw.Start();
+                                double bps = bytes / Math.Max(0.1, sw.Elapsed.TotalSeconds);
+                                double fraction = total > 0 ? Math.Clamp((double)bytes / total, 0, 1) : 0;
+                                state.Percent = (i + fraction) * 96d / parts.Length;
+                                state.BytesReceived = bytes;
+                                state.TotalBytes = total;
+                                string progress = total > 0 ? $"{fraction:P0} · " : "";
+                                state.Stage = $"Part {i+1}/{parts.Length} · {progress}{bytes / 1048576d:N1} MB";
+                                state.Speed = state.Paused ? "Paused" : FormatSpeed(bps);
+                                state.Eta = !state.Paused && total > bytes && bps > 0 ? FormatEta((long)((total - bytes) / bps)) : "";
+                                DownloadProgress?.Invoke(state);
+                                return state.Paused;
+                            }
+                            await confirm(part, temp, cts.Token, Report).ConfigureAwait(false);
+                            cts.Token.ThrowIfCancellationRequested();
+                            if (IsPage(temp)) throw new InvalidDataException("The host did not provide a file. Try another mirror.");
+                        }
+                        if (digest != null && parts.Length == 1 && !VerifySha256(temp, digest, out _))
+                            throw new InvalidDataException("Checksum mismatch.");
+                        File.WriteAllText(temp + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+                        File.WriteAllText(temp + ":FriendsSource", identity + ":" + new FileInfo(temp).Length);
+                        File.Move(temp, path, false);
+                    }
+                    catch (Exception ex) when (db?.MirrorCacheEnabled == true && mirrorEntryId.HasValue &&
+                        (ex is HttpRequestException or HostPageException or InvalidDataException ||
+                         ex is OperationCanceledException && !cts.IsCancellationRequested))
+                    {
+                        try { db.MarkMirrorFailed(mirrorEntryId.Value, part.Link); }
+                        catch (InvalidOperationException) { }
+                        throw;
+                    }
+                    finally { if (File.Exists(temp)) File.Delete(temp); }
+                }
+                if (unpack)
+                {
+                    state.Stage = "Unpacking " + parts.Length + (parts.Length == 1 ? " file" : " parts");
+                    state.Percent = 98;
+                    state.Speed = state.Eta = "";
+                    DownloadProgress?.Invoke(state);
+                    await Task.Run(() => ArchiveReader.Unpack(paths.ToArray(), ready, cts.Token, () =>
+                    {
+                        while (state.Paused) { cts.Token.ThrowIfCancellationRequested(); Thread.Sleep(120); }
+                    }, listing == null ? null : first), cts.Token).ConfigureAwait(false);
+                }
+                state.Percent = 100;
+                state.Done = true;
+                db?.AddDownloadHistory(gameId, title, (unpack ? "Unpacked" : "Downloaded") + $" ({parts.Length}) from " +
+                    (listing?.Combined == true ? string.Join(" + ", parts.Select(p => p.Link.Host).Distinct()) : first.Link.Host) +
+                    (listing?.CoverageWarning is string warning ? " · " + warning : ""));
+                CatalogUpdated?.Invoke(1);
+                return unpack ? ready : folder;
+            }
+            finally
+            {
+                state.Done = true;
+                ActiveTasks.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(gameId, state));
+                DownloadProgress?.Invoke(state);
+            }
+        }
+
+        static async Task<HttpResponseMessage> SendValidatedDownloadAsync(string startUrl, CancellationToken ct) =>
+            (await SendValidatedDownloadWithUrlAsync(startUrl, ct).ConfigureAwait(false)).Response;
+
+        static async Task<(HttpResponseMessage Response, string ResolvedUrl)> SendValidatedDownloadWithUrlAsync(string startUrl, CancellationToken ct)
         {
             string current = startUrl;
             for (int hop = 0; hop <= 5; hop++)
             {
                 if (!FeedFetcher.IsSafeDownloadUrl(current, allowLoopbackHttp: false))
-                    throw new InvalidOperationException("Download URL must use HTTPS.");
+                    throw new InvalidOperationException("Choose a supported HTTPS download link.");
                 using var req = new HttpRequestMessage(HttpMethod.Get, current);
                 req.Headers.UserAgent.ParseAdd(FeedFetcher.UserAgent);
                 var resp = await DownloadHttp.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
@@ -458,8 +889,15 @@ namespace OpenSmash.FriendsCore
                     current = next.AbsoluteUri;
                     continue;
                 }
-                resp.EnsureSuccessStatusCode();
-                return resp;
+                if (!resp.IsSuccessStatusCode)
+                {
+                    using (resp)
+                    {
+                        if (code == 429) throw new IOException("Download rate limit reached. Wait before retrying or choose another mirror.");
+                        resp.EnsureSuccessStatusCode();
+                    }
+                }
+                return (resp, current);
             }
             throw new HttpRequestException("Too many redirects while downloading update.");
         }
@@ -479,7 +917,8 @@ namespace OpenSmash.FriendsCore
             string gameDir,
             CancellationToken externalCt = default,
             string? setupConfigJson = null,
-            string? requireOwnedSlug = null)
+            string? requireOwnedSlug = null,
+            bool downloadOnly = false)
         {
             if (!FeedFetcher.IsSafeDownloadUrl(downloadUrl, allowLoopbackHttp: false))
                 throw new InvalidOperationException("Download URL must use HTTPS.");
@@ -500,13 +939,14 @@ namespace OpenSmash.FriendsCore
                 Percent = 0,
                 Speed = "0 KB/s",
                 Eta = "Starting...",
-                Stage = "Downloading Native PC Executable",
+                Stage = downloadOnly ? "Downloading file" : "Downloading Native PC Executable",
                 SafeUpdate = !string.IsNullOrWhiteSpace(expectedSha256),
                 Cts = cts
             };
             if (!ActiveTasks.TryAdd(gameId, state))
                 throw new InvalidOperationException($"An update or setup for {title} is already in progress.");
-            if (!ActiveByDir.TryAdd(canonicalDir, state))
+            string reservation = downloadOnly ? Path.Combine(canonicalDir, Path.GetFileName(Uri.UnescapeDataString(new Uri(downloadUrl).AbsolutePath))) : canonicalDir;
+            if (!ActiveByDir.TryAdd(reservation, state))
             {
                 ActiveTasks.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(gameId, state));
                 throw new InvalidOperationException($"Another installation is already writing to {canonicalDir}.");
@@ -516,38 +956,11 @@ namespace OpenSmash.FriendsCore
             try
             {
                 DownloadProgress?.Invoke(state);
-                stageDir = Path.Combine(Path.GetTempPath(), "osf-stage-" + Guid.NewGuid().ToString("N")[..10]);
+                if (downloadOnly && IsReparsePoint(canonicalDir)) throw new IOException("Select a regular downloads folder.");
+                stageDir = Path.Combine(downloadOnly ? canonicalDir : Path.GetTempPath(), "osf-stage-" + Guid.NewGuid().ToString("N"));
                 string stagedArchive = Path.Combine(stageDir, "update.zip");
                 Directory.CreateDirectory(stageDir);
-                using var resp = await SendValidatedDownloadAsync(downloadUrl, cts.Token).ConfigureAwait(false);
-
-                long total = resp.Content.Headers.ContentLength ?? 0;
-                long downloaded = 0;
-                var sw = Stopwatch.StartNew();
-                long lastEmitMs = -1000;
-
-                await using (var from = await resp.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false))
-                await using (var to = new FileStream(stagedArchive, FileMode.Create, FileAccess.Write, FileShare.None, 65536, true))
-                {
-                    var buf = new byte[65536];
-                    int n;
-                    while ((n = await from.ReadAsync(buf, cts.Token).ConfigureAwait(false)) > 0)
-                    {
-                        while (state.Paused) await Task.Delay(150, cts.Token).ConfigureAwait(false);
-                        await to.WriteAsync(buf.AsMemory(0, n), cts.Token).ConfigureAwait(false);
-                        downloaded += n;
-                        if (sw.ElapsedMilliseconds - lastEmitMs >= 120)
-                        {
-                            double bps = downloaded / Math.Max(0.001, sw.Elapsed.TotalSeconds);
-                            state.Percent = total > 0 ? Math.Min(75.0, downloaded * 75.0 / total) : 35.0;
-                            state.Speed = FormatSpeed(bps);
-                            state.Eta = total > downloaded && bps > 0 ? FormatEta((long)((total - downloaded) / bps)) : "Downloading...";
-                            DownloadProgress?.Invoke(state);
-                            lastEmitMs = sw.ElapsedMilliseconds;
-                        }
-                    }
-                }
-
+                await ReceiveAsync(downloadUrl, stagedArchive, state, cts.Token).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(expectedSha256))
                 {
                     state.Percent = 80;
@@ -558,6 +971,21 @@ namespace OpenSmash.FriendsCore
                     bool ok = await Task.Run(() => VerifySha256(stagedArchive, expectedSha256!, out _), cts.Token).ConfigureAwait(false);
                     if (!ok) throw new InvalidDataException("SHA-256 checksum mismatch: aborted before modifying live folder.");
                     state.HashVerified = true;
+                }
+
+                if (downloadOnly)
+                {
+                    var saved = SaveDownloadedFile(stagedArchive, canonicalDir, downloadUrl);
+                    state.Percent = 100;
+                    state.Stage = "Downloaded";
+                    state.Done = true;
+                    DownloadProgress?.Invoke(state);
+                    if (db != null)
+                    {
+                        db.AddDownloadHistory(gameId, title, "Downloaded " + Path.GetFileName(saved));
+                        CatalogUpdated?.Invoke(1);
+                    }
+                    return saved;
                 }
 
                 state.Percent = 88;
@@ -598,7 +1026,7 @@ namespace OpenSmash.FriendsCore
             finally
             {
                 ActiveTasks.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(gameId, state));
-                ActiveByDir.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(canonicalDir, state));
+                ActiveByDir.TryRemove(new KeyValuePair<string, DownloadProgressInfo>(reservation, state));
                 try { if (!string.IsNullOrEmpty(stageDir) && Directory.Exists(stageDir)) Directory.Delete(stageDir, true); } catch { }
             }
         }

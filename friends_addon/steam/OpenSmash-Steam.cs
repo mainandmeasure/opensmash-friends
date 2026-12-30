@@ -17,6 +17,42 @@ static class Program
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int n);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int n);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int cx, int cy, uint f);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateRectRgn(int a, int b, int c, int d);
+    [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr h, IntPtr r, bool b);
+    delegate bool EnumWindowsProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc f, IntPtr l);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    static int _hidingBg;
+
+    static void HideSteamStreamingBackdrop()
+    {
+        if (Interlocked.CompareExchange(ref _hidingBg, 1, 0) != 0) return;
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try
+            {
+                EnumWindows((h, l) =>
+                {
+                    if (IsWindowVisible(h))
+                    {
+                        var sb = new System.Text.StringBuilder(64);
+                        if (GetClassName(h, sb, 64) > 0 && sb.ToString() == "StreamingBackgroundWindow")
+                        {
+                            SetWindowRgn(h, CreateRectRgn(0, 0, 0, 0), false);
+                            SetWindowPos(h, IntPtr.Zero, -32000, -32000, 0, 0, 0x0094);
+                            ShowWindow(h, 0);
+                        }
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch { }
+            finally { Interlocked.Exchange(ref _hidingBg, 0); }
+        });
+    }
 
     static void Log(string s)
     {
@@ -114,6 +150,7 @@ static class Program
                 {
                     game = Game();
                     launcher = Launcher();
+                    if (game.Count == 0 && launcher.Count > 0) HideSteamStreamingBackdrop();
                     if (game.Count > 0) patience = 10000; else if (launcher.Count > 0 && patience != 10000) patience = 2000;
                     if (game.Count + launcher.Count > 0 || Starting()) alive = clock.ElapsedMilliseconds;   // (after an update the tab is built first)
                     else if (clock.ElapsedMilliseconds - alive > patience) return 0;

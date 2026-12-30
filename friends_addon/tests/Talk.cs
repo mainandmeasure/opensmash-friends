@@ -225,10 +225,25 @@ static class TalkTests
         Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_ROUTER", "127.0.0.1:" + router.Port);
         var ports = new Ports(39420, 39421);
         Check(ports.Open() == PortState.Open && router.Maps.Count == 2 && router.Maps["39420"] is { Client: "127.0.0.1", Lease: "7200" } own && System.Text.RegularExpressions.Regex.IsMatch(own.Text, "^OpenSmash Friends [0-9A-F]{8}$") && router.Maps.ContainsKey("39421"), "both ports are opened, for two hours");
-        Check(ports.Open() == PortState.Open && router.Adds == 4, "asked again: renewed");
+        Check(ports.Open() == PortState.Open && router.Adds == 3, "only the companion lease is renewed while the game entry is valid");
         router.Id = "uuid:another-router"; ports.Dispose(); Check(router.Maps.Count == 2, "another router at the same address by then (another network): nothing is closed there"); router.Id = Router.First; router.Maps.Clear(); ports = new Ports(39420, 39421); ports.Open();
         router.Outside = "100.70.1.1"; Check(ports.Open() == PortState.Shared, "an address that the provider shares is told apart"); router.Outside = "203.0.113.9";
         ports.Dispose(); Check(router.Maps.Count == 0, "closed at the end");
+        router.Maps["39420"] = ("127.0.0.9", "LUMINA Play", "0");
+        ports = new Ports(39420);
+        var repairs = router.Adds;
+        Check(ports.Open() == PortState.Open && router.Maps["39420"].Client == "127.0.0.1" &&
+              ports.Open() == PortState.Open && router.Adds == repairs+1, "repair a stale launcher address only once");
+        ports.Dispose();
+        router.GenericCopies = 2;
+        router.Unknown = 401;
+        router.Maps["39420"] = ("127.0.0.9", "OpenSmash Friends 11111111", "0");
+        repairs = router.Adds;
+        Check(ports.Open() == PortState.Open && router.Adds == repairs+1 && router.GenericCopies == 1 &&
+            router.Maps["39420"].Client == "127.0.0.1", "generic-only router replaces duplicate stale entries once");
+        router.Unknown = 714;
+        ports.Dispose();
+        router.GenericCopies = 0;
         router.Maps["39420"] = ("127.0.0.9", "other", "0"); ports = new Ports(39420, 39421);
         Check(ports.Open() == PortState.Taken && router.Maps["39420"].Client == "127.0.0.9", "another device's port is not taken over"); ports.Dispose(); Check(router.Maps.Count == 1, "nor closed");
         router.Maps["39420"] = ("127.0.0.1", "mine by hand", "0"); ports = new Ports(39420, 39421); var hand = ports.Open(); ports.Dispose();
@@ -236,15 +251,15 @@ static class TalkTests
         router.Maps["39420"] = ("127.0.0.1", "OpenSmash Friends 00000001", "7200"); ports = new Ports(39420, 39421); router.Adds = 0; hand = ports.Open(); bool left = router.Adds == 1 && ports.Open() == PortState.Open && router.Adds == 2; ports.Dispose();
         Check(hand == PortState.Open && left && router.Maps.Count == 1 && router.Maps["39420"].Text == "OpenSmash Friends 00000001", "an entry of a like name with another number is another Friends': used, not replaced, not closed"); router.Maps.Clear();
         router.Maps["39420"] = ("127.0.0.1", "OpenSmash Friends 00000001", "600"); ports = new Ports(39420, 39421); ports.Open(); Check(ports.Renew == TimeSpan.FromSeconds(605), "one with an end that is not ours: looked at again right after it"); ports.Dispose(); router.Maps.Clear();
-        string crash = Path.Combine(Path.GetTempPath(), "friends ports " + Guid.NewGuid().ToString("N")[..6] + ".txt"); new Ports(39420, 39421) { Notes = crash }.Open(); router.Adds = 0; ports = new Ports(39420, 39421) { Notes = crash }; ports.Open(); bool again = router.Adds == 2; ports.Dispose();
-        Check(again && router.Maps.Count == 0, "a Friends that was ended by force and started again knows its own entries: renewed, and closed at the end");
-        router.Cut = 20; ports = new Ports(39420, 39421); ports.Open(); router.Adds = 0; ports.Open(); again = router.Adds == 2; ports.Dispose(); Check(again && router.Maps.Count == 0, "a router that cuts the name short: still renewed and closed"); router.Cut = 99;
+        string crash = Path.Combine(Path.GetTempPath(), "friends ports " + Guid.NewGuid().ToString("N")[..6] + ".txt"); new Ports(39420, 39421) { Notes = crash }.Open(); router.Adds = 0; ports = new Ports(39420, 39421) { Notes = crash }; ports.Open(); bool again = router.Adds == 1; ports.Dispose();
+        Check(again && router.Maps.Count == 0, "a Friends that was ended by force and started again knows its own entries: reused, and closed at the end");
+        router.Cut = 20; ports = new Ports(39420, 39421); ports.Open(); router.Adds = 0; ports.Open(); again = router.Adds == 1; ports.Dispose(); Check(again && router.Maps.Count == 0, "a router that cuts the name short: still reused and closed"); router.Cut = 99;
         router.Fault = 718; ports = new Ports(39420, 39421); Check(ports.Open() == PortState.ByHand, "a rule that the router does not show counts as made by hand"); ports.Dispose(); router.Fault = 0;
         router.Unknown = 501; ports = new Ports(39420, 39421); int adds = router.Adds; Check(ports.Open() == PortState.None && router.Adds == adds, "a router that does not say whether a port is free: nothing is opened"); ports.Dispose(); router.Unknown = 714;
         string notes = Path.Combine(Path.GetTempPath(), "friends ports " + Guid.NewGuid().ToString("N")[..6] + ".txt");
         router.Grant = 600; ports = new Ports(39420, 39421); ports.Open(); Check(ports.Renew == TimeSpan.FromSeconds(300), "a router that grants less than was asked for: asked again after half of that"); ports.Dispose(); router.Grant = 7200;
         router.OnlyForever = true; router.Cut = 20; ports = new Ports(39420, 39421) { Notes = notes }; ports.Open(); ports.Dispose(); bool shut = router.Maps.Count == 0 && !File.Exists(notes);
-        ports = new Ports(39420, 39421) { Notes = notes }; ports.Open(); var after = new Ports(39420, 39421) { Notes = notes }; router.Adds = 0; after.Open(); bool known2 = router.Adds == 4; new Ports(39420, 39421) { Notes = notes }.Tidy();
+        ports = new Ports(39420, 39421) { Notes = notes }; ports.Open(); var after = new Ports(39420, 39421) { Notes = notes }; router.Adds = 0; after.Open(); bool known2 = router.Adds == 2; new Ports(39420, 39421) { Notes = notes }.Tidy();
         Check(shut && known2 && router.Maps.Count == 0 && !File.Exists(notes), "one that knows no end and cuts the name short: closed at the end, and after a stop by force known again and closed"); router.Cut = 99; router.Maps.Clear(); File.Delete(notes);
         router.OnlyForever = true; ports = new Ports(39420, 39421); Check(ports.Open() == PortState.None && router.Maps.Count == 0, "a router that knows no end, and no place to note it: nothing is opened"); ports.Dispose();
         ports = new Ports(39420, 39421) { Notes = notes }; Check(ports.Open() == PortState.Open && router.Maps["39421"].Lease == "0" && File.ReadAllLines(notes) is { Length: 2 } two && two.All(l => System.Text.RegularExpressions.Regex.IsMatch(l, "^3942[01]\\|" + Router.First + "\\|127\\.0\\.0\\.1\\|OpenSmash Friends [0-9A-F]{8}$")) && two.Any(l => l.EndsWith("|" + router.Maps["39420"].Text)), "a router that knows no end: open, and noted with the router, this PC and the entry's own name"); ports.Dispose(); Check(router.Maps.Count == 0 && !File.Exists(notes), "closed there too, and the note is gone");
@@ -277,6 +292,7 @@ static class TalkTests
         public readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Client, string Text, string Lease)> Maps = new();
         public const string First = "uuid:0f1e2d3c-0000-1111-2222-333344445555";
         public string Outside = "203.0.113.9", Id = First;
+        public int GenericCopies;
         public int Adds, Fault, Unknown = 714, Cut = 99, Grant = 7200;
         public bool OnlyForever, Elsewhere;
 
@@ -312,13 +328,19 @@ static class TalkTests
                     string port = Part("NewExternalPort");
                     if (q.StartsWith("GET")) body = "<root xmlns=\"urn:schemas-upnp-org:device-1-0\"><device>" + (Id.Length > 0 ? "<UDN>" + Id + "</UDN>" : "") + "<serviceList><service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType><controlURL>/ctl</controlURL></service></serviceList></device></root>";
                     else if (q.Contains("#GetSpecific")) body = Unknown == 714 && Maps.TryGetValue(port, out var e) ? Ok("<NewInternalPort>" + port + "</NewInternalPort><NewInternalClient>" + e.Client + "</NewInternalClient><NewPortMappingDescription>" + e.Text + "</NewPortMappingDescription><NewLeaseDuration>" + e.Lease + "</NewLeaseDuration>") : No(Unknown);
+                    else if (q.Contains("#GetGeneric") && GenericCopies > 0)
+                    {
+                        body = int.Parse(Part("NewPortMappingIndex")) < GenericCopies && Maps.TryGetValue("39420",out var item)
+                            ? Ok("<NewExternalPort>39420</NewExternalPort><NewProtocol>UDP</NewProtocol><NewInternalPort>39420</NewInternalPort><NewInternalClient>" + item.Client + "</NewInternalClient><NewPortMappingDescription>" + item.Text + "</NewPortMappingDescription><NewLeaseDuration>" + item.Lease + "</NewLeaseDuration>")
+                            : No(713);
+                    }
                     else if (q.Contains("#AddPort"))
                     {
                         Adds++;
                         if (Fault != 0) body = No(Fault); else if (OnlyForever && Part("NewLeaseDuration") != "0") body = No(725);
                         else { Maps[port] = (Part("NewInternalClient"), Part("NewPortMappingDescription") is var d && d.Length > Cut ? d[..Cut] : d, Math.Min(Grant, int.Parse(Part("NewLeaseDuration"))).ToString()); body = Ok(""); }
                     }
-                    else if (q.Contains("#DeletePort")) { Maps.TryRemove(port, out _); body = Ok(""); }
+                    else if (q.Contains("#DeletePort")) { if (GenericCopies > 1) GenericCopies--; else Maps.TryRemove(port, out _); body = Ok(""); }
                     else body = Ok("<NewExternalIPAddress>" + Outside + "</NewExternalIPAddress>");
                     var b = Encoding.UTF8.GetBytes(body);
                     s.Write(Encoding.ASCII.GetBytes("HTTP/1.1 " + code + " X\r\nContent-Type: text/xml\r\nContent-Length: " + b.Length + "\r\nConnection: close\r\n\r\n")); s.Write(b); s.Flush();

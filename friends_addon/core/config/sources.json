@@ -1,0 +1,16 @@
+{
+  "browserFeeds": [
+    {
+      "source": "https://steamrip.com/",
+      "endpoint": "https://steamrip.com/wp-json/wp/v2/posts?per_page=100&_fields=id,date_gmt,modified_gmt,slug,link,title",
+      "challenged": true
+    },
+    {
+      "source": "https://www.ziperto.com/home/",
+      "endpoint": "https://www.ziperto.com/wp-json/wp/v2/posts?per_page=100&_fields=id,date_gmt,modified_gmt,slug,link,title",
+      "rssEndpoint": "https://www.ziperto.com/feed/",
+      "challenged": true,
+      "probeByDefault": true
+    }
+  ]
+}

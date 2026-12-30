@@ -10,7 +10,7 @@ namespace OpenSmash.Launcher
     {
         [DllImport("winmm.dll")] static extern bool PlaySound(IntPtr data, IntPtr module, uint flags);
         const uint Async = 1, NoDefault = 2, Memory = 4;
-        static IntPtr _move, _select, _back;   // (kept for the program's life: Windows reads them while they sound)
+        static IntPtr _move, _select, _back, _start, _download;   // (kept for the program's life: Windows reads them while they sound)
         public static bool Quiet;              // tests
         /// <summary>what was played last, for the tests</summary>
         public static string Last = "";
@@ -26,7 +26,62 @@ namespace OpenSmash.Launcher
                 BitConverter.GetBytes(rate).CopyTo(deep, 24); BitConverter.GetBytes(rate * 2).CopyTo(deep, 28);
                 (_move, _select, _back) = (Keep(move), Keep(Convert.FromBase64String(Select)), Keep(deep));
             }
-            PlaySound(which switch { "select" => _select, "back" => _back, _ => _move }, IntPtr.Zero, Async | NoDefault | Memory);
+            if (which == "start" && _start == IntPtr.Zero) _start = Keep(IntroMusic());
+            if (which == "download" && _download == IntPtr.Zero) _download = Keep(DownloadChime());
+            PlaySound(which switch { "start" => _start, "download" => _download, "select" => _select, "back" => _back, _ => _move }, IntPtr.Zero, Async | NoDefault | Memory);
+        }
+        public static void StopStartup()
+        {
+            if (!Quiet && _start != IntPtr.Zero) PlaySound(IntPtr.Zero, IntPtr.Zero, 0);
+        }
+        static byte[] IntroMusic()
+        {
+            using var stream = typeof(Taps).Assembly.GetManifestResourceStream("LuminaPlay.intro.wav");
+            if (stream == null) return Startup();
+            using var bytes = new System.IO.MemoryStream();
+            stream.CopyTo(bytes);
+            return bytes.ToArray();
+        }
+        // Two short, original soft impacts with rising resonances.
+        internal static byte[] Startup()
+        {
+            const int rate=24000, count=rate/2;
+            using var stream=new System.IO.MemoryStream();
+            using var writer=new System.IO.BinaryWriter(stream);
+            writer.Write("RIFF"u8);writer.Write(36+count*2);writer.Write("WAVEfmt "u8);
+            writer.Write(16);writer.Write((short)1);writer.Write((short)1);writer.Write(rate);
+            writer.Write(rate*2);writer.Write((short)2);writer.Write((short)16);writer.Write("data"u8);writer.Write(count*2);
+            static double Hit(double t,double f) => t<0 ? 0 : Math.Min(1,t*600)*Math.Exp(-17*t)*
+                (Math.Sin(Math.Tau*f*t+1.4*(1-Math.Exp(-90*t)))+.18*Math.Sin(Math.Tau*2.08*f*t));
+            for(int i=0;i<count;i++){
+                double t=(double)i/rate;
+                writer.Write((short)(3800*(Hit(t,365)+.8*Hit(t-.116,612))));
+            }
+            return stream.ToArray();
+        }
+        // Sparkling Nintendo-inspired 3-note rising chime when a download successfully starts (C5 -> E5 -> G5 -> C6 shimmer).
+        internal static byte[] DownloadChime()
+        {
+            const int rate = 24000, count = (int)(rate * 0.48);
+            using var stream = new System.IO.MemoryStream();
+            using var writer = new System.IO.BinaryWriter(stream);
+            writer.Write("RIFF"u8); writer.Write(36 + count * 2); writer.Write("WAVEfmt "u8);
+            writer.Write(16); writer.Write((short)1); writer.Write((short)1); writer.Write(rate);
+            writer.Write(rate * 2); writer.Write((short)2); writer.Write((short)16); writer.Write("data"u8); writer.Write(count * 2);
+            static double Bell(double t, double f, double decay) => t < 0 ? 0 :
+                Math.Min(1.0, t * 420.0) * Math.Exp(-decay * t) *
+                (Math.Sin(Math.Tau * f * t) + 0.30 * Math.Sin(Math.Tau * 2.0 * f * t) + 0.12 * Math.Sin(Math.Tau * 3.0 * f * t));
+            for (int i = 0; i < count; i++)
+            {
+                double t = (double)i / rate;
+                double s = 0.85 * Bell(t, 523.25, 13.0)
+                         + 0.90 * Bell(t - 0.068, 659.25, 12.0)
+                         + 0.95 * Bell(t - 0.136, 783.99, 10.5)
+                         + 1.05 * Bell(t - 0.204, 1046.50, 7.5);
+                short pcm = (short)Math.Clamp((int)(s * 4200.0), short.MinValue, short.MaxValue);
+                writer.Write(pcm);
+            }
+            return stream.ToArray();
         }
         static IntPtr Keep(byte[] wave) { var at = Marshal.AllocHGlobal(wave.Length); Marshal.Copy(wave, 0, at, wave.Length); return at; }
 

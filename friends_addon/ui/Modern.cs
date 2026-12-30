@@ -59,12 +59,16 @@ namespace OpenSmash.Launcher
         /// <summary>round corners and a shadow, both Windows' own; on Windows 10 the corners stay square</summary>
         public static void Round(Form form)
         {
-            int dark = Look.Dark ? 1 : 0, round = 2, edge = ColorTranslator.ToWin32(Edge);
-            DwmSetWindowAttribute(form.Handle, 20, ref dark, 4);
-            DwmSetWindowAttribute(form.Handle, 33, ref round, 4);
-            DwmSetWindowAttribute(form.Handle, 34, ref edge, 4);
-            var e = new Edges { B = 1 };
-            DwmExtendFrameIntoClientArea(form.Handle, ref e);
+            try
+            {
+                int dark = Look.Dark ? 1 : 0, round = 2, edge = ColorTranslator.ToWin32(Edge);
+                DwmSetWindowAttribute(form.Handle, 20, ref dark, 4);
+                DwmSetWindowAttribute(form.Handle, 33, ref round, 4);
+                DwmSetWindowAttribute(form.Handle, 34, ref edge, 4);
+                var e = new Edges { B = 1 };
+                DwmExtendFrameIntoClientArea(form.Handle, ref e);
+            }
+            catch { } // Safe fallback on Windows 10 / non-DWM environments
         }
 
         public static void Smooth(Graphics g) { g.SmoothingMode = SmoothingMode.AntiAlias; g.PixelOffsetMode = PixelOffsetMode.HighQuality; g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; g.TextContrast = 1; }
@@ -104,7 +108,7 @@ namespace OpenSmash.Launcher
             sheet.ShowDialog(owner);
             return (said, box?.Checked == true);
         }
-        public static void Tell(IWin32Window? owner, string text) => Ask(owner, "OpenSmash Friends", text, "OK");
+        public static void Tell(IWin32Window? owner, string text) => Ask(owner, LauncherBrand.Name, text, "OK");
     }
 
     /// <summary>one of our windows: its title, then rows under each other</summary>

@@ -1,5 +1,5 @@
 # Check first without elevation. Only our two inbound UDP rules can be added or removed.
-param([string]$Folder, [switch]$Apply, [switch]$Remove, [switch]$Elevated)
+param([string]$Folder, [switch]$Apply, [switch]$Remove, [switch]$Elevated, [switch]$Background)
 $ErrorActionPreference = 'Stop'
 
 function Get-FriendsRules($folder) {
@@ -48,7 +48,35 @@ function Get-RulePlan($spec, $rules, $profiles, $remove) {
 }
 
 function Sync-FriendsFirewall($policy, $specs, $remove, $write) {
-    $rules = @($policy.Rules | Where-Object { $_.Name -in $specs.Name -or $_.ApplicationName -in $specs.Path })
+    $all = @($policy.Rules)
+    $game = $specs[0]
+    # Only single-port inbound allows for the two game executable names are in scope.
+    # COM removes by name, so a collision with an unrelated rule must block removal.
+    if (!$remove) {
+        $matchesGame = @($all | Where-Object {
+            $_.Direction -eq 1 -and $_.Protocol -eq 17 -and $_.LocalPorts -eq '39420' -and $_.Action -eq 1 -and
+            $_.ApplicationName -match '(?i)(^|[\\/])(ssbu|OpenSmash)\.exe$'
+        })
+        $canonical = @($matchesGame | Where-Object {
+            $_.ApplicationName -eq $game.Path -and $_.Name -eq $game.Name -and $_.Grouping -eq 'OpenSmash Friends' -and
+            $_.Enabled -and ($_.Profiles -band 7) -eq 7 -and $_.RemoteAddresses -eq '*'
+        })
+        if ($matchesGame.Count -gt 1 -or ($matchesGame.Count -and !$canonical)) {
+            if ((Get-RulePlan $game $all $policy.CurrentProfileTypes $false) -eq 'blocked') { return 'blocked' }
+            $names = @($matchesGame.Name | Sort-Object -Unique)
+            if (@($all | Where-Object { $_.Name -in $names }).Count -ne $matchesGame.Count) { return 'conflict' }
+            if (!$write) { return 'change' }
+            foreach ($name in $names) {
+                $count = @($matchesGame | Where-Object Name -eq $name).Count
+                for ($i = 0; $i -lt $count; $i++) {
+                    if (!@($policy.Rules | Where-Object Name -eq $name).Count) { break }
+                    $null = $policy.Rules.Remove($name)
+                }
+            }
+            $all = @($policy.Rules)
+        }
+    }
+    $rules = @($all | Where-Object { $_.Name -in $specs.Name -or $_.ApplicationName -in $specs.Path })
     $result = 'ready'
     foreach ($spec in $specs) {
         $plan = Get-RulePlan $spec $rules $policy.CurrentProfileTypes $remove
@@ -77,7 +105,8 @@ try {
     $specs = @(Get-FriendsRules $Folder)
     if (!$Remove -and ($specs | Where-Object { !(Test-Path -LiteralPath $_.Path -PathType Leaf) })) { return 'missing' }
     $policy = New-Object -ComObject HNetCfg.FwPolicy2
-    $state = Sync-FriendsFirewall $policy $specs $Remove $Elevated
+    $state = Sync-FriendsFirewall $policy $specs $Remove ($Elevated -or $Background)
+    if ($Background) { return (Sync-FriendsFirewall $policy $specs $Remove $false) }
     if ($Elevated) { exit [int]($state -ne 'ready') }
     if ($state -ne 'change' -or !$Apply) { return $state }
     if ($MyInvocation.MyCommand.CommandType -ne 'Script') { return 'failed' }

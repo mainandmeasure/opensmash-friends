@@ -1,0 +1,20 @@
+{
+  "sourceHost": "fitgirl-repacks.site",
+  "gatewayHost": "paste.fitgirl-repacks.site",
+  "extract": {
+    "mode": "listing",
+    "linkRegex": "https://(?:filekeeper\\.net|datanodes\\.to|fuckingfast\\.co)/[^\\s\"'<>]+"
+  },
+  "reveal": {
+    "host": "zovo.to",
+    "kind": "gateway",
+    "mode": "reveal",
+    "matchers": ["a[href]:not([href^='#'])"],
+    "requireTextAny": ["visit", "continue", "download"],
+    "pollMs": 250,
+    "timeoutMs": 20000,
+    "countdown": false,
+    "challenged": false
+  },
+  "terminalHosts": ["filekeeper.net", "datanodes.to", "fuckingfast.co"]
+}

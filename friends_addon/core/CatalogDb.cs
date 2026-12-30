@@ -57,6 +57,12 @@ namespace OpenSmash.FriendsCore
         public string SourceName { get; set; } = "";
         public string SourceKind { get; set; } = "";
         public string SourceFeedUrl { get; set; } = "";
+        public string DisplayTitle { get; internal set; } = "";
+        public string PlatformLabel { get; internal set; } = "";
+        public string ConsoleName { get; internal set; } = "PC";
+        public string DisplayKey { get; internal set; } = "";
+        public string CardId { get; internal set; } = "";
+        public List<CatalogReleaseRow> OtherSources { get; } = new();
         public string SourcePostId { get; set; } = "";
         public string SourceUrl { get; set; } = "";
         public string Title { get; set; } = "";
@@ -80,7 +86,7 @@ namespace OpenSmash.FriendsCore
         public string CompletedAt { get; set; } = "";
     }
 
-    public sealed class CatalogDb : IDisposable
+    public sealed partial class CatalogDb : IDisposable
     {
         const int SQLITE_OK = 0;
         const int SQLITE_ROW = 100;
@@ -133,10 +139,15 @@ namespace OpenSmash.FriendsCore
         bool _disposed;
 
         public string DbPath { get; }
+        public string Folder { get; }
 
-        public CatalogDb(string path)
+        public CatalogDb(string path) : this(path, mirrorCacheEnabled: false) { }
+
+        public CatalogDb(string path, bool mirrorCacheEnabled)
         {
+            MirrorCacheEnabled = mirrorCacheEnabled;
             DbPath = path;
+            Folder = path == ":memory:" ? "" : Path.GetDirectoryName(path) ?? "";
             if (path != ":memory:")
             {
                 string? dir = Path.GetDirectoryName(path);
@@ -151,7 +162,11 @@ namespace OpenSmash.FriendsCore
                 throw new InvalidOperationException(msg);
             }
             sqlite3_busy_timeout(_db, 5000);
-            try { InitSchema(); }
+            try
+            {
+                InitSchema();
+                if (MirrorCacheEnabled) InitMirrorCache();
+            }
             catch
             {
                 if (_db != 0) { sqlite3_close_v2(_db); _db = 0; }
@@ -159,7 +174,13 @@ namespace OpenSmash.FriendsCore
             }
         }
 
-        public static CatalogDb OpenInFolder(string folder) => new(Path.Combine(folder, "catalog.sqlite3"));
+        public static CatalogDb OpenInFolder(string folder)
+        {
+            var db = new CatalogDb(Path.Combine(folder, "catalog.sqlite3"),
+                string.Equals(Environment.GetEnvironmentVariable("OPENSMASH_CATALOG_MIRROR_CACHE"), "on", StringComparison.OrdinalIgnoreCase));
+            try { db.SeedDefaultsIfEmpty(); return db; }
+            catch { db.Dispose(); throw; }
+        }
         public static CatalogDb OpenMemory() => new(":memory:");
 
         public static bool IsValidKind(string kind) => kind is "github_releases" or "rss" or "json_feed";
@@ -296,6 +317,19 @@ namespace OpenSmash.FriendsCore
             finally { sqlite3_finalize(stmt); }
         }
 
+        /// <summary>Small launcher-owned preferences stored beside the catalog and download history.</summary>
+        public string? GetSetting(string key)
+        {
+            if (string.IsNullOrWhiteSpace(key)) throw new ArgumentException("A setting key is required.", nameof(key));
+            lock (_gate) { if (_disposed) throw new ObjectDisposedException(nameof(CatalogDb)); return GetMetaLocked("setting:" + key); }
+        }
+
+        public void SetSetting(string key, string value)
+        {
+            if (string.IsNullOrWhiteSpace(key)) throw new ArgumentException("A setting key is required.", nameof(key));
+            lock (_gate) { if (_disposed) throw new ObjectDisposedException(nameof(CatalogDb)); SetMetaLocked("setting:" + key, value ?? ""); }
+        }
+
         public static readonly (string GameTitle, string Repo, string Note)[] DefaultCatalogSources =
         {
             ("Super Smash Bros. Ultimate", "OpenSmash-Ultimate/OpenSmash-Ultimate", "Native PC recompilation. Needs your own Switch copy."),
@@ -320,6 +354,18 @@ namespace OpenSmash.FriendsCore
             ("Super Mario 64 Co-op DX", "coop-deluxe/sm64coopdx", "Multiplayer native PC port. Needs your own N64 copy."),
         };
 
+        static readonly (string Name, string Url)[] BuiltInFeeds = CatalogExtras.Feeds();
+
+        static readonly (string Name,string Url,string Kind)[] AdditionalSources =
+        {
+            ("DODI Repacks","https://dodi-repacks.site/","rss"),
+            ("NXbrew","https://nxbrew.net/","rss"),
+            ("SteamRIP","https://steamrip.com/","json_feed"),
+            ("Romslab Switch","https://romslab.com/category/switch-games-1/","rss"),
+            ("Ziperto","https://www.ziperto.com/home/","rss"),
+            ("Sakura Shop","https://sakurashop.st/","json_feed")
+        };
+
         public void SeedDefaultsIfEmpty()
         {
             lock (_gate)
@@ -328,14 +374,50 @@ namespace OpenSmash.FriendsCore
 
                 // Repair legacy broken Kirby Air Riders URL (gooner-team/kar-recomp -> 404) & raw codename source names in existing DBs
                 RepairLegacySourcesLocked();
+                // Fetch unchanged releases once with the Windows package selector.
+                if (GetMetaLocked("windows_asset_selection_v1") != "1")
+                {
+                    Exec("UPDATE sync_state SET etag=NULL, last_ok_at=NULL WHERE source_id IN (SELECT id FROM custom_source WHERE kind='github_releases')");
+                    SetMetaLocked("windows_asset_selection_v1", "1");
+                }
 
                 // Seed defaults only on initial database creation or one-time v2 catalog expansion so user-deleted defaults stay deleted
-                if (GetMetaLocked("defaults_seeded_v2") == "1") return;
+                bool seedRepos = GetMetaLocked("defaults_seeded_v2") != "1";
+                bool seedFeeds = GetMetaLocked("metadata_feeds_v1") != "1";
+                bool seedElAmigos = GetMetaLocked("metadata_feed_elamigos_v1") != "1";
+                bool seedExtra = GetMetaLocked("additional_catalog_sources_v1") != "1";
+                if (!seedRepos && !seedFeeds && !seedElAmigos && !seedExtra) return;
 
                 var existingUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 nint urlStmt = Prepare("SELECT url FROM custom_source");
                 try { while (sqlite3_step(urlStmt) == SQLITE_ROW) if (ColStr(urlStmt, 0) is { Length: > 0 } u) existingUrls.Add(u); }
                 finally { sqlite3_finalize(urlStmt); }
+
+                // Upgrade existing catalogs once, preserving disabled feeds and subsequent removals.
+                if (seedFeeds)
+                {
+                    foreach (var (name, url) in BuiltInFeeds)
+                        if (existingUrls.Add(url)) AddSourceLocked(name, url, "json_feed", true);
+                    SetMetaLocked("metadata_feeds_v1", "1");
+                }
+                else if (seedElAmigos)
+                {
+                    foreach (var (name, url) in BuiltInFeeds)
+                    {
+                        if (name != "ElAmigos") continue;
+                        if (existingUrls.Add(url)) AddSourceLocked(name, url, "json_feed", true);
+                        break;
+                    }
+                }
+                if (seedElAmigos) SetMetaLocked("metadata_feed_elamigos_v1", "1");
+                if (seedExtra)
+                {
+                    foreach(var (name,url,kind) in AdditionalSources)
+                        if (!existingUrls.Contains(url.TrimEnd('/')) && !existingUrls.Contains(FeedFetcher.FeedEndpoint(new Uri(url),kind).AbsoluteUri) && existingUrls.Add(url))
+                            AddSourceLocked(name,url,kind,true);
+                    SetMetaLocked("additional_catalog_sources_v1","1");
+                }
+                if (!seedRepos) return;
 
                 string now = DateTime.UtcNow.ToString("O");
                 foreach (var (name, repo, note) in DefaultCatalogSources)
@@ -721,13 +803,19 @@ namespace OpenSmash.FriendsCore
                     sha256       = excluded.sha256,
                     published_at = excluded.published_at,
                     modified_at  = excluded.modified_at,
-                    cover_url    = COALESCE(excluded.cover_url, game_release.cover_url),
+                    cover_url    = CASE WHEN game_release.title_key IS NOT excluded.title_key THEN excluded.cover_url
+                                        WHEN game_release.cover_url LIKE 'https://%' OR game_release.cover_url IS NULL
+                                          OR game_release.cover_url = '' THEN COALESCE(NULLIF(excluded.cover_url, ''), game_release.cover_url)
+                                        ELSE game_release.cover_url END,
                     raw_json     = excluded.raw_json
                 WHERE COALESCE(game_release.modified_at, '') != COALESCE(excluded.modified_at, '')
                    OR COALESCE(game_release.version, '') != COALESCE(excluded.version, '')
                    OR COALESCE(game_release.download_url, '') != COALESCE(excluded.download_url, '')
                    OR COALESCE(game_release.sha256, '') != COALESCE(excluded.sha256, '')
                    OR COALESCE(game_release.source_url, '') != COALESCE(excluded.source_url, '')
+                   OR game_release.title_key IS NOT excluded.title_key
+                   OR (excluded.cover_url LIKE 'https://%' AND excluded.cover_url IS NOT game_release.cover_url
+                       AND (game_release.cover_url LIKE 'https://%' OR COALESCE(game_release.cover_url, '') = ''))
                    OR COALESCE(game_release.title, '') != COALESCE(excluded.title, '')");
             try
             {
@@ -814,7 +902,7 @@ namespace OpenSmash.FriendsCore
                     JOIN custom_source s ON s.id = r.source_id
                     WHERE s.enabled = 1
                     ORDER BY COALESCE(r.published_at, r.modified_at, r.first_seen_at) DESC, r.id DESC");
-                var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var seenKeys = new Dictionary<string, CatalogReleaseRow>(StringComparer.OrdinalIgnoreCase);
                 try
                 {
                     while (sqlite3_step(stmt) == SQLITE_ROW)
@@ -839,16 +927,70 @@ namespace OpenSmash.FriendsCore
                             RawJson = ColStr(stmt, 15) ?? "{}",
                             FirstSeenAt = ColStr(stmt, 16) ?? "",
                         };
-                        // For github_releases sources (one repo per source), collapse all tags under one project card;
-                        // for multi-game feeds (rss/json_feed), keep every distinct game entry without capping.
-                        string groupKey = row.SourceKind == "github_releases"
-                            ? "gh:" + row.SourceId
-                            : "tk:" + (row.TitleKey.Length > 0 ? row.TitleKey : row.Id.ToString());
-                        if (!seenKeys.Add(groupKey)) continue;
+                        row.DisplayTitle = GameIndex.Title(FeedFetcher.ResolveGameTitle(row));
+                        row.DisplayKey = FeedFetcher.NormalizeTitleKey(row.DisplayTitle);
+                        row.ConsoleName = FeedFetcher.ConsoleOf(row);
+                        row.CardId = "fr:catopen:" + row.Id;
+                        // Canonical deduplication key merges alias/edition duplicates (e.g. GTA 6 / Grand Theft Auto VI)
+                        // while preserving sequel numbers and distinct spin-offs.
+                        string groupKey = GameIndex.CanonicalGroupKey(row.DisplayTitle);
+                        if (groupKey.Length == 0)
+                            groupKey = System.Text.RegularExpressions.Regex.Replace(
+                                row.DisplayTitle.Replace("’", "").Replace("'", "").Replace("™", "").Replace("®", ""),
+                                @"[^\p{L}\p{N}]+", " ").Trim();
+                        if (groupKey.Length == 0) groupKey = "#" + row.Id;
+                        if (row.SourceKind == "github_releases")
+                        {
+                            string repo = "repo:" + row.SourceId;
+                            if (seenKeys.TryGetValue(repo, out var project))
+                            {
+                                project.OtherSources.Add(row);
+                                continue;
+                            }
+                            seenKeys[repo] = seenKeys.TryGetValue(groupKey, out var parent) ? parent : row;
+                        }
+                        if (seenKeys.TryGetValue(groupKey, out var existing))
+                        {
+                            // Keep the cleanest, best-equipped listing as the primary card and merge the duplicate into OtherSources
+                            static int QualityScore(CatalogReleaseRow x)
+                            {
+                                int score = 0;
+                                if (!string.IsNullOrWhiteSpace(x.CoverUrl)) score += 3;
+                                if (!string.IsNullOrWhiteSpace(x.Sha256)) score += 3;
+                                if (!string.IsNullOrWhiteSpace(x.DownloadUrl)) score += 2;
+                                if (x.SourceKind == "github_releases") score += 2;
+                                if (!x.Title.Contains('/') && !x.Title.Contains('|')) score += 2;
+                                if (!x.DisplayTitle.Contains('(') && !x.DisplayTitle.Contains('[')) score += 1;
+                                return score;
+                            }
+                            if (QualityScore(row) > QualityScore(existing))
+                            {
+                                row.OtherSources.Add(existing);
+                                row.OtherSources.AddRange(existing.OtherSources);
+                                existing.OtherSources.Clear();
+                                int idx = list.IndexOf(existing);
+                                if (idx >= 0) list[idx] = row;
+                                seenKeys[groupKey] = row;
+                            }
+                            else
+                            {
+                                existing.OtherSources.Add(row);
+                            }
+                            continue;
+                        }
+                        seenKeys[groupKey] = row;
                         list.Add(row);
                     }
                 }
                 finally { sqlite3_finalize(stmt); }
+                foreach (var card in list)
+                {
+                    var labels = new List<string> { card.ConsoleName };
+                    foreach (var variant in card.OtherSources)
+                        if (!labels.Contains(variant.ConsoleName)) labels.Add(variant.ConsoleName);
+                    card.PlatformLabel = labels.Count == 1 ? card.ConsoleName :
+                        string.Join(" · ", labels.ConvertAll(name => name.Replace("Nintendo ", "")));
+                }
                 return list;
             }
         }

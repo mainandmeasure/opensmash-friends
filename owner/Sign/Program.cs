@@ -99,6 +99,11 @@ try
                     using var s = e.Open(); using var from = File.OpenRead(Path.Combine(addon, n)); from.CopyTo(s);
                 }
             byte[] all = File.ReadAllBytes(zip);
+            if (all.LongLength > Ota.PackageMax)
+            {
+                File.Delete(zip);
+                throw new InvalidOperationException($"Package {Ota.Package} is {all.LongLength:N0} bytes, exceeding the {Ota.PackageMax:N0}-byte OTA client cap. Trim or exclude oversized assets before signing.");
+            }
             byte[] manifest = JsonSerializer.SerializeToUtf8Bytes(new { name = Ota.App, version = Ota.Installed(addon).ToString(), size = all.LongLength, sha256 = Convert.ToHexString(SHA256.HashData(all)), notes = File.ReadAllText(args[4]).Trim() }, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllBytes(Path.Combine(to, Ota.Manifest), manifest);
             using (var k = Open(args[3]))

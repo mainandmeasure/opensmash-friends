@@ -19,6 +19,11 @@ def check(ok, what, why=""):
 def run(cmd, seconds=600, **how):
     try: p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=seconds, **how); return p.returncode, p.stdout + p.stderr
     except subprocess.TimeoutExpired: return -1, f"not done after {seconds} s"
+def run_windows_powershell(script, *args):
+    # Windows PowerShell must discover its own modules when the caller is PowerShell 7.
+    env = {key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"}
+    return run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, *args], env=env)
+
 def last(text, n=3): return " | ".join([l for l in text.splitlines() if l.strip()][-n:])[:600]
 def text(path): return path.read_text(encoding="utf-8-sig", errors="replace")
 
@@ -66,7 +71,7 @@ def native():
         for name, ok, why in pool.map(one, jobs.items()): check(ok, ("lobbies: account numbers stay masked, each room for itself" if name == "test_lobby" else "add-ins: " + name), why)
     # Also exercise real production friends.ps1 Build-Route / Add-Route recovery against bundled clang-cl + deps\msvc
     if (here / "test_route_build.ps1").is_file():
-        code, said = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", here / "test_route_build.ps1", "-Root", root])
+        code, said = run_windows_powershell(here / "test_route_build.ps1", "-Root", root)
         check(code == 0 and "FAIL" not in said, "add-ins: production Build-Route, stale route.failed and partial recovery", last("\n".join(l for l in said.splitlines() if "FAIL" in l) or said))
     lobby = text(addon / "route/lobby.c")
     check("protected_login() ? masked(*to) : 0" in lobby, "lobbies: without protection no account number goes out at all", "that line in route/lobby.c is another one now: look at it closely")
@@ -102,9 +107,8 @@ def dotnet():
         if not ok:   # (the only part with timing in it: once more, and it is said)
             print(f"     again: {what}: {why}"); ok, why = suite(name)
         check(ok, "friends: " + what, why)
-    shell = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]
     for name, more, what in (("test_steam", [], "Smash gets into Steam and stays there"), ("test_update", [], "a new version goes in whole, or the old one stays"), ("test_panel", ["-Finish"], "nothing is asked"), ("test_panel", ["-Rules"], "the firewall"), ("test_panel", ["-Copy"], "a failed one is undone")):
-        code, said = run([*shell, here / f"{name}.ps1", *more]); check(code == 0 and "FAIL" not in said, "setup: " + what, last("\n".join(l for l in said.splitlines() if "FAIL" in l) or said))
+        code, said = run_windows_powershell(here / f"{name}.ps1", *more); check(code == 0 and "FAIL" not in said, "setup: " + what, last("\n".join(l for l in said.splitlines() if "FAIL" in l) or said))
 
 WANTED = re.findall(r'"([A-Za-z_]\w*)"', (re.search(r"optional\s*=[^;]*?\{(.*?)\}\s*;", text(addon / "patcher/Program.cs"), re.S) or [None, ""])[1])
 def stamp():

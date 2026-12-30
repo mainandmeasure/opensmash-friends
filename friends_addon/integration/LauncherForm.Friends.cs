@@ -39,15 +39,19 @@ namespace OpenSmash.Launcher
         /// <summary>the launcher is open already: its window comes to the front (patcher\, 12.)</summary>
         internal static void ShowOther()
         {
+            string? launched = Environment.ProcessPath;
+            if (launched == null) return;
             foreach (var p in Process.GetProcessesByName("OpenSmash"))
                 using (p)
                     try
                     {
-                        if (p.Id == Environment.ProcessId || p.MainWindowHandle == IntPtr.Zero) continue;
+                        if (p.Id == Environment.ProcessId || p.MainWindowHandle == IntPtr.Zero ||
+                            !string.Equals(p.MainModule?.FileName, launched, StringComparison.OrdinalIgnoreCase)) continue;
                         if (IsIconic(p.MainWindowHandle)) ShowWindow(p.MainWindowHandle, 9);
                         SetForegroundWindow(p.MainWindowHandle);
+                        return;
                     }
-                    catch (InvalidOperationException) { }
+                    catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         }
     }
 

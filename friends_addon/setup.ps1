@@ -1,4 +1,4 @@
-﻿param([switch]$Placed)
+﻿param([switch]$Placed, [string]$To)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\window.ps1"
 $setup = @{ Folder = ''; Notes = @(); Why = 'Check that the ZIP is fully extracted and OpenSmash is installed.' }
@@ -37,30 +37,43 @@ function Finish-Friends($folder) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$folder\update.ps1" -Shortcut | Out-Null
     if ($LASTEXITCODE) { $setup.Notes += 'Could not make the desktop shortcut.' }
     Set-SetupStep 2 -State doing
-    Set-SetupText 'Checking Windows Firewall' 'Friends asks your router to open the ports when you start it.'
-    $helper = Get-FirewallHelper $folder
-    $status = if ($helper) { & $helper -Folder $folder } else { 'failed' }
-    if ($status -eq 'change') {   # (Windows itself asks: that is the question)
-        Set-SetupText 'Letting friends connect' 'Windows asks now: press Yes. It is for Smash and Friends only, on UDP ports 39420 and 39421.'
-        $status = & $helper -Folder $folder -Apply
-    }
-    if ($status -ne 'ready') {
-        $setup.Notes += switch ($status) {
-            'blocked' { 'Windows Firewall blocks Smash or Friends. Check the blocked apps in Windows Firewall.' }
-            'missing' { 'Finish installing Smash, then run setup again to set up Windows Firewall.' }
-            default { 'Firewall access is not confirmed. Allow Smash and Friends in Windows Firewall or run setup again.' }
-        }
+    Set-SetupText 'Checking your connection' 'Checking the router and Windows Firewall.'
+    $status = 'Windows Firewall access unconfirmed'
+    try {
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName = "$folder\app\OpenSmash.Friends.exe"
+        $psi.Arguments = '--network'
+        $psi.CreateNoWindow = $true
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $process = [Diagnostics.Process]::Start($psi)
+        try {
+            if ($process.WaitForExit(90000)) { $status = $process.StandardOutput.ReadToEnd().Trim() }
+        } finally { $process.Dispose() }
+    } catch {}
+    Set-SetupText 'Checking your connection' $status
+    if ($status -in 'Configured','Already configured','Already configured (existing manual port forward)') {
+        Set-SetupStep 2 -State done
+    } else {
+        $setup.Notes += $status
         Set-SetupStep 2 -State skipped
-    } else { Set-SetupStep 2 -State done }
+    }
 }
 
 function Add-Steam($folder) {
     Set-SetupStep 3 -State doing
+    $dir = $env:OPENSMASH_FRIENDS_DIR
+    if (!$dir) { $dir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'OpenSmashFriends' }
+    try {
+        $value = [IO.File]::ReadAllText((Join-Path $dir 'steam_sync.txt')).Trim()
+        if ($value -notin '1','true') { Set-SetupStep 3 -State skipped; return }
+    } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+        # First install uses the default.
+    } catch { Set-SetupStep 3 -State skipped; return }
     $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath
     if (!$steam -or !(Test-Path -LiteralPath "$steam\steam.exe")) { Set-SetupStep 3 -State skipped; return }
-    Set-SetupText 'Adding Smash to Steam' 'Steam may close and open again once.'
-    $how = @(if ($Placed) { '-Quiet' })   # (an update that installs itself never closes Steam)
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$folder\steam.ps1" @how | Out-Null
+    Set-SetupText 'Adding Smash to Steam' 'If Steam is open, this step will wait until later.'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$folder\steam.ps1" -Quiet | Out-Null
     # (not now, because a game runs or nobody is signed in: Friends looks again at every start)
     Set-SetupStep 3 -State $(if ($LASTEXITCODE) { 'skipped' } else { 'done' })
 }
@@ -73,7 +86,7 @@ function Open-Friends($folder) {
     if ($LASTEXITCODE) { throw 'open' }
 }
 
-Open-SetupWindow -Title 'OpenSmash Friends' -Steps @('Finding OpenSmash','Setting up Friends','Checking your connection','Adding Smash to Steam')
+Open-SetupWindow -Title 'Lumina Play' -Steps @('Finding OpenSmash','Setting up Lumina Play','Checking your connection','Adding Smash to Steam')
 try {
     Set-SetupStep 0 -State doing
     Set-SetupText 'Finding OpenSmash'
@@ -84,7 +97,9 @@ try {
         $code = Build-Friends $PSScriptRoot
         if (!$code) { Finish-Friends $PSScriptRoot }
     } else {
-        & "$PSScriptRoot\update.ps1" -Panel $SetupSession | Out-Null
+        $updArgs = @{ Panel = $SetupSession }
+        if ($To) { $updArgs.To = $To }
+        & "$PSScriptRoot\update.ps1" @updArgs | Out-Null
         $code = $LASTEXITCODE
     }
     if ($code -ne 0 -or !$setup.Folder) { throw 'setup' }
@@ -95,8 +110,14 @@ try {
     foreach ($i in 0..3) { Set-SetupStep $i -State skipped }
     if ($setup.Folder) { $null = Show-SetupEnd -Good $false -Text 'Friends is installed' -Small 'Could not finish the last step. Try the desktop shortcut.'; exit 1 }
     # (every step looks first at what is there already: a second try goes on where this one stopped)
-    if ((Show-SetupEnd -Good $false -Text 'Setup stopped' -Small $setup.Why -Buttons @('TRY AGAIN','CLOSE')) -eq 0 -and !(Test-SetupClosed) -and $SetupSession.Mode -ne 'Hidden') {
-        Start-Process powershell.exe "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSScriptRoot\setup.ps1`"" -WindowStyle Hidden
+    if (!$To -and (Show-SetupEnd -Good $false -Text 'Setup stopped' -Small $setup.Why -Buttons @('TRY AGAIN','CLOSE')) -eq 0 -and !(Test-SetupClosed) -and $SetupSession.Mode -ne 'Hidden') {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = 'powershell.exe'
+        $psi.Arguments = "-NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSScriptRoot\setup.ps1`""
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $retryProc = [System.Diagnostics.Process]::Start($psi)
+        if ($retryProc) { $retryProc.Dispose() }
     }
     exit 1
 } finally { Close-SetupWindow }

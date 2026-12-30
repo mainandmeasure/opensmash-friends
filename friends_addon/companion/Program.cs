@@ -19,38 +19,83 @@ namespace OpenSmash.Launcher
             if (args.Length == 1 && args[0] == SteamNow.Word) return SteamNow.Say();   // (a moment's errand of the one that runs)
             if (args.Contains("--keep")) return KeepNow.Errand(Arg("--root"), Arg("--addon"), Arg("--keep"), Arg("--why"));   // (friends.ps1, before the launcher opens)
             if (args.Contains("--check")) return Check();   // (before the mutex: a running companion does not matter)
+            if (args.Length >= 3 && args[0] == "resolve" && args[1] == "--print")
+            {
+                ApplicationConfiguration.Initialize();
+                return DownloadConfirmation.PrintGatewayListing(args[2], Arg("--fixture"));
+            }
+            if (args.Length > 0 && args[0] == "probe" && args.Contains("--manual"))
+            {
+                int Seconds(string flag, int fallback) => int.TryParse(Arg(flag), out int seconds)
+                    ? Math.Clamp(seconds, 1, 600) : fallback;
+                ApplicationConfiguration.Initialize();
+                return DownloadConfirmation.RunManualProbe(Arg("--source"), Seconds("--timeout", 120), Seconds("--keep-open", 300));
+            }
+            if (args.Length == 1 && args[0] == "--network")
+            {
+                var folder = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, ".."));
+                var parent = Path.GetDirectoryName(folder)!;
+                var game = File.Exists(Path.Combine(parent,"tools","install_opensmash.ps1")) ? parent : Path.Combine(parent,"downloads","OpenSmash");
+                var network = new Ports(PrivatePlay.Port) { Notes = Path.Combine(FriendsPlace.Folder, "ports.txt") };
+                network.Reconcile(game, folder, true);
+                Console.WriteLine(network.Status.Length == 0 ? "Router unavailable" : network.Status);
+                return 0;
+            }
             if (!args.Contains("--quit") && SteamShow.StepOut(args)) return 0;
+            string root = Arg("--root");
+            string addon = Arg("--addon");
+            bool directLaunch = args.Length == 0 || string.IsNullOrEmpty(root);
+            if (string.IsNullOrEmpty(root))
+            {
+                // Allow direct double-click of OpenSmash.Friends.exe without crashing with exit code 2
+                string baseDir = AppContext.BaseDirectory;
+                string[] rootCandidates =
+                {
+                    Path.GetFullPath(Path.Combine(baseDir, "..", "..", "downloads", "OpenSmash")),
+                    Path.GetFullPath(Path.Combine(baseDir, "..", "..")),
+                };
+                root = rootCandidates.FirstOrDefault(p => File.Exists(Path.Combine(p, "OpenSmash.exe"))) ?? "";
+            }
+            if (string.IsNullOrEmpty(addon))
+            {
+                string baseDir = AppContext.BaseDirectory;
+                string[] addonCandidates =
+                {
+                    Path.GetFullPath(Path.Combine(baseDir, "..", "..", "..")),
+                    Path.GetFullPath(Path.Combine(baseDir, "..")),
+                    baseDir,
+                };
+                addon = addonCandidates.FirstOrDefault(p => File.Exists(Path.Combine(p, "friends.ps1"))) ?? baseDir;
+            }
+            if (!args.Contains("--quit") && (root.Length == 0 || !File.Exists(Path.Combine(root, "OpenSmash.exe")))) return 2;
             using var one = new Mutex(false, "Local\\" + FriendsPlace.Name);
             bool first;
             try { first = one.WaitOne(0); } catch (AbandonedMutexException) { first = true; }
             if (!first)
             {
                 bool quit = args.Contains("--quit");
-                if (quit && OurGames.Any()) return 3;   // the running build may predate the receiver's check
-                using var up = new FriendsClient(() => quit && !OurGames.Any() ? new FriendsCommand { Op = "tell", Silence = true, Root = Arg("--root") } : new FriendsCommand { Op = "who" }, () => { });
-                for (int i = 0; i < 100 && !up.Connected && !quit; i++) Thread.Sleep(100);
+                if (quit && OurGames.Any()) return 3;
+                using var up = new FriendsClient(() => quit && !OurGames.Any() ? new FriendsCommand { Op = "tell", Silence = true, Root = root } : new FriendsCommand { Op = "who" }, () => { });
+                for (int i = 0; i < 40 && !up.Connected && !quit; i++) Thread.Sleep(100);
                 if (!quit)
                 {
-                    if (!up.Connected) return 1;
-                    if (FriendsPlace.SameRoot(up.View.Root, Arg("--root")))
-                        return up.SendAsync(new FriendsCommand { Op = "tell", Root = Arg("--root"), Yes = args.Contains("--show"), Note = Arg("--no-tab"), Name = args.Contains("--reopen") ? "reopen" : "started" }).Result ? 0 : 1;
-                    // another OpenSmash folder's: it makes room unless it is in use (one list, one writer)
-                    if (!up.View.Free || OurGames.Any()) return 3;
-                    up.SendAsync(new FriendsCommand { Op = "tell", Silence = true, Root = Arg("--root") }).Wait();
+                    if (!up.Connected) return 1; // An unanswered pipe cannot establish ownership.
+                    if (FriendsPlace.SameRoot(up.View.Root, root))
+                        return up.SendAsync(new FriendsCommand { Op = "tell", Root = root, Yes = args.Contains("--show"), Note = Arg("--no-tab"), Name = args.Contains("--reopen") ? "reopen" : "started" }).Result ? 0 : 1;
+                    // another OpenSmash folder's: hard-block instead of taking over the running instance
+                    return 3;
                 }
                 try { first = one.WaitOne(20000); } catch (AbandonedMutexException) { first = true; }
                 if (quit) return first ? 0 : 1;
                 if (!first) return 3;
             }
             if (args.Contains("--quit")) return 0;
-            string root = Arg("--root");
-            if (!File.Exists(Path.Combine(root, "OpenSmash.exe"))) return 2;
             ApplicationConfiguration.Initialize();
             Companion? up1 = null;
             AppDomain.CurrentDomain.UnhandledException += (s, e) => { if (e.ExceptionObject is Exception x) up1?.Broke(x, "Friends stopped"); };
             Application.ThreadException += (s, e) => up1?.Broke(e.Exception, "Friends");
-            using var app = up1 = new Companion(root, Arg("--addon"), Arg("--no-tab"));
-            if (args.Contains("--show")) app.ShowOnStart(args.Contains("--reopen"));
+            using var app = up1 = new Companion(root, addon, Arg("--no-tab"));
+            if (args.Contains("--show") || directLaunch) app.ShowOnStart(args.Contains("--reopen"));
             Application.Run(app);
             return 0;
         }
@@ -58,7 +103,7 @@ namespace OpenSmash.Launcher
         // The setup's question before it puts a new build in place: do all its parts and the .NET it needs load here?
         static int Check()
         {
-            using var s = typeof(Program).Assembly.GetManifestResourceStream("opensmash.ico");
+            using var s = typeof(Program).Assembly.GetManifestResourceStream("LuminaPlay.ico");
             using var form = new Form();
             return s != null && form.Handle != IntPtr.Zero && Theme.WindowSize().Width > 0 && new Friends().LobbyKey(false).Length == 22 ? 0 : 4;
         }
@@ -106,7 +151,7 @@ namespace OpenSmash.Launcher
             _gameIcon = new GameIcon(addon);
             _steamFix = new SteamFix(addon, () => { if (_engine != null) Changed(); });
             _engine = new Engine(root, FriendsPlace.Folder, this, port) { NoTab = noTab, Addon = addon, Route = Path.Combine(AppContext.BaseDirectory, "route") };
-            using (var s = typeof(Companion).Assembly.GetManifestResourceStream("opensmash.ico")!) _icon = new Icon(s);
+            using (var s = typeof(Companion).Assembly.GetManifestResourceStream("LuminaPlay.ico")!) _icon = new Icon(s);
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open OpenSmash", null, (s, e) => OpenLauncher());
             menu.Items.Add("Friends", null, (s, e) => ShowFriends());
@@ -117,10 +162,15 @@ namespace OpenSmash.Launcher
             menu.Items.Add(kart);
             menu.Items.Add(game);
             menu.Opening += (s, e) => { told.Checked = View.OnlineNotes; kart.Checked = View.KartNotes; game.Checked = View.TellGame; };
-            menu.Items.Add("Quit Friends", null, (s, e) => ExitThread());
+            menu.Items.Add("Quit Lumina Play", null, (s, e) => ExitThread());
             MenuLook.Dress(menu, Theme.MonitorScale(Screen.PrimaryScreen!));
-            _tray = new NotifyIcon { Icon = _icon, Text = "OpenSmash Friends", ContextMenuStrip = menu, Visible = true };
-            _tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) { if (_engine.NoTab.Length > 0 && LauncherRuns()) ShowFriends(); else OpenLauncher(); } };
+            _tray = new NotifyIcon { Icon = _icon, Text = LauncherBrand.Name, ContextMenuStrip = menu, Visible = true };
+            _tray.MouseClick += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                if (_engine.NoTab.Length > 0 && (LauncherRuns() || !OldLauncher.Ours(_addon))) ShowFriends();
+                else OpenLauncher();
+            };
             _server = new FriendsServer(Got, c => { if (c.IsLauncher) { _lonely = 0; Tick(); } });
             _engine.LauncherBusy = () => _server.Clients.Any(c => c.IsLauncher && c.Busy);
             _engine.LauncherUnknown = () => !_server.Clients.Any(c => c.IsLauncher) && LauncherRuns();
@@ -420,7 +470,7 @@ namespace OpenSmash.Launcher
                     if (!FriendsPlace.SameRoot(c.Root, _root))
                     {   // (its buttons would start this folder's game: it gets the reason and nothing else)
                         client.Role = ClientRole.Refused;
-                        _server.Send(client, new FriendsView { ClipAsked = true, Message = "Friends is running for another OpenSmash folder: " + _root + ". Right-click its tray icon, Quit Friends, then open this launcher again." });
+                        _server.Send(client, new FriendsView { ClipAsked = true, Message = "Lumina Play is running for another OpenSmash folder: " + _root + ". Right-click its tray icon, Quit Lumina Play, then open this launcher again." });
                         break;
                     }
                     client.Role = ClientRole.Launcher;
@@ -531,6 +581,9 @@ namespace OpenSmash.Launcher
                 Push(launcher);
                 return;
             }
+            // The launcher may be visible before its pipe connects. Send this click through
+            // the start script, which focuses that process, instead of opening a second home.
+            if (!OwnUpdate && _engine.NoTab.Length == 0 && LauncherRuns()) { OpenLauncher(); return; }
             if (_window == null)
             {
                 _window = new FriendsWindow(this, _root, _icon, OpenLauncher) { Plays = () => _engine.NoTab.Length > 0 && !OwnUpdate ? PlayAlone : null, Opens = OpenOld, Works = () => OwnUpdate };

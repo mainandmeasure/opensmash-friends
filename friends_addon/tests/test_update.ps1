@@ -13,7 +13,7 @@ try {
     Put "$root\OpenSmash.exe" 'x'; Put "$root\tools\install_opensmash.ps1" ''
     [void][IO.Directory]::CreateDirectory($zip)
     foreach ($f in Get-ChildItem $src -File | Where-Object { $_.Extension -in '.ps1', '.cmd', '.md', '.py' -or $_.Name -eq 'version.txt' }) { [IO.File]::Copy($f.FullName, "$zip\$($f.Name)") }
-    foreach ($d in 'core', 'ui', 'companion', 'integration', 'patcher', 'route', 'steam') { & robocopy "$src\$d" "$zip\$d" /E /XD bin obj /XF *.exe *.log built.txt /NFL /NDL /NJH /NJS /NP | Out-Null }
+    foreach ($d in 'core', 'ui', 'companion', 'integration', 'patcher', 'route', 'steam') { & robocopy "$src\$d" "$zip\$d" /E /XD bin obj /XF *.exe *.log built.txt "$src\ui\Assets\bgm_dire_dire_docks.mp3" /NFL /NDL /NJH /NJS /NP | Out-Null }
     Make-List
     $package = Get-All $zip
     Run -To "$box\Downloads"; Check ($code -eq 1 -and $said -match 'not found') 'a folder without OpenSmash is refused'

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Opens the two ports in the player's own router: the game's (a lobby hosted here) and Friends' (status, invites, messages, voice).
 // The router of the network this PC goes out on is asked directly, by UPnP and else by NAT-PMP: Windows' own UPnP help does not
-// find it on a PC with VPN adapters. Another device's port is never taken over, and what was opened here is closed at the end.
+// find it on a PC with VPN adapters. Another device's port is never taken over, and temporary companion leases are closed at the end.
 #nullable enable
 using System;
 using System.Collections.Generic;
@@ -24,7 +24,7 @@ namespace OpenSmash.FriendsCore
     /// None: no router that opens ports answered. Off: not asked.</summary>
     public enum PortState { Off, None, Taken, Shared, ByHand, Open }
 
-    public sealed class Ports : IDisposable
+    public sealed partial class Ports : IDisposable
     {
         const string Mark = "OpenSmash Friends";
         /// <summary>the name of every entry made here: with a number of this PC, this player and their Friends folder, so that
@@ -98,7 +98,13 @@ namespace OpenSmash.FriendsCore
                 {
                     if (Test == "off" || Forever() is not { Count: > 0 } left) return;
                     var (router, search, me) = Way();
-                    if (router != null && Find(router, search!, me) is { } u) foreach (var l in left) if (l.Router == u.Id && Close(u, l)) Remember(l, false);
+                    if (router != null && Find(router, search!, me) is { } u)
+                        foreach (var l in left)
+                            if (l.Router == u.Id && Close(u, l))
+                            {
+                                if (l.Port == PrivatePlay.Port && Notes == Path.Combine(FriendsPlace.Folder, "ports.txt")) SaveVerified("");
+                                Remember(l, false);
+                            }
                 }
                 catch (Exception e) when (Usual(e)) { }
         }
@@ -119,11 +125,21 @@ namespace OpenSmash.FriendsCore
             && (e.Text == Tag || _mine.TryGetValue((port, u.Id), out var made) && e.Text == made || Forever()?.Any(l => l.Port == port && l.Router == u.Id && l.Me == u.Me && l.Name == e.Text) == true);
 
         /// <summary>opens what is not open yet, or renews it. Slow (seconds): off the window's thread</summary>
-        public PortState Open()
+        public PortState Open() => Reconcile("", "", false);
+
+        public PortState Reconcile(string root, string addon, bool manual)
         {
             lock (_one)
             {
-                try { return State = Test == "off" ? PortState.Off : Work(); }
+                try
+                {
+                    if (Test == "off") return State = PortState.Off;
+                    using var gate = new Mutex(false, @"Local\LuminaPlayNetwork39420");
+                    try { if (!gate.WaitOne(TimeSpan.FromSeconds(60))) return State = PortState.None; }
+                    catch (AbandonedMutexException) { }
+                    try { return State = Work(root, addon, manual); }
+                    finally { gate.ReleaseMutex(); }
+                }
                 catch (Exception e) when (Usual(e)) { _upnp = null; return State = PortState.None; }
             }
         }
@@ -153,10 +169,16 @@ namespace OpenSmash.FriendsCore
 
         static bool Usual(Exception e) => e is SocketException or HttpRequestException or System.Xml.XmlException or OperationCanceledException or InvalidOperationException or UriFormatException or System.IO.IOException or FormatException or ArgumentException;
 
-        PortState Work()
+        PortState Work(string root, string addon, bool manual)
         {
+            Status = "";
             var (router, search, me) = Way();
-            if (router == null) return PortState.None;
+            var managed = root.Length > 0 && addon.Length > 0;
+            string fingerprint = managed ? $"{me}|{router}|39420|{Path.GetFullPath(Path.Combine(root,"build","ssbu.exe"))}" : "";
+            var cached = managed && !manual && Verified(fingerprint) &&
+                File.Exists(Path.Combine(root,"build","ssbu.exe")) && File.Exists(Path.Combine(addon,"app","OpenSmash.Friends.exe"));
+            if (cached && _ports.Length == 1) { Status = "Already configured"; return PortState.Open; }
+            if (router == null) { if (managed) Firewall(addon, manual); return PortState.None; }
             Renew = TimeSpan.FromSeconds(Lease / 2);
             // (another network can have the same addresses: the router says each time which one it is)
             _upnp = (_upnp is { } known && known.Me == me && known.Page.Host == router.ToString() && Again(known) is { } same && same.Id == known.Id ? same : null) ?? Find(router, search!, me);
@@ -164,13 +186,27 @@ namespace OpenSmash.FriendsCore
             string outside = "";
             if (_upnp is { } u)
             {
-                foreach (int port in _ports) states.Add(OpenUpnp(u, port));
+                foreach (int port in _ports)
+                {
+                    if (port != PrivatePlay.Port) { states.Add(OpenUpnp(u, port, managed && (manual || !_mine.ContainsKey((port,u.Id))))); continue; }
+                    if (cached) { states.Add(PortState.Open); continue; }
+                    if (managed) SaveVerified("");
+                    PortState state;
+                    try { state = GameMapping(u, managed); }
+                    catch (Exception e) when (Usual(e)) { state = PortState.None; }
+                    states.Add(state);
+                    if (managed && Firewall(addon, manual) && _permanent && state == PortState.Open)
+                        SaveVerified(fingerprint);
+                }
                 outside = Call(u, "GetExternalIPAddress").Values.GetValueOrDefault("NewExternalIPAddress", "");
             }
             else if (Test.Length == 0)
             {
+                if (managed && !cached) Firewall(addon, manual);
                 foreach (int port in _ports)
                 {
+                    // NAT-PMP cannot inspect existing ownership. Never overwrite a hidden game forward.
+                    if (port == PrivatePlay.Port) { states.Add(cached ? PortState.Open : PortState.None); continue; }
                     var (got, life) = Pmp(router, port, Lease);
                     if (got == 0) return PortState.None;
                     if (Half(life) < Renew) Renew = Half(life);   // (it may grant less than was asked for)
@@ -278,11 +314,11 @@ namespace OpenSmash.FriendsCore
             return ((v.GetValueOrDefault("NewInternalClient", ""), v.GetValueOrDefault("NewInternalPort", ""), v.GetValueOrDefault("NewPortMappingDescription", ""), int.TryParse(v.GetValueOrDefault("NewLeaseDuration"), out int lease) ? lease : 0), error);
         }
 
-        PortState OpenUpnp(Gate u, int port)
+        PortState OpenUpnp(Gate u, int port, bool reuse)
         {
             var (now, unknown) = Entry(u, port);
             if (unknown == 0 && now.Client != u.Me) return PortState.Taken;
-            if (unknown == 0 && !Ours(u, now, port))
+            if (unknown == 0 && (reuse || !Ours(u, now, port)))
             {   // (the game's, the player's, or another installation's: it stays theirs. One with an end is looked at again right after that)
                 if (now.Lease > 0 && now.Lease + 5 < Renew.TotalSeconds) Renew = TimeSpan.FromSeconds(now.Lease + 5);
                 return now.Port == port.ToString() ? PortState.Open : PortState.Taken;

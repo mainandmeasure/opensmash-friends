@@ -22,6 +22,8 @@ static class Speed
     public static int Run(Assembly app, string folder, Action<bool, string> check)
     {
         Directory.CreateDirectory(folder);
+        // Suppress the startup intro explicitly during the UI frame-rate benchmark (startup intro is verified separately).
+        Environment.SetEnvironmentVariable("OPENSMASH_FRIENDS_NO_INTRO", "1");
         var slow = new Slow { Version = 1, Which = 5 }; SetProcessInformation(Process.GetCurrentProcess().Handle, 4, ref slow, 12); timeBeginPeriod(1);
         var view = (FriendsView)typeof(Looks).GetMethod("View", All)!.Invoke(null, new object[] { 6 })!;
         view.GuideSeen = true;
@@ -41,7 +43,7 @@ static class Speed
             t.Join();
         }
         Console.WriteLine($"the window opens with {first.Width} x {first.Height}");
-        foreach (var size in new[] { first, new Size(960, 540), new Size(1594, 897), new Size(2304, 1296), new Size(3379, 1901) })
+        foreach (var size in new[] { first, new Size(960, 540), new Size(1594, 897), new Size(1920, 1080), new Size(2560, 1440), new Size(2304, 1296), new Size(3072, 1728), new Size(3379, 1901), new Size(3840, 2160) })
         {
             win.ClientSize = size; For(1.5);
             var hits = ((System.Collections.IEnumerable)win.GetType().GetField("_hits", All)!.GetValue(win)!).Cast<object>().Select(o => ((string Id, RectangleF R))o).Where(h => h.Id.StartsWith("fr:tile")).Select(h => Point.Round(new PointF(h.R.X + h.R.Width / 2, h.R.Y + h.R.Height / 2))).ToList();
@@ -54,10 +56,12 @@ static class Speed
                 int i = Math.Min((int)way, hits.Count - 2); double part = way - i; var p = hits.Count < 2 ? hits[0] : new Point((int)(hits[i].X + (hits[i + 1].X - hits[i].X) * part), hits[i].Y + n++ % 2);
                 PostMessage(window, 0x200, 0, (nint)(p.Y << 16 | p.X));
             });
+            clock.Stop();
+            double elapsed = clock.Elapsed.TotalSeconds;
             kind.GetField("Told", All)!.SetValue(null, null);
             var gaps = at.Zip(at.Skip(1), (a, b) => b - a).OrderBy(g => g).ToList(); int frames = Of<int>("Painted") - from; double each = (Of<double>("PaintTook") - took) / Math.Max(1, frames);
-            Console.WriteLine($"{size.Width,5} x {size.Height,-5} {hits.Count} tiles  {frames / 4.0,6:0.0} pictures a second, drawing {each,6:0.0} ms, between two: middle {gaps.ElementAtOrDefault(gaps.Count / 2):0} ms, 95 of 100 {gaps.ElementAtOrDefault(gaps.Count * 95 / 100):0} ms, longest {gaps.LastOrDefault():0} ms");
-            check(hits.Count > 1 && (size.Width > 2400 || frames / 4.0 >= 45), $"{size.Width} x {size.Height} moves smoothly");
+            Console.WriteLine($"{size.Width,5} x {size.Height,-5} {hits.Count} tiles  {frames / elapsed,6:0.0} Home paints/s over {elapsed:0.000}s, drawing {each,6:0.0} ms, between two: middle {gaps.ElementAtOrDefault(gaps.Count / 2):0} ms, 95 of 100 {gaps.ElementAtOrDefault(gaps.Count * 95 / 100):0} ms, longest {gaps.LastOrDefault():0} ms");
+            check(hits.Count > 1 && win.ClientSize == size && frames / elapsed >= 45, $"{size.Width} x {size.Height} moves smoothly");
         }
         win.Dispose();
         return 0;

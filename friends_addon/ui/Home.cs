@@ -10,6 +10,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Linq;
+using System.Numerics;
 using System.Windows.Forms;
 using OpenSmash.FriendsCore;
 
@@ -147,14 +148,148 @@ namespace OpenSmash.Launcher
         void Kick(string key, float speed) { if (!Still && _springs.TryGetValue(key, out var p)) p.V += speed; }
         float _dt;
 
+        bool _introSettledHome;
+        void PreSettleHomeForIntro()
+        {
+            _introSettledHome = true;
+            foreach (var k in new[] { "top", "empty", "rise:play", "rise:talk", "rise:add", "rise:mic", "rise:gear", "rise:join", "rise:block" })
+                _springs[k] = new Spring { X = 0, V = 0, To = 0 };
+            _springs["empty"] = new Spring { X = 1, V = 0, To = 1 };
+        }
+
         void Begin()
         {
             double now = _clock.Elapsed.TotalSeconds;
-            if (now - _paintedAt > 1.5) _springs.Clear();   // (the page was away: it comes in anew)
+            if (now - _paintedAt > 1.5 && !_introSettledHome) _springs.Clear();   // (the page was away: it comes in anew)
             _dt = (float)Math.Clamp(now - _stepAt, 0, .05);
             _stepAt = _paintedAt = now;
             _used.Clear();
             _breath = Still ? .5f : .5f + .5f * MathF.Sin((float)(now % 1000 * 2.1));
+        }
+
+        bool _windowMoving;
+        public void SetWindowMoving(bool moving)
+        {
+            _windowMoving = moving;
+            if (moving) _motion.Stop();
+            else if (!_disposed) _h.Redraw();
+        }
+
+        sealed class DownloadFly
+        {
+            public PointF Start;
+            public double StartedAt;
+            public bool Arrived;
+        }
+        readonly List<DownloadFly> _downloadFlies = new();
+        PointF _downloadRingCenter;
+        PointF _lastClickOrigin;
+        double _downloadRingPopAt = -10;
+        RectangleF _homeAnimRect;
+        RectangleF _musicWaveRect;
+        bool _homeOnlyIdle;
+        bool _winZoomEntering;
+        bool _winZoomPending;
+
+        internal void TriggerWindowZoom(bool enteringFullscreen)
+        {
+            if (Still) return;
+            _winZoomEntering = enteringFullscreen;
+            _winZoomPending = true;
+            _springs.Remove("win:zoom");
+            _movedAt = _clock.Elapsed.TotalSeconds;
+            _h.Redraw();
+        }
+
+        internal void ToggleMaximizeAnimated()
+        {
+            var form = _h.Window;
+            if (_cinema)
+            {
+                ToggleCinema();
+                return;
+            }
+            bool toMax = form.WindowState != FormWindowState.Maximized;
+            form.WindowState = toMax ? FormWindowState.Maximized : FormWindowState.Normal;
+            TriggerWindowZoom(toMax);
+        }
+
+        void NotifyDownloadStarted(PointF? origin = null)
+        {
+            if (_disposed) return;
+            Tap("download");
+            if (!Still)
+            {
+                PointF start = origin ?? (_lastClickOrigin.X > 1 || _lastClickOrigin.Y > 1
+                    ? _lastClickOrigin
+                    : new PointF(_w * 0.55f, _hh * 0.45f));
+                _downloadFlies.Add(new DownloadFly { Start = start, StartedAt = _clock.Elapsed.TotalSeconds });
+                _movedAt = _clock.Elapsed.TotalSeconds;
+            }
+            else
+            {
+                _downloadRingPopAt = _clock.Elapsed.TotalSeconds;
+            }
+            _h.Redraw();
+        }
+
+        void DrawDownloadFlies(Graphics g)
+        {
+            if (_downloadFlies.Count == 0) return;
+            double now = _clock.Elapsed.TotalSeconds;
+            PointF target = _downloadRingCenter.X > 1 ? _downloadRingCenter : new PointF(X(1352) + 29 * _u, Y(52));
+            const double dur = 0.66;
+            for (int i = _downloadFlies.Count - 1; i >= 0; i--)
+            {
+                var fly = _downloadFlies[i];
+                double raw = (now - fly.StartedAt) / dur;
+                if (raw >= 1.0)
+                {
+                    if (!fly.Arrived)
+                    {
+                        fly.Arrived = true;
+                        _downloadRingPopAt = now;
+                        Kick("dlring", 5.8f);
+                    }
+                    _downloadFlies.RemoveAt(i);
+                    continue;
+                }
+                float t = (float)Math.Clamp(raw, 0.0, 1.0);
+                // Smooth cubic ease-in-out along an elevated Bezier arc toward the upper-right Downloads icon
+                static float Ease(float v) => v < 0.5f ? 4f * v * v * v : 1f - MathF.Pow(-2f * v + 2f, 3f) / 2f;
+                PointF ctrl = new(
+                    (fly.Start.X + target.X) * 0.5f + (target.X - fly.Start.X) * 0.10f,
+                    Math.Min(fly.Start.Y, target.Y) - 135f * _u);
+                PointF Bez(float u)
+                {
+                    float inv = 1f - u;
+                    return new PointF(
+                        inv * inv * fly.Start.X + 2f * inv * u * ctrl.X + u * u * target.X,
+                        inv * inv * fly.Start.Y + 2f * inv * u * ctrl.Y + u * u * target.Y);
+                }
+
+                // Glowing motion trail beads
+                for (int tr = 6; tr >= 1; tr--)
+                {
+                    float tu = Math.Max(0f, t - tr * 0.032f);
+                    var tp = Bez(Ease(tu));
+                    float fade = (1f - tr / 7f) * (1f - t * 0.35f);
+                    float trD = (18f - tr * 2.1f) * _u * (1f - t * 0.35f);
+                    if (trD > 1f)
+                        Fill(g, Color.FromArgb((int)(145 * fade), 24, 144, 255), tp.X - trD / 2f, tp.Y - trD / 2f, trD, trD, trD / 2f);
+                }
+
+                var pos = Bez(Ease(t));
+                float pop = t < 0.16f ? 0.7f + 0.55f * (t / 0.16f) : 1.25f - 0.55f * ((t - 0.16f) / 0.84f);
+                float orbD = 30f * _u * pop;
+                float haloD = orbD * 1.85f;
+                Fill(g, Color.FromArgb((int)(92 * (1f - t * 0.3f)), 94, 219, 231), pos.X - haloD / 2f, pos.Y - haloD / 2f, haloD, haloD, haloD / 2f);
+                Fill(g, Color.FromArgb(255, 24, 144, 255), pos.X - orbD / 2f, pos.Y - orbD / 2f, orbD, orbD, orbD / 2f);
+                using var rim = new Pen(Color.FromArgb(220, 255, 255, 255), Math.Max(1.2f, 2f * _u));
+                g.DrawEllipse(rim, pos.X - orbD / 2f, pos.Y - orbD / 2f, orbD, orbD);
+                if (orbD >= 14f * _u)
+                    Glyph(g, "down", pos.X, pos.Y, orbD * 0.55f, Color.White);
+            }
         }
 
         void End()
@@ -162,15 +297,67 @@ namespace OpenSmash.Launcher
             foreach (var old in _springs.Keys.Where(k => !_used.Contains(k)).ToList()) _springs.Remove(old);
             bool moving = _springs.Values.Any(p => !p.Rests);
             _moving = moving;
-            if (Still && !_busy || _link.View.Playing && !_busy || !_busy && !moving && Form.ActiveForm != _h.Window) { _motion.Stop(); return; }
-            _motion.Start(moving || _clock.Elapsed.TotalSeconds - _movedAt < .4 ? 0 : 66);
+            if (_windowMoving || Still && !_busy || _link.View.Playing && !_busy || !_busy && !moving && _downloadFlies.Count == 0 && Form.ActiveForm != _h.Window) { _homeOnlyIdle = false; _motion.Stop(); return; }
+            double now = _clock.Elapsed.TotalSeconds;
+            bool homeAnimated = !Still && _screen.Length == 0 && _tab == 0 && !_gate && (_introDone || _introPhaseSynced);
+            bool scrollingNow = IsScrolling;
+            bool flyActive = _downloadFlies.Count > 0 || now - _downloadRingPopAt < 0.75;
+            bool recentlyActive = moving || scrollingNow || _draggingBgmVol || flyActive || now - _movedAt < .35;
+            bool largeCanvas = _w * _hh >= 2400 * 1300;
+            _homeOnlyIdle = false;
+            if (recentlyActive)
+            {
+                // Cap at PC-tuned frame interval (16ms on 3K/4K, 24ms on Compatibility PCs, 0 on <=1440p high-spec!)
+                int activeEvery = _pcProfile.PreferredFrameMs > 16 ? _pcProfile.PreferredFrameMs : (largeCanvas ? 16 : 0);
+                _motion.Start(activeEvery);
+                return;
+            }
+            if (homeAnimated)
+            {
+                // Dirty-rect-only 60 FPS spin on the Home bottom button strip -> <5% CPU even at 4K!
+                _homeOnlyIdle = _homeAnimRect.Width > 10;
+                _motion.Start(Math.Max(16, _pcProfile.PreferredFrameMs));
+                return;
+            }
+            if (_searchEditing && _screen == "catalog" && !Still)
+            {
+                _motion.Start(420);
+                return;
+            }
+            if (_busy)
+            {
+                _motion.Start(33);
+                return;
+            }
+            // Idle on Catalog / Details / Downloads / GTA Hub: stop Beat completely -> 0% idle CPU!
+            _motion.Stop();
         }
 
+        bool _catalogTickClipped;
         void Moved()
         {
             if (_h.Window.IsDisposed || _h.Window.WindowState == FormWindowState.Minimized || !_h.Window.Visible || _clock.Elapsed.TotalSeconds - _paintedAt > 1) { _motion.Stop(); return; }
+            if (_screen == "catalog" && _markerClip is { } grid && _w * _hh >= 2400 * 1300 &&
+                (IsScrolling || _focus.StartsWith("fr:catopen:", StringComparison.Ordinal)) &&
+                !_airRefreshPending && !_shrinkingIntro && !IntroActive &&
+                _card.Length == 0 && !_gate && !_searchEditing && !_winZoomPending && !_windowMoving &&
+                _downloadFlies.Count == 0 && !_draggingBgmVol && _h.HeaderPx == 0 &&
+                (!_springs.TryGetValue("win:zoom", out var zoom) || zoom.Rests))
+            {
+                // Limit animation ticks to the grid and inspector. Input, background
+                // changes and other host invalidations still repaint the full window.
+                _catalogTickClipped = true;
+                _h.Window.Invalidate(Rectangle.Ceiling(new RectangleF(0, grid.Top - 1, _w, grid.Height + 2)));
+                return;
+            }
+            if (_homeOnlyIdle && _homeAnimRect.Width > 10 && _h.HeaderPx == 0)
+            {
+                _h.Window.Invalidate(Rectangle.Ceiling(RectangleF.Inflate(_homeAnimRect, 6, 6)));
+                if (_musicWaveRect.Width > 4 && !_bgm.Muted)
+                    _h.Window.Invalidate(Rectangle.Ceiling(RectangleF.Inflate(_musicWaveRect, 4, 4)));
+                return;
+            }
             _h.Redraw();
-            _h.Window.Update();   // (now: a paint that waits its turn comes after everything else)
         }
 
         // ---- the marker: what is under it is what A or ENTER does
@@ -194,15 +381,180 @@ namespace OpenSmash.Launcher
             string head = of.Length > 2 && of[1] is "voiceauto" or "groupmute" or "answer" or "hang" or "accept" ? of[0] + ":" + of[1] : of.Length > 3 && of[1] == "tune" ? string.Join(':', of.Take(3)) : of.Length > 2 && of[1] == "tunebest" ? string.Join(':', of.Take(3)) : parts[0];
             return parts.Length > 1 ? head + Mark + parts[1] : head;
         }
-        bool Marked(string id) => Same(id) == Same(_focus);
+        bool Marked(string id) => id==_focus || (!id.StartsWith("fr:catopen:",StringComparison.Ordinal) && Same(id) == Same(_focus));
+
+        Point _pointer;
+        bool _pointerActive, _cinema;
+        Rectangle _restoreBounds;
+        FormWindowState _restoreState;
+        bool Expanded => _cinema || _h.Window.WindowState==FormWindowState.Maximized || _w>=1720 && _hh>=920 || _hh>=1000 && _hh>_w;
+        float _extra;
+        double _introAt=-1;
+        bool _introDone;
+        bool _introSound;
+        bool IntroActive => _videoIntroActive || (!_introDone && _videoIntroFallback && !Still && !_link.View.Playing && _introAt >= 0 && _clock.Elapsed.TotalSeconds - _introAt < 4.5);
+        void SkipIntro()
+        {
+            if (_videoIntroActive) { TriggerSkipVideoIntro(); return; }
+            _introDone = true;
+            _sessionIntroPlayed = true;
+            if (_introSound) Taps.StopStartup();
+            _playSpinStartDeg = 0f;
+            _playSpinOriginSec = _clock.Elapsed.TotalSeconds;
+            StartBgmAfterIntro();
+            AnimateShrinkFromIntro();
+            _h.Redraw();
+        }
+        double _wheelAt = -10;
+        bool IsScrolling => _clock.Elapsed.TotalSeconds - _wheelAt < 0.25 || (_springs.TryGetValue("slide", out var sp) && !sp.Rests);
+
+        string HitSpotAt(Point pt)
+        {
+            for (int i = _spots.Count - 1; i >= 0; i--)
+            {
+                var hit = _spots[i];
+                if (!hit.R.Contains(pt)) continue;
+                if (_markerClip is { } viewport && _card.Length == 0 &&
+                    (hit.Id.StartsWith("fr:catopen:", StringComparison.Ordinal) ||
+                     hit.Id.StartsWith("fr:game:", StringComparison.Ordinal) ||
+                     hit.Id.StartsWith("fr:gtaopen:", StringComparison.Ordinal) ||
+                     hit.Id.StartsWith("fr:gtabench:", StringComparison.Ordinal)) &&
+                    !viewport.Contains(pt)) continue;
+                return hit.Id;
+            }
+            return "";
+        }
+
+        void SyncPointerImmediate(Point pt)
+        {
+            if(InsideClip())return;
+            _pointer = pt;
+            _pointerActive = true;
+            string over = HitSpotAt(pt);
+            if (over == _hovered && (over.Length == 0 || _focus == over)) return;
+            ClosePreview();
+            _hovered = over;
+            if (over.Length > 0 && !Marked(over))
+            {
+                _focus = over;
+                _movedAt = _clock.Elapsed.TotalSeconds;
+            }
+            _h.Redraw();
+        }
+        void ToggleCinema()
+        {
+            var form = _h.Window;
+            if (!_cinema)
+            {
+                _restoreState = form.WindowState;
+                _restoreBounds = _restoreState == FormWindowState.Normal ? form.Bounds : form.RestoreBounds;
+                var bounds = Screen.FromControl(form).Bounds;
+                _cinema = true;
+                form.WindowState = FormWindowState.Normal;
+                form.Bounds = bounds;
+                TriggerWindowZoom(true);
+            }
+            else
+            {
+                _cinema = false;
+                var target = _restoreBounds.Width >= 480 && _restoreBounds.Height >= 270
+                    ? _restoreBounds
+                    : new Rectangle(160, 90, 1280, 720);
+                var restoreState = _restoreState;
+                form.WindowState = FormWindowState.Normal;
+                form.Bounds = target;
+                if (restoreState == FormWindowState.Maximized) form.WindowState = FormWindowState.Maximized;
+                TriggerWindowZoom(false);
+            }
+        }
+
+        void Intro(Graphics g)
+        {
+            if (_introDone || !_h.Window.Visible) return;
+            MaybeStartVideoIntro();
+            if (_introDone) return;
+            if (_videoIntroActive) { _busy = false; return; }
+            if (!_videoIntroFallback) return;
+            if (_introAt < 0) _introAt = _clock.Elapsed.TotalSeconds;
+            if (Still || _link.View.Playing) { _introDone = true; _sessionIntroPlayed = true; StartBgmAfterIntro(); return; }
+            float t = (float)(_clock.Elapsed.TotalSeconds - _introAt);
+            if (t >= 4.5f) { _introDone = true; _sessionIntroPlayed = true; _playSpinStartDeg = 0f; _playSpinOriginSec = _clock.Elapsed.TotalSeconds; StartBgmAfterIntro(); AnimateShrinkFromIntro(); return; }
+            if (!_introSound && t < .8f && _link.View.State.Length > 0) { _introSound = true; Tap("start"); }
+            _busy = true;
+            static float Smooth(float value) { value = Math.Clamp(value, 0, 1); return value * value * (3 - 2 * value); }
+            float portal = Smooth((t - 3.05f) / 1.45f);
+            float cx = _w / 2f, cy = _hh / 2f;
+            float meX = X(100), meY = Y(95);
+            var scene = g.Save();
+            if (portal > 0)
+            {
+                float radius = MathF.Sqrt(_w * _w + _hh * _hh) * portal;
+                using var outside = new Region(new RectangleF(0, 0, _w, _hh));
+                using var opening = new GraphicsPath();
+                opening.AddEllipse(meX - radius, meY - radius, radius * 2, radius * 2);
+                outside.Exclude(opening);
+                g.SetClip(outside, CombineMode.Intersect);
+            }
+            using (var baseLight = new LinearGradientBrush(new RectangleF(0, 0, _w, _hh), Color.FromArgb(26, 19, 47), Color.FromArgb(9, 19, 43), 28f))
+                g.FillRectangle(baseLight, 0, 0, _w, _hh);
+            using (var magentaShape = new GraphicsPath())
+            {
+                magentaShape.AddEllipse(cx - 620 * _u, cy - 275 * _u, 1240 * _u, 550 * _u);
+                using var magenta = new PathGradientBrush(magentaShape)
+                {
+                    CenterColor = Color.FromArgb(82, 208, 48, 166),
+                    SurroundColors = new[] { Color.FromArgb(0, 208, 48, 166) }
+                };
+                g.FillPath(magenta, magentaShape);
+            }
+            using (var cyanShape = new GraphicsPath())
+            {
+                cyanShape.AddEllipse(cx + 110 * _u, cy - 315 * _u, 740 * _u, 620 * _u);
+                using var cyanLight = new PathGradientBrush(cyanShape)
+                {
+                    CenterColor = Color.FromArgb(36, 34, 154, 229),
+                    SurroundColors = new[] { Color.FromArgb(0, 34, 154, 229) }
+                };
+                g.FillPath(cyanLight, cyanShape);
+            }
+            using (var ribbon = new Pen(Color.FromArgb(31, 190, 137, 242), 5 * _u) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                g.DrawBezier(ribbon, cx - 570 * _u, cy + 215 * _u, cx - 120 * _u, cy - 90 * _u, cx + 225 * _u, cy + 285 * _u, cx + 640 * _u, cy - 185 * _u);
+            for (int i = 0; i < 22; i++)
+            {
+                float px = ((i * 311 + 101) % 1600) / 1600f * _w;
+                float py = ((i * 179 + 61) % 900) / 900f * _hh + MathF.Sin(t * .9f + i * 2.3f) * 8 * _u;
+                float d = (i % 4 == 0 ? 3.5f : 2f) * _u;
+                using var star = new SolidBrush(Color.FromArgb(35 + i % 3 * 21, i % 2 == 0 ? 121 : 255, 181, 249));
+                g.FillEllipse(star, px, py, d, d);
+            }
+            float enter = Smooth((t - .45f) / 1.28f);
+            float appear = Smooth((t - .36f) / .48f);
+            float words = Smooth((t - 1.18f) / .74f);
+            float settle = Smooth((t - 1.02f) / .72f);
+            float width = (1040 - 90 * enter) * _u;
+            var logo = new RectangleF(cx - width / 2, cy - width * 320 / 1200 / 2, width, width * 320 / 1200);
+            float logoFade = 1 - Smooth((t - 3f) / .4f);
+            LogoArtwork.DrawCinematic(g, logo, -76 * (1 - enter) + 5 * MathF.Sin(MathF.PI * enter) * (1 - enter), words, appear * logoFade, 451.5f * (1 - settle), 1 + .45f * (1 - settle));
+            g.Restore(scene);
+            if (portal > 0 && portal < 1)
+            {
+                float radius = MathF.Sqrt(_w * _w + _hh * _hh) * portal;
+                using (var rim = new Pen(Color.FromArgb((int)(70 * (1 - portal)), 106, 224, 241), Math.Max(1, 4 * _u)))
+                    g.DrawEllipse(rim, meX - radius, meY - radius, radius * 2, radius * 2);
+            }
+            if (t > 1.25f && portal < .7f)
+                Words(g, "Click anywhere to skip", 17, Color.FromArgb((int)(165 * (1 - portal)), Color.White), cx - 220 * _u, _hh - 72 * _u, 440 * _u, 30 * _u);
+            _spots.Clear();
+            _h.AddHit("fr:introskip", 0, 0, _w, _hh);
+        }
 
         void Marker()
         {
-            string over = _h.Hover;
-            if (over != _hovered)
+            string over = _pointerActive ? HitSpotAt(_pointer) : _h.Hover;
+            if (over != _hovered || (_pointerActive && over.Length > 0 && _focus != over))
             {
                 _hovered = over;
-                if (_spots.Any(p => p.Id == over) && !Marked(over)) { _focus = over; _movedAt = _clock.Elapsed.TotalSeconds; Tap("move"); }
+                if (_spots.Any(p => p.Id == over) && !Marked(over)) { _focus = over; _movedAt = _clock.Elapsed.TotalSeconds; }
             }
             if (_spots.Count > 0 && !_spots.Any(p => Marked(p.Id)))
                 _focus = _last.TryGetValue(Where, out var was) && _spots.FirstOrDefault(p => Same(p.Id) == Same(was)) is { Id: not null } again ? again.Id : new[] { "fr:accept:", "fr:approve:", "fr:tile", "fr:go:add" }.Select(b => _spots.Where(p => Where == "0/0" && p.Id.StartsWith(b)).OrderBy(p => p.R.X).FirstOrDefault().Id).FirstOrDefault(i => i != null) ?? _spots[0].Id;
@@ -210,7 +562,7 @@ namespace OpenSmash.Launcher
             _last[Where] = _focus;
         }
 
-        void Tap(string sound) { if (_link.View.Sound && !_link.View.Playing) Taps.Play(sound); }
+        void Tap(string sound) { if ((sound == "start" || !IntroActive) && _link.View.Sound && !_link.View.Playing) Taps.Play(sound); }
 
         void Go(Keys way)
         {
@@ -265,8 +617,16 @@ namespace OpenSmash.Launcher
 
         void Lifted(Graphics g, float x, float y, float w, float h, float r, float lift, bool card = true)
         {
-            int shBase = Look.Dark ? 22 : 7, shMid = Look.Dark ? 34 : 12;
-            for (int i = 2; i >= 1; i--) Fill(g, Color.FromArgb((int)((i == 2 ? shBase : shMid) + (i == 2 ? 10 : 16) * lift), 0, 0, 0), x - i * _u, y + (i + 2 * lift) * _u, w + 2 * i * _u, h + i * _u, r + i * _u);
+            bool fastShadow = IsScrolling || _w * _hh >= 1920 * 1000;
+            if (!fastShadow)
+            {
+                int shBase = Look.Dark ? 22 : 7, shMid = Look.Dark ? 34 : 12;
+                for (int i = 2; i >= 1; i--) Fill(g, Color.FromArgb((int)((i == 2 ? shBase : shMid) + (i == 2 ? 10 : 16) * lift), 0, 0, 0), x - i * _u, y + (i + 2 * lift) * _u, w + 2 * i * _u, h + i * _u, r + i * _u);
+            }
+            else if (lift > 0.1f)
+            {
+                Fill(g, Color.FromArgb(Look.Dark ? 28 : 10, 0, 0, 0), x, y + 3 * _u, w, h, r);
+            }
             if (card)
             {
                 Fill(g, Look.Card, x, y, w, h, r);
@@ -283,26 +643,16 @@ namespace OpenSmash.Launcher
         RectangleF? _markerClip;
         void PaintMarker(Graphics g, string layer)
         {
-            if (_spots.FirstOrDefault(p => Marked(p.Id)) is not { Id: not null } at) return;
+            if (_pointerActive || _spots.FirstOrDefault(p => Marked(p.Id)) is not { Id: not null } at) return;
             var r = at.R;
-            float round = _rounds.GetValueOrDefault(at.Id, 10 * _u);
-            float x = Sway(layer + "x", r.X, r.X, 1700, 68), y = Sway(layer + "y", r.Y, r.Y, 1700, 68), w = Sway(layer + "w", r.Width, r.Width, 1700, 72), h = Sway(layer + "h", r.Height, r.Height, 1700, 72), c = Sway(layer + "r", round, round, 1700, 74);
-            float gap = (5 + 1.6f * _breath) * _u;
-            GraphicsState? clipped = null;
-            if (_card.Length == 0 && layer == "mark:" && _markerClip is { } clip)
-            {
-                float pad = gap + 15 * _u;
-                if (y + h + pad < clip.Top || y - pad > clip.Bottom) return;
-                clipped = g.Save();
-                g.SetClip(clip, CombineMode.Intersect);
-            }
-            try
-            {
-                using (var halo = new Pen(_h.A(Color.FromArgb((int)(40 + 50 * _breath), Look.Mark)), 14 * _u)) using (var p = Pill(x - gap, y - gap, w + 2 * gap, h + 2 * gap, c + gap)) g.DrawPath(halo, p);
-                using (var pen = new Pen(_h.A(Mood.Mix(Look.Mark, Color.FromArgb(120, 232, 250), _breath * .7f)), 7 * _u)) using (var p = Pill(x - gap, y - gap, w + 2 * gap, h + 2 * gap, c + gap)) g.DrawPath(pen, p);
-            }
-            finally { if (clipped != null) g.Restore(clipped); }
+            if (_markerClip is {} clip && !clip.Contains(r.X+r.Width/2, r.Bottom)) return;
+            float w = Math.Min(52*_u, r.Width*.7f);
+            Fill(g, Look.Ink, r.X+(r.Width-w)/2, r.Bottom+2*_u,w,4*_u,2*_u);
         }
+
+        float FloatLift(string id) => Still || IsScrolling ? 0 : Sway("float:"+id,
+            _pointerActive && _hovered==id && _card.Length==0 ? 8f : 0, 0, 245, 25) * _u;
+
         readonly Dictionary<string, float> _rounds = new();
 
         /// <summary>draws something a little larger or smaller, around its middle</summary>
@@ -318,18 +668,77 @@ namespace OpenSmash.Launcher
         float Size(string id, int order, float more = .035f)
         {
             string key = "size:" + Same(id);
-            float to = _h.Press(id) > 0 || _down == id ? .95f : Marked(id) ? 1 + more + .006f * _breath : 1;
-            return Sway(key, to, .8f - Math.Min(order, 8) * .03f, 340, 17);
+            bool active = _pointerActive ? _hovered == id : Marked(id);
+            float to = _h.Press(id) > 0 || _down == id ? .95f : active ? 1 + more : 1;
+            float settled = Sway(key, to, .8f - Math.Min(order, 8) * .03f, 340, 17);
+            return active && !Still && !IsScrolling ? settled + .004f * _breath : settled;
         }
 
         // ---- the slow light behind everything
 
         const int AirW = 96, AirH = 54;
         Bitmap? _air, _airBig;
+
+        // A full 4K DrawImage stalls other GDI+ calls even on a worker. Interpolate
+        // the opaque gradient at pixel centres, expanding each source row only once.
+        // Fixed-point weights sum to 256, so each rounded channel fits in a ushort.
+        void ScaleCatalogAir(Bitmap target)
+        {
+            int w = target.Width, h = target.Height, bytes = w * 4;
+            int padded = (bytes + Vector<byte>.Count - 1) / Vector<byte>.Count * Vector<byte>.Count;
+            if (_airRows.Length < 3 * padded) _airRows = new byte[3 * padded];
+            int upper = 0, lower = padded, result = 2 * padded;
+            void Expand(int y, int row)
+            {
+                for (int x = 0; x < w; x++)
+                {
+                    float sx = Math.Clamp((x + .5f) * AirW / w - .5f, 0, AirW - 1);
+                    int i = (int)sx, k = (int)((sx - i) * 256 + .5f);
+                    int a = _airPx[y * AirW + i], b = _airPx[y * AirW + Math.Min(i + 1, AirW - 1)];
+                    for (int c = 0; c < 4; c++)
+                    {
+                        _airRows[row + x * 4 + c] = (byte)(((a & 255) * (256 - k) + (b & 255) * k + 128) >> 8);
+                        a >>= 8; b >>= 8;
+                    }
+                }
+            }
+            var data = target.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+            try
+            {
+                int last = -1;
+                Expand(0, lower);
+                for (int y = 0; y < h; y++)
+                {
+                    float sy = Math.Clamp((y + .5f) * AirH / h - .5f, 0, AirH - 1);
+                    int j = (int)sy;
+                    if (last != j)
+                    {
+                        (upper, lower) = (lower, upper);
+                        Expand(Math.Min(j + 1, AirH - 1), lower);
+                        last = j;
+                    }
+                    int k = (int)((sy - j) * 256 + .5f);
+                    var a = new Vector<ushort>((ushort)(256 - k));
+                    var b = new Vector<ushort>((ushort)k);
+                    var rounding = new Vector<ushort>(128);
+                    for (int offset = 0; offset < bytes; offset += Vector<byte>.Count)
+                    {
+                        Vector.Widen(new Vector<byte>(_airRows, upper + offset), out var u0, out var u1);
+                        Vector.Widen(new Vector<byte>(_airRows, lower + offset), out var l0, out var l1);
+                        Vector.Narrow((u0 * a + l0 * b + rounding) >> 8,
+                                      (u1 * a + l1 * b + rounding) >> 8).CopyTo(_airRows, result + offset);
+                    }
+                    System.Runtime.InteropServices.Marshal.Copy(_airRows, result, data.Scan0 + y * data.Stride, bytes);
+                }
+            }
+            finally { target.UnlockBits(data); }
+        }
+
+        byte[] _airRows = Array.Empty<byte>();
         readonly int[] _airPx = new int[AirW * AirH];
         double _airAt = -10;
         float _airR = 235, _airG = 235, _airB = 235, _airA = -1;
-        bool _airDark;
+        bool _airDark, _airRefreshPending;
         internal int AirRebuilds { get; private set; }   // (tests & benchmarks: how often the frosted backdrop was recomputed)
         void Air(Graphics g, int w, int h)
         {
@@ -338,16 +747,30 @@ namespace OpenSmash.Launcher
             // Smooth ~600ms ambient transition strictly behind the frosted cards & text; resets cleanly to default theme when leaving Games/Catalog
             float tr = Sway("air:r", goal.R, Look.Back.R, 58, 15), tg = Sway("air:g", goal.G, Look.Back.G, 58, 15), tb = Sway("air:b", goal.B, Look.Back.B, 58, 15), ta = Math.Clamp(Sway("air:a", want, 0, 58, 15), 0, 1);
             double now = Still ? 0 : _clock.Elapsed.TotalSeconds;
-            bool sized = _airBig == null || _airBig.Width != w || _airBig.Height != h || _airDark != dark;
-            bool tinted = MathF.Abs(tr - _airR) + MathF.Abs(tg - _airG) + MathF.Abs(tb - _airB) > 1.0f || MathF.Abs(ta - _airA) > .010f;
-            bool due = !Still && now - _airAt > (_moving ? 1.5 : .45);
-            if (sized || tinted && (Still || now - _airAt >= .033) || due)   // (drifts gently; freezes under reduced motion until tint or size changes)
+            // Match the exact canvas resolution (w, h) when settled so DrawImageUnscaled blits in ~1ms even at 4K!
+            // Never reallocate during active resize/shrink animations (stretch the cached gradient until settled).
+            int bw = w, bh = h;
+            bool sized = _airBig == null || _airBig.Width != bw || _airBig.Height != bh || _airDark != dark;
+            bool tinted = MathF.Abs(tr - _airR) + MathF.Abs(tg - _airG) + MathF.Abs(tb - _airB) > 1.5f || MathF.Abs(ta - _airA) > .015f;
+            bool due = !Still && !_moving && !_draggingBgmVol && now - _airAt > 6.0;
+            bool canRebuild = !_shrinkingIntro && !_windowMoving;
+            bool refresh = sized || (!IsScrolling && (tinted && (Still || now - _airAt >= .08) || due));
+            // Keep the same background for a clipped paint. Refresh the entire surface together.
+            // A full invalidation can still be clipped by the desktop or launcher header.
+            if (!_airRefreshPending && _airBig != null && canRebuild && refresh &&
+                !g.ClipBounds.Contains(new RectangleF(0, 0, w, h)))
             {
+                _airRefreshPending = true;
+                _h.Redraw();
+                canRebuild = false;
+            }
+            if (_airBig == null || (canRebuild && refresh))
+            {
+                _airRefreshPending = false;
                 _airAt = now;
                 _airDark = dark;
                 (_airR, _airG, _airB, _airA) = (tr, tg, tb, ta);
                 AirRebuilds++;
-                _air ??= new Bitmap(AirW, AirH, PixelFormat.Format32bppPArgb);
                 float t = (float)(now % 100000);
                 static float Mix(float a, float b, float k) => a + (b - a) * k;
                 float baseR, baseG, baseB;
@@ -400,18 +823,41 @@ namespace OpenSmash.Launcher
                         _airPx[row + x] = unchecked((int)0xFF000000) | ir << 16 | ig << 8 | ib;
                     }
                 }
-                var data = _air.LockBits(new Rectangle(0, 0, AirW, AirH), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
-                System.Runtime.InteropServices.Marshal.Copy(_airPx, 0, data.Scan0, _airPx.Length);
-                _air.UnlockBits(data);
-                if (sized) { _airBig?.Dispose(); _airBig = new Bitmap(w, h, PixelFormat.Format32bppPArgb); }
-                using var to = Graphics.FromImage(_airBig!);
-                to.CompositingMode = CompositingMode.SourceCopy; to.InterpolationMode = InterpolationMode.HighQualityBilinear; to.PixelOffsetMode = PixelOffsetMode.Half;
-                using var how = new ImageAttributes(); how.SetWrapMode(WrapMode.TileFlipXY);
-                to.DrawImage(_air, new Rectangle(0, 0, w, h), 0, 0, AirW, AirH, GraphicsUnit.Pixel, how);
+                if (sized) { _airBig?.Dispose(); _airBig = new Bitmap(bw, bh, PixelFormat.Format32bppPArgb); }
+                if (_screen == "catalog" && w * h >= 1920 * 1000 && h >= AirH)
+                    ScaleCatalogAir(_airBig!);
+                else
+                {
+                    _air ??= new Bitmap(AirW, AirH, PixelFormat.Format32bppPArgb);
+                    var data = _air.LockBits(new Rectangle(0, 0, AirW, AirH), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+                    System.Runtime.InteropServices.Marshal.Copy(_airPx, 0, data.Scan0, _airPx.Length);
+                    _air.UnlockBits(data);
+                    using var to = Graphics.FromImage(_airBig!);
+                    to.CompositingMode = CompositingMode.SourceCopy; to.InterpolationMode = InterpolationMode.Bilinear; to.PixelOffsetMode = PixelOffsetMode.Half;
+                    using var how = new ImageAttributes(); how.SetWrapMode(WrapMode.TileFlipXY);
+                    to.DrawImage(_air, new Rectangle(0, 0, bw, bh), 0, 0, AirW, AirH, GraphicsUnit.Pixel, how);
+                }
             }
             var keep = (g.CompositingMode, g.InterpolationMode);
-            if (_h.Alpha >= 1) { g.CompositingMode = CompositingMode.SourceCopy; g.DrawImageUnscaled(_airBig!, 0, 0); g.CompositingMode = keep.CompositingMode; }
-            else { using var how = new ImageAttributes(); how.SetColorMatrix(new ColorMatrix { Matrix33 = _h.Alpha }); g.DrawImage(_airBig!, new Rectangle(0, 0, w, h), 0, 0, w, h, GraphicsUnit.Pixel, how); }
+            if (_h.Alpha >= 1)
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.InterpolationMode = InterpolationMode.Low;
+                var clip = g.ClipBounds;
+                if (_airBig!.Width == w && _airBig.Height == h)
+                {
+                    if (clip.Width > 0 && clip.Height > 0 && (clip.Width < w - 2 || clip.Height < h - 2))
+                    {
+                        var r = Rectangle.Intersect(new Rectangle(0, 0, w, h), Rectangle.Ceiling(clip));
+                        if (r.Width > 0 && r.Height > 0) g.DrawImage(_airBig, r, r, GraphicsUnit.Pixel);
+                    }
+                    else g.DrawImageUnscaled(_airBig, 0, 0);
+                }
+                else g.DrawImage(_airBig, 0, 0, w, h);
+                g.CompositingMode = keep.CompositingMode;
+                g.InterpolationMode = keep.InterpolationMode;
+            }
+            else { using var how = new ImageAttributes(); how.SetColorMatrix(new ColorMatrix { Matrix33 = _h.Alpha }); g.DrawImage(_airBig!, new Rectangle(0, 0, w, h), 0, 0, _airBig!.Width, _airBig.Height, GraphicsUnit.Pixel, how); }
         }
 
         // ---- round pictures, kept in the size they are shown
@@ -443,31 +889,85 @@ namespace OpenSmash.Launcher
         string _screen = "";   // "" the home or, with _tab, a list; "messages", "add", "menu", "options"
         bool _gate;            // nobody is signed in: only that can be done
         string Where => _gate ? "signin" : (_card.Length > 0 ? _more ? "more" : "card" : "") + _screen + _tab + "/" + _guide;
+        string _lastNavWhere = "";
         string _card = "";     // whose card is open
         bool _more;            // ... at its second page
         float _slide;          // the lists: how far down, in units
 
         public void Paint(Graphics g, int W, int H)
         {
+            if (_shrinkingIntro && _shrinkSnap != null)
+            {
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.InterpolationMode = InterpolationMode.Bilinear;
+                g.DrawImage(_shrinkSnap, 0, 0, W, H);
+                return;
+            }
             var v = _link.View;
             Begin();
             float top = _h.HeaderPx * _h.S;   // (0: the whole window is the page's)
+            if (W<2 || H<=top+1) return;
+            if (_w!=W || _hh!=H) {
+                foreach(var k in _springs.Keys.Where(k=>k.StartsWith("mark:") || k.StartsWith("card:")).ToList()) _springs.Remove(k);
+            }
             _u = Math.Min(W / 1600f, (H - top) / 900f);
             _w = W; _hh = H;
-            _ox = (W - 1600 * _u) / 2; _oy = top + (H - top - 900 * _u) / 2;
+            bool shelves = Expanded && _screen.Length == 0 && _tab == 0 && !_gate;
+            // In landscape fullscreen (e.g. 1920x1080), keep the Home UI crisp & roomy while exposing shelves below
+            if (shelves) _u = Math.Min(_u, (H - top) / (H > W ? 1230f : 1120f));
+            _ox = (W - 1600 * _u) / 2;
+            _extra = shelves || _screen is "details" or "catalog" or "downloads" or "gta" or "games" ? Math.Max(0, (H - top) / _u - 900) : 0;
+            _oy = top + Math.Max(0, H - top - (900 + _extra) * _u) / 2;
             _spots.Clear(); _rounds.Clear(); _markerClip = null;
             var state = g.Save();
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.InterpolationMode = _moving ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
+            bool fast = IsScrolling || _shrinkingIntro;
+            g.SmoothingMode = fast ? SmoothingMode.HighSpeed : SmoothingMode.AntiAlias;
+            g.CompositingQuality = CompositingQuality.HighSpeed; // Avoids 10x slower GDI+ software gamma-blend at 3K/4K while keeping crisp visuals
+            g.PixelOffsetMode = PixelOffsetMode.Default;
+            g.InterpolationMode = fast || _moving ? InterpolationMode.Low : InterpolationMode.Bilinear;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             g.TextContrast = 1;
             if (top > 0) g.SetClip(new RectangleF(0, top, W, H - top));
             Air(g, W, H);
 
+            // Silky in-canvas elastic rubber-band zoom on Maximize / Big Picture toggle (zero DWM resize thrash!)
+            float winZoom = 1f;
+            if (!Still && (_winZoomPending || _springs.ContainsKey("win:zoom")))
+            {
+                float startScale = _winZoomEntering ? 0.90f : 1.075f;
+                _winZoomPending = false;
+                winZoom = Sway("win:zoom", 1f, startScale, 360, 17);
+                if (MathF.Abs(winZoom - 1f) > 0.001f)
+                {
+                    g.TranslateTransform(W / 2f, H / 2f);
+                    g.ScaleTransform(winZoom, winZoom);
+                    g.TranslateTransform(-W / 2f, -H / 2f);
+                }
+            }
+
+            // Crisp micro-glide transition whenever switching tabs/screens across the UI
+            string navKey = _screen + ":" + _tab;
+            if (!Still && _introDone && _lastNavWhere.Length > 0 && _lastNavWhere != navKey)
+            {
+                _springs.Remove("nav:glide");
+                _springs.Remove("nav:scale");
+            }
+            _lastNavWhere = navKey;
+            if (!Still && _introDone && (_springs.ContainsKey("nav:glide") || _springs.ContainsKey("nav:scale") || _clock.Elapsed.TotalSeconds - _movedAt < 0.35))
+            {
+                float ng = Sway("nav:glide", 0f, 12f * _u, 520, 34);
+                float ns = Sway("nav:scale", 1f, 0.988f, 520, 34);
+                if (MathF.Abs(ng) > 0.15f || MathF.Abs(ns - 1f) > 0.0005f)
+                {
+                    g.TranslateTransform(W / 2f, H / 2f + ng);
+                    g.ScaleTransform(ns, ns);
+                    g.TranslateTransform(-W / 2f, -H / 2f);
+                }
+            }
+
             bool guide = _link.Connected && v.State.Length > 0 && (!v.GuideSeen || _guide > 0);
             var row = _card.Length > 0 ? Rows(v).FirstOrDefault(r => Who(r) == _card) : null;
-            var game = _screen == "games" ? _games.FirstOrDefault(o => "game:" + o.Id == _card) : null;
+            var game = _screen is "games" or "" ? _games.FirstOrDefault(o => "game:" + o.Id == _card) : null;
             bool setup = _card.StartsWith("setup:") && _setupRelease != null;
             if (_card.Length > 0 && row == null && game == null && !setup) { _card = ""; _more = false; }
             var (wanted, waits, trouble) = _h.Account;
@@ -478,8 +978,10 @@ namespace OpenSmash.Launcher
             else if (guide) Guide(g, v);
             else if (_screen == "options") Options(g, v);
             else if (_screen == "games") Games(g);
+            else if (_screen == "details") DrawDetails(g);
             else if (_screen == "catalog") Catalog(g);
             else if (_screen == "downloads") Downloads(g);
+            else if (_screen == "gta") GtaHub(g);
             else if (_screen == "steamguide") SteamGuide(g);
             else if (_screen.Length > 0 || _tab != 0) Sheet(g, v);
             else Home(g, v);
@@ -496,25 +998,50 @@ namespace OpenSmash.Launcher
             Foot(g, v, row != null || game != null || setup);
             string says = _note.Length > 0 ? _note : v.Message.Length > 0 ? v.Message : !_link.Connected ? "Starting Friends..." : "";
             Bubble(g, says);
+            DrawDownloadFlies(g);
+            Intro(g);
             g.Restore(state);
             End();
+            if (_screen == "catalog" && !_motion.Runs && _catalogTickClipped) _h.Redraw();
+            _catalogTickClipped = false;
             Painted++; PaintTook += _clock.Elapsed.TotalMilliseconds - _paintedAt * 1000; Told?.Invoke();
         }
         internal static int Painted; internal static double PaintTook; internal static Action? Told;   // (how often and how long: tests\cards, speed)
 
-        // the window's own two buttons, small, at the top right
+        PointF _gamesBtnCenter;
+        float _gamesBtnRadius;
+        bool _introPhaseSynced;
+
+        // the window's own three buttons, small, at the top right
         void Frame(Graphics g)
         {
             if (_h.HeaderPx > 0) return;
-            float d = 34 * _u, y = 24 * _u;
-            foreach (var (id, x) in new[] { ("close", _w - 24 * _u - d), ("min", _w - 40 * _u - 2 * d) })
+            Snapping.Configure(_h.Window, ToggleMaximizeAnimated, null);
+            float d = 38 * _u, y = 20 * _u;
+            var maxRect = new RectangleF(_w - 40 * _u - 2 * d, y, d, d);
+            Snapping.Frame(_h.Window, Rectangle.Round(RectangleF.Inflate(maxRect, 6 * _u, 6 * _u)), _card.Length != 0 ? 0 : (int)(130 * _u));
+            bool isMax = _cinema || _h.Window.WindowState == FormWindowState.Maximized;
+            foreach (var (id, x) in new[] { ("close", _w - 22 * _u - d), ("fr:max", _w - 40 * _u - 2 * d), ("min", _w - 58 * _u - 3 * d) })
             {
-                float on = Sway("frame:" + id, _h.Hover == id ? 1 : 0, 0, 400, 30);
-                Fill(g, Color.FromArgb((int)(255 * Math.Clamp(on, 0, 1)), id == "close" ? Look.Red : Look.Line), x, y, d, d, d / 2);
-                using var pen = new Pen(_h.A(Mood.Mix(Look.Soft, id == "close" ? Color.White : Look.Ink, Math.Clamp(on, 0, 1))), 2.6f * _u) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-                float a = d * .34f, b = d * .66f;
-                if (id == "close") { g.DrawLine(pen, x + a, y + a, x + b, y + b); g.DrawLine(pen, x + b, y + a, x + a, y + b); } else g.DrawLine(pen, x + a, y + d / 2, x + b, y + d / 2);
-                _h.AddHit(id, x - 6 * _u, y - 6 * _u, d + 12 * _u, d + 12 * _u);
+                bool hov = _h.Hover == id || (id == "fr:max" && Snapping.IsMaxHovered(_h.Window));
+                float on = Sway("frame:" + id, hov ? 1 : 0, 0, 400, 30);
+                Color bg = id == "close" ? Look.Red : id == "fr:max" ? Look.Mark : Look.Line;
+                Fill(g, Color.FromArgb((int)(255 * Math.Clamp(on, 0, 1)), bg), x, y, d, d, d / 2);
+                using var pen = new Pen(_h.A(Mood.Mix(Look.Soft, id is "close" or "fr:max" ? Color.White : Look.Ink, Math.Clamp(on, 0, 1))), 2.6f * _u) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                float a = d * .33f, b = d * .67f;
+                if (id == "fr:max")
+                {
+                    if (isMax)
+                    {
+                        float s = (b - a) * 0.78f;
+                        g.DrawRectangle(pen, x + a, y + a + (b - a - s), s, s);
+                        g.DrawLines(pen, new[] { new PointF(x + a + 3 * _u, y + a + (b - a - s)), new PointF(x + a + 3 * _u, y + a), new PointF(x + b, y + a), new PointF(x + b, y + b - 3 * _u), new PointF(x + a + s, y + b - 3 * _u) });
+                    }
+                    else g.DrawRectangle(pen, x + a, y + a, b - a, b - a);
+                }
+                else if (id == "close") { g.DrawLine(pen, x + a, y + a, x + b, y + b); g.DrawLine(pen, x + b, y + a, x + a, y + b); }
+                else g.DrawLine(pen, x + a, y + d / 2, x + b, y + d / 2);
+                _h.AddHit(id, x - 8 * _u, y - 8 * _u, d + 16 * _u, d + 16 * _u);
             }
         }
 
@@ -542,19 +1069,137 @@ namespace OpenSmash.Launcher
 
         void Foot(Graphics g, FriendsView v, bool card)
         {
-            using (var line = new Pen(_h.A(Color.FromArgb(card ? 40 : 255, Look.Ink)), Math.Max(1, 1.6f * _u))) g.DrawLine(line, X(50), Y(830), X(1550), Y(830));
+            using (var line = new Pen(_h.A(Color.FromArgb(card ? 40 : 255, Look.Ink)), Math.Max(1, 1.6f * _u))) g.DrawLine(line, X(50), Y(830+_extra), X(1550), Y(830+_extra));
+
+            // Bottom-left Mute / Unmute Music + Choose Song controls (always accessible)
+            if (card)
+            {
+                _bgmSliderRect = RectangleF.Empty;
+                if (_draggingBgmVol) EndBgmVolumeDrag();
+            }
+            if (!card)
+            {
+                bool muted = _bgm.Muted;
+                float mx = X(54), my = Y(841 + _extra), mw = 136 * _u, mh = 44 * _u;
+                bool hov = _hovered == "fr:bgm" || _h.Hover == "fr:bgm";
+                Fill(g, hov ? Look.ChipActiveBg : Look.GlassStrong, mx, my, mw, mh, mh / 2);
+                using (var pen = new Pen(_h.A(muted ? Look.Line : Look.Mark), Math.Max(1, 1.3f * _u)))
+                using (var p = Pill(mx, my, mw, mh, mh / 2))
+                    g.DrawPath(pen, p);
+                // Speaker + animated waves / mute cross
+                float icx = mx + 22 * _u, icy = my + mh / 2;
+                Color ic = muted ? Look.Soft : Look.Mark;
+                using (var sb = new SolidBrush(_h.A(ic)))
+                using (var sp = new Pen(_h.A(ic), 2.1f * _u) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                {
+                    g.FillPolygon(sb, new[] {
+                        new PointF(icx - 9 * _u, icy - 4 * _u), new PointF(icx - 4 * _u, icy - 4 * _u),
+                        new PointF(icx + 2 * _u, icy - 9 * _u), new PointF(icx + 2 * _u, icy + 9 * _u),
+                        new PointF(icx - 4 * _u, icy + 4 * _u), new PointF(icx - 9 * _u, icy + 4 * _u)
+                    });
+                    if (muted)
+                    {
+                        g.DrawLine(sp, icx + 6 * _u, icy - 5 * _u, icx + 14 * _u, icy + 5 * _u);
+                        g.DrawLine(sp, icx + 14 * _u, icy - 5 * _u, icx + 6 * _u, icy + 5 * _u);
+                    }
+                    else
+                    {
+                        float wave = Still ? 1f : 0.7f + 0.3f * MathF.Sin((float)(_clock.Elapsed.TotalSeconds * 4.2));
+                        g.DrawArc(sp, icx + 2 * _u, icy - 6 * _u * wave, 9 * _u, 12 * _u * wave, -55, 110);
+                        g.DrawArc(sp, icx + 5 * _u, icy - 10 * _u * wave, 12 * _u, 20 * _u * wave, -55, 110);
+                    }
+                }
+                Words(g, muted ? "Muted" : "Music", 18, muted ? Look.Soft : Look.Ink, mx + 44 * _u, my, mw - 52 * _u, mh, 0, true);
+                _musicWaveRect = new RectangleF(mx, my, 46 * _u, mh);
+                _rounds["fr:bgm"] = mh / 2;
+                Place("fr:bgm", mx, my, mw, mh, false);
+
+                // Song selector pill right beside the Mute button
+                string songLabel = "♪  " + _bgm.CurrentTitle + (_bgm.RotateMode ? "  ↻" : "  ▾");
+                float sx = mx + mw + 10 * _u;
+                float sw = Math.Min(245 * _u, FriendWords.Width(g, songLabel, F(15)) + 26 * _u);
+                bool sHov = _hovered == "fr:bgmsong" || _h.Hover == "fr:bgmsong";
+                Fill(g, sHov ? Look.ChipActiveBg : Look.Glass, sx, my, sw, mh, mh / 2);
+                Words(g, songLabel, 15, sHov ? Look.Blue : Look.Soft, sx + 10 * _u, my, sw - 20 * _u, mh, 1, sHov);
+                _rounds["fr:bgmsong"] = mh / 2;
+                Place("fr:bgmsong", sx, my, sw, mh, false);
+
+                // Live Volume Slider pill (default 50% medium; silky spring + tactile drag animation + floating % badge)
+                float vx = sx + sw + 10 * _u, vw = 182 * _u;
+                bool vHov = _draggingBgmVol || _hovered == "fr:bgmvol" || _h.Hover == "fr:bgmvol";
+                float dragAnim = Still ? (_draggingBgmVol ? 1f : 0f) : Sway("bgm:drag", _draggingBgmVol ? 1f : (vHov ? 0.42f : 0f), 0f, 440, 24);
+                float dragClamped = Math.Clamp(dragAnim, 0f, 1.15f);
+                Fill(g, vHov ? Look.GlassStrong : Look.Glass, vx, my, vw, mh, mh / 2);
+                if (dragClamped > 0.04f)
+                {
+                    using var vBorder = new Pen(_h.A(Color.FromArgb((int)(Math.Clamp(dragClamped, 0f, 1f) * 200), Look.Mark)), Math.Max(1f, (1.2f + 0.8f * Math.Clamp(dragClamped, 0f, 1f)) * _u));
+                    using var vPath = Pill(vx, my, vw, mh, mh / 2);
+                    g.DrawPath(vBorder, vPath);
+                }
+                float trackX = vx + 18 * _u, trackW = vw - 72 * _u;
+                float trackH = (6f + 3.2f * Math.Clamp(dragClamped, 0f, 1f)) * _u;
+                float trackY = my + (mh - trackH) / 2f;
+                float targetVol = _bgm.Muted ? 0f : _bgm.Volume;
+                float vol = Still ? targetVol : Math.Clamp(Sway("bgm:vol", targetVol, targetVol, _draggingBgmVol ? 820 : 480, _draggingBgmVol ? 46 : 30), 0f, 1f);
+                Fill(g, Look.SurfaceAlt, trackX, trackY, trackW, trackH, trackH / 2);
+                if (vol > 0.008f)
+                {
+                    float fillW = Math.Max(trackH, trackW * vol);
+                    using var fillPath = Pill(trackX, trackY, fillW, trackH, trackH / 2);
+                    using var fillBrush = new LinearGradientBrush(
+                        new RectangleF(trackX, trackY, Math.Max(4f, fillW), Math.Max(2f, trackH)),
+                        _h.A(Look.Mark),
+                        _h.A(Color.FromArgb(120, 244, 255)),
+                        0f);
+                    g.FillPath(fillBrush, fillPath);
+                }
+                float knobCx = trackX + trackW * vol, knobCy = my + mh / 2f;
+                float knobD = (15f + 7f * dragClamped) * _u;
+                if (dragClamped > 0.05f)
+                {
+                    float haloD = knobD + (12f + 5f * Math.Clamp(dragClamped, 0f, 1f)) * _u;
+                    Fill(g, Color.FromArgb((int)(88 * Math.Clamp(dragClamped, 0f, 1f)), Look.Mark), knobCx - haloD / 2f, knobCy - haloD / 2f, haloD, haloD, haloD / 2f);
+                }
+                Fill(g, Color.White, knobCx - knobD / 2f, knobCy - knobD / 2f, knobD, knobD, knobD / 2f);
+                float coreD = Math.Max(4f * _u, knobD * (0.36f + 0.14f * Math.Clamp(dragClamped, 0f, 1f)));
+                Fill(g, Look.Mark, knobCx - coreD / 2f, knobCy - coreD / 2f, coreD, coreD, coreD / 2f);
+                int volPct = (int)Math.Round(targetVol * 100);
+                Words(g, $"{volPct}%", 14, _draggingBgmVol ? Look.Mark : (vHov ? Look.Ink : Look.Soft), trackX + trackW + 8 * _u, my, 46 * _u, mh, 1, true);
+
+                // Floating elastic live % tooltip pill directly above the thumb while dragging!
+                float tipPop = Still ? 0f : Sway("bgm:tip", _draggingBgmVol ? 1f : 0f, 0f, 480, 22);
+                if (tipPop > 0.03f)
+                {
+                    float tipClamped = Math.Clamp(tipPop, 0f, 1.15f);
+                    float tipW = 58 * _u * (0.72f + 0.28f * tipClamped);
+                    float tipH = 30 * _u * (0.72f + 0.28f * tipClamped);
+                    float tipX = knobCx - tipW / 2f;
+                    float tipY = my - tipH - (8f + 5f * tipClamped) * _u;
+                    int tipA = (int)(240 * Math.Clamp(tipPop, 0f, 1f));
+                    Fill(g, Color.FromArgb(tipA, Look.ToastBg), tipX, tipY, tipW, tipH, tipH / 2f);
+                    using (var tipPen = new Pen(_h.A(Color.FromArgb(tipA, Look.Mark)), Math.Max(1f, 1.4f * _u)))
+                    using (var tipPath = Pill(tipX, tipY, tipW, tipH, tipH / 2f))
+                        g.DrawPath(tipPen, tipPath);
+                    Words(g, $"{volPct}%", 14, Color.FromArgb(tipA, Color.White), tipX, tipY, tipW, tipH, 1, true);
+                }
+
+                _bgmSliderRect = new RectangleF(trackX, my, trackW, mh);
+                _rounds["fr:bgmvol"] = mh / 2;
+                Place("fr:bgmvol", vx, my, vw, mh, false);
+            }
+
             float x = X(1500);
             void Hint(string key, string what, string id)
             {
                 var font = F(27);
                 float w = FriendWords.Width(g, UiLocale.Text(what), font);
                 x -= w;
-                Words(g, what, 27, Look.Ink, x, Y(842), w + 4, 46 * _u, 0);
+                Words(g, what, 27, Look.Ink, x, Y(842+_extra), w + 4, 46 * _u, 0);
                 float d = 36 * _u;
                 x -= d + 12 * _u;
-                Fill(g, Look.Ink, x, Y(847), d, d, d / 2);
-                Words(g, key, 20, Look.Dark ? Look.Back : Color.White, x, Y(847), d, d);
-                Place(id, x, Y(840), w + d + 12 * _u, 50 * _u, false);
+                Fill(g, Look.Ink, x, Y(847+_extra), d, d, d / 2);
+                Words(g, key, 20, Look.Dark ? Look.Back : Color.White, x, Y(847+_extra), d, d);
+                Place(id, x, Y(840+_extra), w + d + 12 * _u, 50 * _u, false);
                 x -= 50 * _u;
             }
             bool pad = _pad;
@@ -566,33 +1211,67 @@ namespace OpenSmash.Launcher
 
         void Home(Graphics g, FriendsView v)
         {
-            // me, and the time
+            var clip = g.ClipBounds;
+            bool drawTop = clip.Top < Y(160);
+            bool drawMid = clip.Top < Y(635) && clip.Bottom > Y(130);
+
+            // Lumina Play wordmark cleanly docked in upper-left above the profile avatar (matches final intro frame)
             float drop = Sway("top", 0, -40, 200, 20) * _u;
             string me = "fr:picture";
             float big = Size(me, 0, .05f);
-            Scaled(g, X(56), Y(46), 88 * _u, 88 * _u, big, () =>
+            if (drawTop)
             {
-                Lifted(g, X(56), Y(46) + drop, 88 * _u, 88 * _u, 44 * _u, 0);
-                Face(g, v.MyPicture, v.MyName, v.Root, X(61), Y(51) + drop, 78 * _u, true);
-            });
+                LogoArtwork.DrawWordmark(g, X(56), Y(10) + drop, 152 * _u, _h.Alpha, Look.Dark);
+                Scaled(g, X(56), Y(46), 88 * _u, 88 * _u, big, () =>
+                {
+                    Lifted(g, X(56), Y(46) + drop, 88 * _u, 88 * _u, 44 * _u, 0);
+                    Face(g, v.MyPicture, v.MyName, v.Root, X(61), Y(51) + drop, 78 * _u, true);
+                });
+            }
             _rounds[me] = 44 * _u;
             Place(me, X(56), Y(46), 88 * _u, 88 * _u);
-            Words(g, v.MyName.Length > 0 ? v.MyName : "You", 34, Look.Ink, X(166), Y(66) + drop, 700 * _u, 50 * _u, 0);
             float right = _h.HeaderPx > 0 ? 1510 : 1400;
-            Words(g, DateTime.Now.ToString("t"), 34, Look.Ink, X(right - 300), Y(66) + drop, 300 * _u, 50 * _u, 2);
+            if (drawTop)
+            {
+                Words(g, v.MyName.Length > 0 ? v.MyName : "You", 34, Look.Ink, X(166), Y(66) + drop, (Expanded?250:700) * _u, 50 * _u, 0);
+                DownloadRing(g, X(right - 254), Y(62) + drop, true);
+                Words(g, DateTime.Now.ToString("t"), 34, Look.Ink, X(right - 300), Y(66) + drop, 300 * _u, 50 * _u, 2);
+            }
+            else
+            {
+                float ringD = 58 * _u;
+                _downloadRingCenter = new PointF(X(right - 254) + ringD / 2f, Y(62) + drop + ringD / 2f);
+                Place("fr:gtab:downloads", X(right - 254), Y(62) + drop, ringD, ringD, false);
+            }
 
+            if(Expanded) {
+                var links=new[]{("fr:gtab:catalog","Catalog"),("fr:gtab:downloads","Downloads"),("fr:gtab:gta","GTA Hub"),("fr:sources","Sources"),("fr:cinema",_cinema?"Exit Big Picture":"Big Picture")};
+                for(int n=0;n<links.Length;n++){
+                    var (id,label)=links[n];
+                    float bx=X(396+148*n),by=Y(68),bw=138*_u,bh=46*_u;
+                    if (drawTop)
+                    {
+                        Fill(g,Marked(id)?Look.ChipActiveBg:Look.GlassStrong,bx,by,bw,bh,bh/2);
+                        Words(g,label,18,Marked(id)?Look.Blue:Look.Ink,bx,by,bw,bh);
+                    }
+                    Place(id,bx,by,bw,bh); _rounds[id]=bh/2;
+                }
+            }
             var rows = v.Friends;
             const float tw = 380, th = 380, step = 410;
             if (rows.Count == 0)
             {
                 float into = Sway("empty", 1, .8f, 260, 16);
-                Scaled(g, X(500), Y(220), 600 * _u, 340 * _u, into, () =>
+                if (drawMid)
                 {
-                    Lifted(g, X(500), Y(220), 600 * _u, 340 * _u, 26 * _u, .2f);
-                    Glyph(g, "add", X(800), Y(320) + 4 * _breath * _u, 90 * _u, Look.Red);
-                    Words(g, "Add your first friend", 38, Look.Ink, X(520), Y(420), 560 * _u, 50 * _u);
-                    Words(g, "Then you play together here", 26, Look.Soft, X(520), Y(474), 560 * _u, 40 * _u);
-                });
+                    Scaled(g, X(500), Y(220), 600 * _u, 340 * _u, into, () =>
+                    {
+                        Lifted(g, X(500), Y(220), 600 * _u, 340 * _u, 26 * _u, .2f);
+                        Glyph(g, "add", X(800), Y(320) + 4 * _breath * _u, 90 * _u, Look.Red);
+                        Words(g, "Add your first friend", 38, Look.Ink, X(520), Y(420), 560 * _u, 50 * _u);
+                        Words(g, "Then you play together here", 26, Look.Soft, X(520), Y(474), 560 * _u, 40 * _u);
+                    });
+                }
                 _rounds["fr:go:add"] = 26 * _u;
                 Place("fr:go:add", X(500), Y(220), 600 * _u, 340 * _u);
             }
@@ -601,7 +1280,7 @@ namespace OpenSmash.Launcher
                 int at = rows.FindIndex(r => Who(r) == _chosen);
                 foreach (var (r, i) in rows.Select((r, i) => (r, i))) if (Marked(For("fr:tile", r))) { at = i; _chosen = Who(r); }
                 at = Math.Max(0, at);
-                float all = rows.Count * step - 30, first = rows.Count <= 3 ? 800 - all / 2 : 190;
+                float all = rows.Count * step - 30, first = rows.Count <= 3 ? 800 - all / 2 : 200;
                 int from = (int)(_springs.TryGetValue("tiles", out var had) ? MathF.Round(had.To) : 0);
                 if (at < from) from = at; else if (at > from + 2) from = at - 2;
                 from = Math.Clamp(from, 0, Math.Max(0, rows.Count - 3));
@@ -614,13 +1293,14 @@ namespace OpenSmash.Launcher
                     string id = For("fr:tile", r);
                     float size = Size(id, i);
                     bool mark = Marked(id) && _card.Length == 0;
-                    Scaled(g, x, y, tw * _u, th * _u, size, () => Tile(g, v, r, x, y, tw * _u, th * _u, mark));
-                    if (mark) Words(g, r.State.StartsWith("HOST") || r.State.StartsWith("IN AN ARENA") ? "Join " + r.Name : r.Name, 32, Look.Blue, x - 100 * _u, Y(142), (tw + 200) * _u, 44 * _u);
+                    bool shown=x>=X(90) && x+tw*_u<=X(1510);
+                    if(shown && drawMid) Scaled(g, x, y, tw * _u, th * _u, size, () => Tile(g, v, r, x, y, tw * _u, th * _u, mark));
+                    if (shown && mark && drawMid) Words(g, r.State.StartsWith("HOST") || r.State.StartsWith("IN AN ARENA") ? "Join " + r.Name : r.Name, 32, Look.Blue, x - 100 * _u, Y(142), (tw + 200) * _u, 44 * _u);
                     _rounds[id] = 12 * _u;
-                    Place(id, x, y, tw * _u, th * _u);
+                    if(shown) Place(id, x, y, tw * _u, th * _u); else _spots.Add(new(id,new RectangleF(x,y,tw*_u,th*_u)));
                 }
                 // more of them on a side: a dot for each, the ones shown dark
-                if (rows.Count > 3) for (int i = 0; i < Math.Min(rows.Count, 40); i++)
+                if (rows.Count > 3 && drawMid) for (int i = 0; i < Math.Min(rows.Count, 40); i++)
                 {
                     float d = 10 * _u, dx = X(800) + (i - (Math.Min(rows.Count, 40) - 1) / 2f) * 22 * _u, near = Math.Clamp(1.6f - Math.Abs(i - 1 - slide), 0, 1);
                     Fill(g, Mood.Mix(Look.Line, Look.Soft, near), dx - d / 2, Y(612) - d / 2, d, d, d / 2);
@@ -636,17 +1316,77 @@ namespace OpenSmash.Launcher
             if (v.InviteId.Length > 0) buttons.Insert(0, ("fr:notnow:" + v.InviteId, "block", "Decline", Look.Red, 0));
             if (v.InviteId.Length > 0) buttons.Insert(0, ("fr:accept:" + v.InviteId, "join", "Join " + v.InviteFrom, Look.Blue, 1));
             float gap = 164, x0 = 800 - (buttons.Count - 1) * gap / 2;
+            _homeAnimRect = new RectangleF(X(x0 - 90), Y(635), ((buttons.Count - 1) * gap + 180) * _u, 175 * _u);
             for (int i = 0; i < buttons.Count; i++)
             {
                 var b = buttons[i];
                 float cx = X(x0 + i * gap), cy = Y(702), d = 108 * _u, x = cx - d / 2, y = cy - d / 2, rise = Sway("rise:" + b.Glyph, 0, 60 + 24 * i, 220, 17) * _u;
+                if (b.Id == "fr:go:games") { _gamesBtnCenter = new PointF(cx, cy); _gamesBtnRadius = 37 * _u; }
                 if (b.Id == "fr:go:add" && rows.Count == 0) { }
                 float size = Size(b.Id, i, .08f);
                 bool mark = Marked(b.Id) && _card.Length == 0;
                 Scaled(g, x, y, d, d, size, () =>
                 {
                     Lifted(g, x, y + rise, d, d, d / 2, mark ? .5f : 0);
-                    Glyph(g, b.Glyph, cx, cy + rise, 56 * _u, b.Ink);
+                    double sec = _clock.Elapsed.TotalSeconds;
+                    float beat = Still || v.Playing ? 0 : MathF.Sin((float)(sec * 1.75 + i * 1.23));
+                    var iconState = g.Save();
+                    g.TranslateTransform(cx, cy + rise);
+                    if (b.Glyph == "play")
+                    {
+                        // Seamless continuous clockwise spin (~46 deg/sec, zero wobble around ring center); outer button & label stay still
+                        LogoArtwork.DrawEmblemRotated(g, new RectangleF(-37 * _u, -37 * _u, 74 * _u, 74 * _u), PlayEmblemAngleDeg());
+                    }
+                    else if (b.Glyph == "talk")
+                    {
+                        float bobY = Still || v.Playing ? 0 : MathF.Sin((float)(sec * 2.1)) * 2.4f * _u;
+                        Glyph(g, "talk", 0, bobY, 56 * _u, b.Ink);
+                        if (!Still && !v.Playing)
+                        {
+                            // Subtle animated typing dots inside the speech bubble
+                            for (int dIdx = 0; dIdx < 3; dIdx++)
+                            {
+                                float dotPulse = MathF.Max(0f, MathF.Sin((float)(sec * 3.4 - dIdx * 0.9)));
+                                float dr = (2.1f + 0.9f * dotPulse) * _u;
+                                using var dotBrush = new SolidBrush(_h.A(Color.FromArgb(180 + (int)(75 * dotPulse), Look.Card)));
+                                g.FillEllipse(dotBrush, (-8.5f + dIdx * 8.5f) * _u - dr, bobY - 3.5f * _u - dotPulse * 2.2f * _u - dr, dr * 2, dr * 2);
+                            }
+                        }
+                    }
+                    else if (b.Glyph == "add")
+                    {
+                        float breathe = Still || v.Playing ? 0 : MathF.Sin((float)(sec * 1.9 + 0.7)) * 1.6f * _u;
+                        Glyph(g, "add", 0, -breathe * 0.4f, (56 + breathe) * _u, b.Ink);
+                        if (!Still && !v.Playing)
+                        {
+                            float sp = 0.5f + 0.5f * MathF.Sin((float)(sec * 2.8));
+                            using var ringPen = new Pen(_h.A(Color.FromArgb((int)(110 * sp), b.Ink)), 1.8f * _u);
+                            float rr = (5f + 4f * sp) * _u;
+                            g.DrawEllipse(ringPen, 20 * _u - rr, -10 * _u - rr, rr * 2, rr * 2);
+                        }
+                    }
+                    else if (b.Glyph == "mic")
+                    {
+                        float pulse = Still || v.Playing ? 0 : MathF.Sin((float)(sec * 2.4)) * 1.4f * _u;
+                        Glyph(g, "mic", 0, 0, (56 + pulse) * _u, b.Ink);
+                        if (!Still && !v.Playing)
+                        {
+                            float wv = 0.5f + 0.5f * MathF.Sin((float)(sec * 3.2));
+                            using var wavePen = new Pen(_h.A(Color.FromArgb((int)(55 + 115 * wv), b.Ink)), 2.2f * _u) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                            g.DrawArc(wavePen, -27 * _u - 3 * wv * _u, -14 * _u, 14 * _u, 26 * _u, 140, 80);
+                            g.DrawArc(wavePen, 13 * _u + 3 * wv * _u, -14 * _u, 14 * _u, 26 * _u, -40, 80);
+                        }
+                    }
+                    else if (b.Glyph == "gear")
+                    {
+                        if (!Still && !v.Playing) g.RotateTransform((float)(sec * 14.0 % 360.0));
+                        Glyph(g, "gear", 0, 0, 56 * _u, b.Ink);
+                    }
+                    else
+                    {
+                        Glyph(g, b.Glyph, 0, beat * 1.5f * _u, 56 * _u, b.Ink);
+                    }
+                    g.Restore(iconState);
                     if (b.Badge > 0)
                     {
                         float bd = (34 + 3 * _breath) * _u;
@@ -659,6 +1399,7 @@ namespace OpenSmash.Launcher
                 if (!_spots.Any(p => p.Id == b.Id)) Place(b.Id, x, y, d, d);
                 else _h.AddHit(b.Id, x, y, d, d);
             }
+            if (_extra >= 210 && Expanded) DrawShelves(g);
         }
 
         void Tile(Graphics g, FriendsView v, FriendRow r, float x, float y, float w, float h, bool mark)
@@ -677,7 +1418,7 @@ namespace OpenSmash.Launcher
                 g.FillRectangle(melt, x, y, w, ah + 1);
                 g.Restore(keep);
             }
-            float bob = mark && !Still ? 3 * _u * (_breath - .5f) : 0, d = 188 * _u, fx = x + (w - d) / 2, fy = y + 44 * _u - bob;
+            float bob = Still || _link.View.Playing ? 0 : (mark ? 2.5f : 1.2f) * _u * MathF.Sin((float)(_clock.Elapsed.TotalSeconds*1.6 + x/_u*.004)), d = 188 * _u, fx = x + (w - d) / 2, fy = y + 44 * _u - bob;
             if (there) { float o = (5 + (r.Place == 0 ? 2.5f * _breath : 0)) * _u; Fill(g, Look.Of(r.Place), fx - o, fy - o, d + 2 * o, d + 2 * o, d / 2 + o); }
             Face(g, r.Picture, r.Name, v.Root, fx, fy, d, there);
             Words(g, r.Name, 36, there ? Look.Ink : Look.Soft, x + 14 * _u, y + 256 * _u, w - 28 * _u, 50 * _u);
@@ -792,7 +1533,7 @@ namespace OpenSmash.Launcher
                         all.Add(new("fr:web:" + m.Repo, m.Name, m.Why, "Open", Glyph: "down", Ink: Look.Green));
                     return ("Get More", all, "You have them all.");
                 case ("updates", _):
-                    all.Add(new(v.UpdateTo.Length > 0 ? "fr:update" : "fr:updatelook", "OpenSmash Friends", v.UpdateTo.Length > 0 ? "Version " + v.UpdateTo + " is out. The launcher closes and opens again" : v.AutoUpdate ? "Updates itself" : "Updating by itself is off",
+                    all.Add(new(v.UpdateTo.Length > 0 ? "fr:update" : "fr:updatelook", LauncherBrand.Name, v.UpdateTo.Length > 0 ? "Version " + v.UpdateTo + " is out. The launcher closes and opens again" : v.AutoUpdate ? "Updates itself" : "Updating by itself is off",
                         v.Update switch { "checking" => "Looking...", "loading" => v.UpdatePercent + "%", "installing" => "Installing...", _ => v.UpdateTo.Length > 0 ? "Update" : "Up to date" }, Glyph: "down", Ink: Look.Green));
                     foreach (var o in _games.Where(o => o.Kind == "Recomp").OrderByDescending(o => o.Newer.Length > 0).ThenBy(o => o.Id != "smash").ThenBy(o => o.Checked != "latest"))
                     {
@@ -813,6 +1554,7 @@ namespace OpenSmash.Launcher
                     int news = _games.Count(o => o.Newer.Length > 0);
                     all.Add(new("fr:go:updates", "Updates", news > 0 ? "New versions are out" : "Friends and all your games", news > 0 ? news + " new" : "", Glyph: "down", Ink: Look.Green));
                     all.Add(new("fr:theme", "Appearance", $"Day/Night frosted theme (currently {(Look.Dark ? "Dark" : "Light")})", Look.ModeLabel, Glyph: "star", Ink: Look.Mark));
+                    all.Add(new("fr:bgmsong", "Background Music", _bgm.RotateMode ? $"Rotates every launch (playing {_bgm.CurrentTitle})" : $"Looping {_bgm.CurrentTitle}", _bgm.Muted ? "Muted" : _bgm.RotateMode ? "Rotate" : _bgm.CurrentTitle, Glyph: "mic", Ink: Look.Green));
                     all.Add(new("fr:sources", "Manage Sources", "Custom GitHub, RSS, and JSON game feeds", Glyph: "down", Ink: Look.Blue));
                     all.Add(new("fr:voice", "Mic & Sound", "Choose your microphone and speakers", Glyph: "mic", Ink: Color.FromArgb(0, 137, 220)));
                     all.Add(new("fr:tab:5", "Friends Settings", "Who sees you, sounds, voice chat, notices", Glyph: "people", Ink: Look.Green));

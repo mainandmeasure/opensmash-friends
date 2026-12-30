@@ -22,3 +22,11 @@ SKIP_FOUNDATION_CHECK=1 git commit -m "test: update catalog discovery fixtures" 
 The exception applies only when every path in the commit is under
 `friends_addon/tests/fixtures/`. The release script still requires a foundation
 stamp for the exact release inventory.
+
+## WebView2 manual probe
+
+The browser probe runs on a WinForms message loop. The automated test
+environment rejected launching its visible window, so taskbar and foreground
+behavior remain unverified. Browser diagnostics from the isolated desktop can
+verify document readiness, feed status, and listing output without an
+interactive window.

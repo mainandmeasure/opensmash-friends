@@ -200,7 +200,7 @@ Build `companion` (publish), `tests\fakegame` (publish), `tests` and `patcher` t
 - `owner\test_release.ps1`: the release script with a made-up GitHub
 - `tests\test_steam.ps1`: `steam.ps1` on made-up Steam folders with a stand-in for Steam; the real one is not touched
 - `python tests\test_patcher.py <OpenSmash folder> <Patcher.dll>`
-- `tests\test_setup.ps1 -Root <OpenSmash folder> -Official <official exe> -Part good` and `-Part bad` (OpenSmash closed)
+- `tests\test_setup.ps1 -Root <OpenSmash folder> -Official <official exe> -Part good`, `-Part bad` and `-Part files` (OpenSmash closed)
 - `deps\venv\Scripts\python.exe friends_addon\test_private_lobby.py` from the OpenSmash folder
 
 ## Rules to keep

@@ -1,4 +1,4 @@
-# test_setup.ps1 -Root <OpenSmash folder> -Official <official 0.6.3 OpenSmash.exe> -Part good|bad
+# test_setup.ps1 -Root <OpenSmash folder> -Official <that version's official OpenSmash.exe> -Part good|bad|files
 # friends.ps1 on a made-up OpenSmash folder: builds, updates, damage and failures. Starts no launcher (-NoStart).
 param($Root, $Official, $Part)
 $ErrorActionPreference = 'Stop'
@@ -16,8 +16,10 @@ if (Get-Process OpenSmash, ssbu -ErrorAction SilentlyContinue) { 'OpenSmash is r
 try {
     New-Item -ItemType Directory "$r\tools", "$r\OpenSmash.Avalonia\Core", $a -Force | Out-Null
     foreach ($d in 'OpenSmash.Launcher', 'OpenSmash.Core', 'locales', 'media') { robocopy "$Root\$d" "$r\$d" /E /XD bin obj /NFL /NDL /NJH /NJS /NP | Out-Null }
-    Copy-Item "$Root\OpenSmash.Avalonia\Core\ThemePresets.cs" "$r\OpenSmash.Avalonia\Core"
+    if (Test-Path "$Root\OpenSmash.Avalonia\Core\ThemePresets.cs") { Copy-Item "$Root\OpenSmash.Avalonia\Core\ThemePresets.cs" "$r\OpenSmash.Avalonia\Core" }
     Copy-Item "$Root\tools\install_opensmash.ps1", "$Root\tools\source_version.txt" "$r\tools"
+    if (Test-Path "$Root\tools\arena_replay.py") { Copy-Item "$Root\tools\arena_replay.py" "$r\tools" }   # (in the launcher since 0.6.4)
+    $version = (Get-Item $Official).VersionInfo.ProductVersion.Split('+')[0]
     foreach ($d in 'core', 'ui', 'companion', 'route', 'integration', 'patcher') { robocopy "$src\$d" "$a\$d" /E /XD bin obj /NFL /NDL /NJH /NJS /NP | Out-Null }
     Copy-Item "$src\friends.ps1", "$src\restore.ps1", "$src\update.ps1", "$src\shortcuts.ps1", "$src\steam.ps1", "$src\Install.cmd", "$src\setup.ps1", "$src\window.ps1", "$src\firewall.ps1", "$src\report.ps1", "$src\version.txt", "$src\update_source.json", "$src\test_private_lobby.py" $a
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$a\update.ps1" -List | Out-Null
@@ -28,7 +30,7 @@ try {
         [IO.File]::WriteAllText("$a\core\Talk - Copy.cs", 'this does not compile')
         # as left by the add-on before 2.0: its launcher in place of the official one
         Copy-Item $Official "$a\OpenSmash.official.exe"; [IO.File]::WriteAllText("$r\OpenSmash.exe", 'old add-on launcher')
-        @{ version = '0.6.3'; source = 'x'; hash = (Hash "$r\OpenSmash.exe") } | ConvertTo-Json | Set-Content "$a\state.json"
+        @{ version = $version; source = 'x'; hash = (Hash "$r\OpenSmash.exe") } | ConvertTo-Json | Set-Content "$a\state.json"
         $before = Get-ChildItem "$r\OpenSmash.Launcher", "$r\OpenSmash.Core" -Recurse -File | ForEach-Object { Hash $_.FullName }
         Run
         Check ($said -eq 'ready' -and (Test-Path $tab) -and (Test-Path "$a\app\OpenSmash.Friends.exe")) "built and installed, without a stray source file ($([int]$t.Elapsed.TotalSeconds) s): $said"
@@ -94,7 +96,7 @@ try {
         Check ((Hash "$r\OpenSmash.exe") -eq $off) 'the old add-on launcher was replaced by the official one'
         $after = Get-ChildItem "$r\OpenSmash.Launcher", "$r\OpenSmash.Core" -Recurse -File | Where-Object FullName -ne $tab | ForEach-Object { Hash $_.FullName }
         Check (-not (Compare-Object $before $after)) 'no official source was changed'
-        Check ((Get-Item $tab).VersionInfo.ProductVersion.StartsWith('0.6.3')) 'the tab''s launcher has the official version number'
+        Check ((Get-Item $tab).VersionInfo.ProductVersion.StartsWith($version)) 'the tab''s launcher has the official version number'
         Check (-not (Test-Path "$a\work\launcher")) 'build leftovers removed'
         $h = Hash $tab
         Run; Check ($said -eq 'ready' -and $t.Elapsed.TotalSeconds -lt 10 -and (Hash $tab) -eq $h) "second start builds nothing ($([math]::Round($t.Elapsed.TotalSeconds, 1)) s)"
@@ -113,6 +115,29 @@ try {
         $x = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$a\restore.ps1" -KeepShortcut) -join ' '
         Check ($x -match 'as it came' -and -not (Test-Path $tab) -and (Hash "$r\OpenSmash.exe") -eq $off) 'restore: the official launcher alone is left'
         Run; Check ($said -eq 'ready' -and (Hash $tab) -eq $h) 'after a restore it installs again'
+    }
+    elseif ($Part -eq 'files') {
+        # files that OpenSmash's projects name outside the launcher's own folders, as 0.6.4 began to (it named tools\arena_replay.py: error CS1566)
+        Run; $first = Hash $tab
+        Check ($code -eq 0 -and $said -eq 'ready' -and $first) "$version as it came: $said"
+        New-Item -ItemType Directory "$r\extra one\deep", "$r\Shared\Part" -Force | Out-Null
+        Set-Content "$r\tools\named.py" 'named'; Set-Content "$r\extra one\a.txt" 'a'; Set-Content "$r\extra one\deep\b.txt" 'b'; Set-Content "$r\tools\not_named.py" 'x'
+        Set-Content "$r\Shared\Part\Part.csproj" '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>netstandard2.0</TargetFramework></PropertyGroup><ItemGroup><EmbeddedResource Include="..\far.txt" LogicalName="far" /></ItemGroup></Project>'
+        Set-Content "$r\Shared\Part\Part.cs" 'public static class Part { }'; Set-Content "$r\Shared\far.txt" 'far'
+        $core = "$r\OpenSmash.Core\OpenSmash.Core.csproj"; $was = [IO.File]::ReadAllText($core)
+        Edit $core '</Project>' ('<ItemGroup><EmbeddedResource Include="..\tools\named.py" LogicalName="named" /><EmbeddedResource Include="..\extra one\**\*.txt" /><ProjectReference Include="..\Shared\Part\Part.csproj" /></ItemGroup>' +
+            '<ItemGroup Condition="Exists(''..\tools\perhaps.py'')"><EmbeddedResource Include="..\tools\perhaps.py" /></ItemGroup></Project>')
+        Run; $second = Hash $tab
+        Check ($code -eq 0 -and $said -eq 'ready' -and $second -ne $first) "a new version names a file, a folder and a project elsewhere: they come along: $said"
+        Set-Content "$r\tools\not_named.py" 'y'; Run; Check ($said -eq 'ready' -and (Hash $tab) -eq $second -and $t.Elapsed.TotalSeconds -lt 10) 'a file that no project names changes: nothing is built'
+        Set-Content "$r\tools\named.py" 'named otherwise'; Run; $third = Hash $tab
+        Check ($said -eq 'ready' -and $third -ne $second) 'one that is named changes: built again'
+        Remove-Item "$r\tools\named.py"; Run
+        Check ($code -eq 2 -and $said -match 'not complete, tools\\named\.py is missing' -and $said -notmatch 'perhaps') "one that is named is missing: it is said which: $said"
+        Check ((Hash $tab) -eq $third -and (Whole) -and (Hash "$r\OpenSmash.exe") -eq $off -and -not (Test-Path "$a\work\launcher")) 'and the launcher and the companion that worked are still in place'
+        Run; Check ($code -eq 2 -and $said -match 'named\.py is missing' -and $t.Elapsed.TotalSeconds -lt 10) 'the same again is not tried again'
+        Set-Content "$r\tools\named.py" 'named otherwise'; Run; Check ($code -eq 0 -and $said -eq 'ready' -and (Hash $tab) -eq $third) 'it is there again: ready, by itself'
+        [IO.File]::WriteAllText($core, $was); Run; Check ($code -eq 0 -and $said -eq 'ready') 'the project as it came: ready'
     }
     else {
         Edit $form 'void GoView(' 'void OpenView('

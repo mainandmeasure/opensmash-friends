@@ -270,6 +270,49 @@ function Update-Companion {
     ''
 }
 
+# What the launcher is built from beside its own four folders: the files its projects name with a path of their own (..\tools\arena_replay.py
+# since OpenSmash 0.6.4, ThemePresets.cs before it), so the next one they name comes along by itself. Only files inside $root. Missing: a
+# file that is named plainly and is not there. A path or condition that only MSBuild can work out is left to the build.
+$parts = 'OpenSmash.Launcher', 'OpenSmash.Core', 'locales', 'media'
+function Get-Named {
+    $base = [IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
+    $found = @{}; $missing = @{}; $seen = @{}
+    $todo = [Collections.Generic.Queue[string]]::new(); $todo.Enqueue("${base}OpenSmash.Launcher\OpenSmash.Launcher.csproj")
+    while ($todo.Count) {
+        $project = $todo.Dequeue()
+        if ($seen[$project] -or -not (Test-Path -LiteralPath $project)) { continue }
+        $seen[$project] = $true
+        try { $xml = [xml][IO.File]::ReadAllText($project) } catch { continue }   # (the build says what is wrong with it)
+        foreach ($node in $xml.SelectNodes('//*[@Include]/@Include | //*[local-name()="Import"]/@Project | //*[local-name()="ApplicationIcon"]/text()')) {
+            $element = if ($node.OwnerElement) { $node.OwnerElement } else { $node.ParentNode }
+            foreach ($name in $node.Value.Split(';')) {
+                $name = $name.Trim().Replace('/', '\').Replace('$(MSBuildThisFileDirectory)', '').Replace('$(MSBuildProjectDirectory)\', '')
+                if (-not $name.Contains('\') -or $name -match '[$%@]\(|[:"<>|]') { continue }
+                $path = [IO.Path]::GetFullPath((Join-Path (Split-Path $project) ($name -replace '[*?]', '~')))   # (GetFullPath takes no wildcards)
+                if (-not $path.StartsWith($base, 'OrdinalIgnoreCase')) { continue }
+                if ($name -match '[*?]') {
+                    $folder = [IO.Path]::GetFullPath((Join-Path (Split-Path $project) ($name -replace '[^\\]*[*?].*$', '')))
+                    if ($folder -eq $base -or -not (Test-Path -LiteralPath $folder)) { continue }
+                    $files = @(Get-ChildItem -LiteralPath $folder -Filter (Split-Path $name -Leaf) -Recurse:$name.Contains('**') -File | ForEach-Object FullName)
+                }
+                elseif (Test-Path -LiteralPath $path -PathType Leaf) { $files = @($path) }
+                else {
+                    $short = $path.Substring($base.Length)
+                    if ($short.Split('\')[0] -notin $parts -and -not $element.SelectSingleNode('ancestor-or-self::*[@Condition]')) { $missing[$short] = $true }
+                    continue
+                }
+                if ($element.LocalName -in 'ProjectReference', 'Import') {
+                    foreach ($f in $files) { $todo.Enqueue($f) }
+                    # (a project in a folder of its own: all that is in there is compiled)
+                    if ($element.LocalName -eq 'ProjectReference') { $files += @(foreach ($f in $files) { if ((Split-Path $f) + '\' -eq $base) { continue }; Get-ChildItem -LiteralPath (Split-Path $f) -Recurse -File | ForEach-Object FullName | Where-Object { $_.Substring($base.Length) -notmatch '\\(bin|obj)\\' } }) }
+                }
+                foreach ($f in $files) { $short = $f.Substring($base.Length); if ($short.Split('\')[0] -notin $parts) { $found[$short] = $true } }
+            }
+        }
+    }
+    @{ Files = @($found.Keys | Sort-Object); Missing = @($missing.Keys | Sort-Object) }
+}
+
 # "" when the tab is in place, else why there is none
 function Update-Tab {
     $state = if (Test-Path $stateFile) { Get-Content $stateFile -Raw | ConvertFrom-Json } else { $null }
@@ -283,7 +326,8 @@ function Update-Tab {
     # (the launcher's icon: the player's own launcher.ico in Friends' folder, else ours)
     $icon = Join-Path $(if ($env:OPENSMASH_FRIENDS_DIR) { $env:OPENSMASH_FRIENDS_DIR } else { Join-Path $env:LOCALAPPDATA 'OpenSmashFriends' }) 'launcher.ico'
     if (-not (Test-Path $icon)) { $icon = Join-Path $addon 'companion\LuminaPlay.ico' }
-    $key = Get-Stamp @("$root\OpenSmash.Launcher", "$root\OpenSmash.Core", "$root\locales", "$addon\core", "$addon\ui", "$addon\integration", "$addon\patcher") @($icon, "$addon\firewall.ps1", "$root\OpenSmash.Avalonia\Core\ThemePresets.cs")
+    $named = Get-Named
+    $key = Get-Stamp @("$root\OpenSmash.Launcher", "$root\OpenSmash.Core", "$root\locales", "$addon\core", "$addon\ui", "$addon\integration", "$addon\patcher") (@($icon, "$addon\firewall.ps1") + @($named.Files | ForEach-Object { "$root\$_" }))
     $key = "$version-" + $key.Substring(0, 24)
     $ready = Join-Path $kept "$key.exe"
     $running = [bool](Get-Process OpenSmash -ErrorAction SilentlyContinue)
@@ -303,13 +347,15 @@ function Update-Tab {
         try {
             if (Test-Path $work) { Remove-Item $work -Recurse -Force }
             New-Item -ItemType Directory $work -Force | Out-Null
-            foreach ($d in 'OpenSmash.Launcher', 'OpenSmash.Core', 'locales', 'media') {
+            if ($named.Missing) { throw "OpenSmash's own files are not complete, $($named.Missing -join ' and ') is missing: repair or update OpenSmash, then start Friends again" }
+            foreach ($d in $parts) {
                 & robocopy (Join-Path $root $d) (Join-Path $work $d) /E /XD bin obj /NFL /NDL /NJH /NJS /NP | Out-Null
                 if ($LASTEXITCODE -ge 8) { throw [IO.IOException]"copying $d failed" }
             }
-            New-Item -ItemType Directory (Join-Path $work 'OpenSmash.Avalonia\Core') -Force | Out-Null
-            $presets = Join-Path $root 'OpenSmash.Avalonia\Core\ThemePresets.cs'
-            if (Test-Path $presets) { Copy-Item $presets (Join-Path $work 'OpenSmash.Avalonia\Core') }
+            foreach ($f in $named.Files) {
+                New-Item -ItemType Directory (Split-Path "$work\$f") -Force | Out-Null
+                Copy-Item -LiteralPath "$root\$f" -Destination "$work\$f"
+            }
             Copy-Item $icon (Join-Path $work 'media\opensmash.ico') -Force
             Copy-Sources $work 'core', 'patcher'
             New-Item -ItemType Directory "$work\addon" -Force | Out-Null

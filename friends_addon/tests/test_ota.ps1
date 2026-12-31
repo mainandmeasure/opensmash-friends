@@ -34,7 +34,7 @@ if (Get-Process OpenSmash, ssbu -ErrorAction SilentlyContinue) { 'OpenSmash is r
 try {
     New-Item -ItemType Directory "$r\tools", "$r\OpenSmash.Avalonia\Core", "$r\config", $a, "$data\update" -Force | Out-Null
     foreach ($d in 'OpenSmash.Launcher', 'OpenSmash.Core', 'locales', 'media') { robocopy "$Root\$d" "$r\$d" /E /XD bin obj /NFL /NDL /NJH /NJS /NP | Out-Null }
-    Copy-Item "$Root\OpenSmash.Avalonia\Core\ThemePresets.cs" "$r\OpenSmash.Avalonia\Core"; Copy-Item "$Root\tools\install_opensmash.ps1", "$Root\tools\source_version.txt" "$r\tools"; Copy-Item $Official "$r\OpenSmash.exe"
+    if (Test-Path "$Root\OpenSmash.Avalonia\Core\ThemePresets.cs") { Copy-Item "$Root\OpenSmash.Avalonia\Core\ThemePresets.cs" "$r\OpenSmash.Avalonia\Core" }; Copy-Item "$Root\tools\install_opensmash.ps1", "$Root\tools\source_version.txt" "$r\tools"; if (Test-Path "$Root\tools\arena_replay.py") { Copy-Item "$Root\tools\arena_replay.py" "$r\tools" }; Copy-Item $Official "$r\OpenSmash.exe"
     Add-Type -OutputAssembly "$box\ssbu.exe" -OutputType WindowsApplication -TypeDefinition 'static class G { static void Main() { System.Threading.Thread.Sleep(120000); } }'
     New-Package { [IO.File]::WriteAllText("$pack\version.txt", "3.0.0`r`n") }; Copy-Item "$pack\*" $a -Recurse
     $script:said = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$a\friends.ps1" -NoStart) -join ' '; if ($said -ne 'ready') { throw "3.0.0 did not build: $said" }

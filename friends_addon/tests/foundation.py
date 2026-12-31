@@ -99,6 +99,7 @@ def dotnet():
     for d in ("ui", "integration"): shutil.copytree(addon / d, out / "launcher/addon" / d, ignore=shutil.ignore_patterns("bin", "obj"))
     for d in ("OpenSmash.Core", "OpenSmash.Avalonia/Core", "locales", "media"):
         if (root / d).is_dir(): shutil.copytree(root / d, out / "launcher" / d, ignore=shutil.ignore_patterns("bin", "obj"))
+    if (root / "tools/arena_replay.py").is_file(): (out / "launcher/tools").mkdir(); shutil.copy(root / "tools/arena_replay.py", out / "launcher/tools")   # (in the launcher since 0.6.4)
     for f in root.glob("*.ico"): shutil.copy(f, out / "launcher")
     code, said = run(["dotnet", "publish", copy / "OpenSmash.Launcher.csproj", "-c", "Release", "-o", out / "built", f"-p:CustomAfterMicrosoftCommonTargets={out}/launcher/addon/integration/Friends.targets", f"-p:FriendsAddon={out}/launcher/addon", f"-p:FriendsCoreDll={out}/comp/OpenSmash.Friends.Core.dll", f"-p:FriendsHas={has}", "-maxcpucount:1", "--nologo", "-v", "q"])
     check(code == 0 and (out / "built/OpenSmash.exe").is_file(), "launcher: it builds with Friends in it", last("\n".join(l for l in said.splitlines() if " error " in l) or said))

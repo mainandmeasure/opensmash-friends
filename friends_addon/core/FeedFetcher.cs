@@ -162,13 +162,32 @@ namespace OpenSmash.FriendsCore
             return clean;
         }
 
-        internal static Uri FeedEndpoint(Uri source,string kind) => (kind,source.AbsoluteUri) switch
+        internal static Uri FeedEndpoint(Uri source, string kind)
         {
-            ("rss","https://dodi-repacks.site/" or "https://nxbrew.net/" or "https://romslab.com/category/switch-games-1/") => new Uri(source,"feed/"),
-            ("rss","https://www.ziperto.com/home/") => new Uri(source,"/feed/"),
-            ("json_feed","https://sakurashop.st/") => new Uri(source,"/data/games.json"),
-            _ => source
-        };
+            // Steam's outbound-link warning is HTML, not the feed linked by its u parameter.
+            for (int depth = 0; depth < 3 && source.Host.Equals("steamcommunity.com", StringComparison.OrdinalIgnoreCase)
+                && source.AbsolutePath.TrimEnd('/') == "/linkfilter"; depth++)
+            {
+                string? target = source.Query.TrimStart('?').Split('&')
+                    .FirstOrDefault(part => part.StartsWith("u=", StringComparison.Ordinal));
+                if (target == null || !Uri.TryCreate(Uri.UnescapeDataString(target[2..]), UriKind.Absolute, out var next)
+                    || next.Scheme != Uri.UriSchemeHttps || next.UserInfo.Length != 0)
+                    throw new FormatException("Steam source link must contain a valid HTTPS feed URL.");
+                source = next;
+            }
+            if (source.Host.Equals("steamcommunity.com", StringComparison.OrdinalIgnoreCase)
+                && source.AbsolutePath.TrimEnd('/') == "/linkfilter")
+                throw new FormatException("Too many nested Steam source links.");
+            if (source.Query.Length != 0) return source; // Preserve custom feed filters.
+            return (kind, source.Host.ToLowerInvariant(), source.AbsolutePath.TrimEnd('/')) switch
+            {
+                ("rss", "nxbrew.net" or "dodi-repacks.site", "") => new Uri(source, "/feed/"),
+                ("rss", "romslab.com", "" or "/category/switch-games-1") => new Uri(source, "/category/switch-games-1/feed/"),
+                ("rss", "www.ziperto.com" or "ziperto.com", "" or "/home") => new Uri(source, "/feed/"),
+                ("json_feed", "sakurashop.st", "") => new Uri(source, "/data/games.json"),
+                _ => source
+            };
+        }
 
         static List<CatalogReleaseInput> ReadShopIndex(string body)
         {
@@ -210,12 +229,13 @@ namespace OpenSmash.FriendsCore
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && !(uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback)))
                 throw new InvalidOperationException("Feed URL must use HTTPS (or loopback HTTP for tests).");
 
+            uri = FeedEndpoint(uri, kind);
+            url = uri.AbsoluteUri;
             if (kind == "json_feed" && uri.AbsolutePath.TrimEnd('/').EndsWith("/wp-json/wp/v2/posts", StringComparison.OrdinalIgnoreCase))
                 return await FetchWordPressAsync(uri, previousCursor, ct).ConfigureAwait(false);
             if (kind == "json_feed" && uri.Host.Contains("elamigos.site", StringComparison.OrdinalIgnoreCase))
                 return await FetchHtmlListAsync(uri, etag, ct).ConfigureAwait(false);
 
-            uri = FeedEndpoint(uri,kind);
             var (body, respEtag, _) = await ReadPageAsync(uri, etag, ct).ConfigureAwait(false);
             if (body == null) return new FeedFetchOutcome(true, new(), respEtag, null);
             var items = kind switch
@@ -904,6 +924,26 @@ namespace OpenSmash.FriendsCore
             var result = new List<CatalogReleaseInput>();
             using var doc = JsonDocument.Parse(json);
             var itemsProp = doc.RootElement;
+            // Hydra source indexes use downloads/uris instead of JSON Feed items/id.
+            if (itemsProp.ValueKind == JsonValueKind.Object && itemsProp.TryGetProperty("downloads", out var downloads)
+                && downloads.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var entry in downloads.EnumerateArray())
+                {
+                    if (entry.ValueKind != JsonValueKind.Object || !entry.TryGetProperty("title", out var titleValue)
+                        || titleValue.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(titleValue.GetString())
+                        || !entry.TryGetProperty("uris", out var uris) || uris.ValueKind != JsonValueKind.Array) continue;
+                    string? link = uris.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String)
+                        .Select(v => v.GetString()).FirstOrDefault(IsSafeHttpsUrl);
+                    if (link == null) continue;
+                    string title = titleValue.GetString()!.Trim();
+                    string? published = entry.TryGetProperty("uploadDate", out var date) && date.ValueKind == JsonValueKind.String ? date.GetString() : null;
+                    result.Add(new CatalogReleaseInput { SourcePostId = link, Title = title,
+                        TitleKey = NormalizeTitleKey(title), SourceUrl = link, DownloadUrl = link,
+                        PublishedAt = published, ModifiedAt = published, Version = ExtractVersionFromTitle(title), RawJson = entry.GetRawText() });
+                }
+                return result;
+            }
             if (itemsProp.ValueKind == JsonValueKind.Object && !doc.RootElement.TryGetProperty("items", out itemsProp))
                 return result;
             if (itemsProp.ValueKind != JsonValueKind.Array) return result;

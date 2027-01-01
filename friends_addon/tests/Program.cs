@@ -222,7 +222,7 @@ try
     Directory.CreateDirectory(c1);
     Check(Compat.Run(root, c1, box).Result == "unverified", "known sources without a built game are only 'unverified'");
     string known = Path.Combine(AppContext.BaseDirectory, "fixtures", "opensmash-0.6.3");
-    foreach (var file in new[] { "launchers/Host SSBU Netplay.bat", "launchers/Join SSBU Netplay.bat", "runtime/net.h", "runtime/net_relay.c", "runtime/room_code.h", "runtime/hle_rb_core.c" }) Put(P(file), File.ReadAllText(Path.Combine(known, file)));
+    foreach (var file in new[] { "launchers/Host SSBU Netplay.bat", "launchers/Join SSBU Netplay.bat", "runtime/net.h", "runtime/net_relay.c", "runtime/room_code.h", "runtime/hle_rb_core.c" }) Put(P(file), File.ReadAllText(Path.Combine(known, file.EndsWith(".bat") ? file + ".txt" : file)));   // (.bat is not allowed in a release)
     Put(exe, "x SSBU-BUILD-COMMIT:8bf99afdf689aabbf8f2edef0643b0676fd99ae7 y");
     Check(Compat.Run(root, c1, box).Result == "ok", "known sources with the game built from them: compatible");
     Put(exe, "x SSBU-BUILD-COMMIT:" + new string('a', 40) + " y");

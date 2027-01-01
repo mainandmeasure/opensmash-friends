@@ -25,6 +25,7 @@ function Edit($f, $from, $to) { $x = [IO.File]::ReadAllText($f); if (-not $x.Con
 function New-Package([scriptblock]$change) {   # 3.1.0: another companion, no change to the tab
     for ($i = 0; $i -lt 24 -and (Test-Path $pack) -and (Mine); $i++) { Start-Sleep -Milliseconds 250 }   # (a companion that has just started takes the old package away)
     if (Test-Path $pack) { Remove-Item $pack -Recurse -Force }
+    Remove-Item "$data\update\result.txt.observed" -Force -ErrorAction SilentlyContinue
     foreach ($l in [IO.File]::ReadAllLines("$src\files.txt")) { if ($l) { $n = $l.Substring(66); $null = New-Item -ItemType Directory (Split-Path "$pack\$n") -Force; Copy-Item "$src\$n" "$pack\$n" } }
     # Preserve the exact result text read by the test companion before it consumes the file.
     Edit "$pack\core\Ota.cs" "                File.Delete(file);" "                File.WriteAllText(file + `".observed`", text);`r`n                File.Delete(file);"

@@ -4,5 +4,5 @@
   <ItemGroup><Compile Include="MenuInputTests.cs;..\companion\MenuInput.cs" /></ItemGroup>
   <ItemGroup><Compile Include="ArenaKeeperTests.cs" /></ItemGroup>
   <ItemGroup><Compile Include="TennisGuards.cs;..\companion\OldLauncher.cs;..\companion\SteamFix.cs" /></ItemGroup>
-  <ItemGroup><None Include="fixtures/opensmash-0.6.3/**/*" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><None Update="fixtures/opensmash-0.6.3/**/*" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
 </Project>
